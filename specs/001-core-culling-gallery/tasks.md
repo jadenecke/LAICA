@@ -384,8 +384,8 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 ### Tests for User Story 4
 
-- [ ] T073 [P] [US4] Write `tests/unit/test_ratings.py`: `set_rating` persists across reopen; out-of-range values raise `ValueError` per `data-model.md Item.rating`; setting a mark leaves the rating unchanged and the other way round; a rating change is undoable through `DecisionHistory`
-- [ ] T074 [P] [US4] Write `tests/ui/test_ratings_filters.py` (pytest-qt):
+- [X] T073 [P] [US4] Write `tests/unit/test_ratings.py`: `set_rating` persists across reopen; out-of-range values raise `ValueError` per `data-model.md Item.rating`; setting a mark leaves the rating unchanged and the other way round; a rating change is undoable through `DecisionHistory`
+- [X] T074 [P] [US4] Write `tests/ui/test_ratings_filters.py` (pytest-qt):
   - main-row and numpad 1–5 and 0 in G and L;
   - no auto-advance after rating;
   - stars are drawn;
@@ -395,10 +395,10 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 ### Implementation for User Story 4
 
-- [ ] T075 [US4] Add `set_rating(folder, keys, rating)` to `src/laica/core/session_store.py`, validated per `data-model.md Item.rating`, one transaction per call
-- [ ] T076 [US4] Register the rating actions 1–5 and 0 (physical keys, main row and numpad) for G and L in `src/laica/ui/shortcuts.py`. Implement them in `src/laica/ui/main_window.py` as `DecisionChange` entries of kind `rating` on the selected items, without auto-advance
-- [ ] T077 [P] [US4] Draw star ratings in `src/laica/ui/gallery_delegate.py`, legible at every thumbnail size without hiding the image, and in the large-view overlay in `src/laica/ui/loupe_view.py`
-- [ ] T078 [US4] Add a filter proxy to `src/laica/ui/gallery_model.py`:
+- [X] T075 [US4] Add `set_rating(folder, keys, rating)` to `src/laica/core/session_store.py`, validated per `data-model.md Item.rating`, one transaction per call
+- [X] T076 [US4] Register the rating actions 1–5 and 0 (physical keys, main row and numpad) for G and L in `src/laica/ui/shortcuts.py`. Implement them in `src/laica/ui/main_window.py` as `DecisionChange` entries of kind `rating` on the selected items, without auto-advance
+- [X] T077 [P] [US4] Draw star ratings in `src/laica/ui/gallery_delegate.py`, legible at every thumbnail size without hiding the image, and in the large-view overlay in `src/laica/ui/loupe_view.py`
+- [X] T078 [US4] Add a filter proxy to `src/laica/ui/gallery_model.py`:
   - mark filter all / kept / rejected / unmarked (Mod+0..3);
   - minimum rating (Shift+1..5, Shift+0 clears), combined with the mark filter;
   - Esc in G clears all filters;

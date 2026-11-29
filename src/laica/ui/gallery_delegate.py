@@ -192,4 +192,13 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.restore()
 
     def paint_rating(self, painter: QPainter, image_rect: QRect, it: Item) -> None:
-        """Star rating (US4)."""
+        """Star rating, bottom-right; legible at every size without hiding the image."""
+        if not it.rating:
+            return
+        text = "★" * it.rating
+        painter.save()
+        painter.setFont(self._badge_font(painter))
+        w = painter.fontMetrics().horizontalAdvance(text) + 8
+        painter.restore()
+        self._paint_pill(painter, image_rect.right() - 4 - w, image_rect.bottom() - 3, text,
+                         theme.STAR, QColor(0, 0, 0, 160))

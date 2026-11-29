@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core.fingerprint import fingerprint
-from laica.core.history import DecisionHistory, mark_change
+from laica.core.history import DecisionHistory, mark_change, rating_change
 from laica.core.metadata import read_metadata
 from laica.core.models import (
     DecisionChange,
@@ -224,6 +224,22 @@ class MainWindow(QMainWindow):
         r.register("cull.clear", "Clear mark", ["U"], [G, L], lambda: self.set_mark(Mark.NONE), group="Cull")
         r.register("cull.auto_advance", "Toggle auto-advance", ["A"], [G, L], self.toggle_auto_advance,
                    group="Cull")
+        # Ratings and filters (US4)
+        for n in range(1, 6):
+            r.register(f"rate.{n}", f"Rate {n} star{'s' if n > 1 else ''}", [str(n)], [G, L],
+                       lambda n=n: self.set_rating(n), group="Rate")
+        r.register("rate.0", "Clear rating", ["0"], [G, L], lambda: self.set_rating(0), group="Rate")
+        for key, title, mark in (("0", "all", None), ("1", "kept", Mark.KEEP), ("2", "rejected", Mark.REJECT),
+                                 ("3", "unmarked", Mark.NONE)):
+            r.register(f"filter.mark_{title}", f"Show {title}", [f"Mod+{key}"], [G, L],
+                       lambda mark=mark: self.set_mark_filter(mark), group="Filter")
+        for n in range(1, 6):
+            r.register(f"filter.min_{n}", f"Show ≥ {n} star{'s' if n > 1 else ''}", [f"Shift+{n}"], [G, L],
+                       lambda n=n: self.set_min_rating(n), group="Filter")
+        r.register("filter.min_0", "Clear rating filter", ["Shift+0"], [G, L], lambda: self.set_min_rating(0),
+                   group="Filter")
+        r.register("filter.clear", "Clear all filters", ["Escape"], [G], self.clear_filters, group="Filter",
+                   enabled=lambda: self.proxy.active)
         redo_keys = ["Mod+Shift+Z"] if IS_MAC else ["Mod+Shift+Z", "Mod+Y"]
         r.register("edit.undo", "Undo", ["Mod+Z"], [G, L, "F"], self.undo, group="Edit",
                    enabled=lambda: self.history is not None and self.history.can_undo)
@@ -282,6 +298,20 @@ class MainWindow(QMainWindow):
         self.add_menu_action("Cull", "cull.clear")
         self.menus["Cull"].addSeparator()
         self.add_menu_action("Cull", "cull.auto_advance")
+        self.menus["Cull"].addSeparator()
+        for n in range(1, 6):
+            self.add_menu_action("Cull", f"rate.{n}")
+        self.add_menu_action("Cull", "rate.0")
+        filters = self.menus["View"].addMenu("Filter")
+        self.menus["Filter"] = filters
+        for title in ("all", "kept", "rejected", "unmarked"):
+            self.add_menu_action("Filter", f"filter.mark_{title}")
+        filters.addSeparator()
+        for n in range(1, 6):
+            self.add_menu_action("Filter", f"filter.min_{n}")
+        self.add_menu_action("Filter", "filter.min_0")
+        filters.addSeparator()
+        self.add_menu_action("Filter", "filter.clear")
         self.menus["Cull"].addSeparator()
         self.add_menu_action("Cull", "cull.finalize")
         self.add_menu_action("View", "view.smaller")
@@ -380,6 +410,7 @@ class MainWindow(QMainWindow):
         self._cancel_develop()
         self.loupe.clear()
         self.proxy.clear_filters()
+        self.update_filter_label()
         self.model.set_items(sort_items(session.items, self._initial_order(session)))
         self.watcher.watch(session.folder_path)
         if not session.items:
@@ -805,6 +836,59 @@ class MainWindow(QMainWindow):
             self._maybe_develop()
             self.loupe.setFocus()
 
+    def set_rating(self, rating: int) -> None:
+        """Rate the selected item(s); never auto-advances (FR-012)."""
+        if self.session is None or self.history is None:
+            return
+        keys = [k for k in self.decision_targets() if self.model.item(k) is not None]
+        if not keys:
+            return
+        current = self.gallery.list.current_key()
+        base_row = self.proxy.row_of(current) if current else None
+        self.history.apply(rating_change(self.session, keys, rating))
+        self.after_decision(keys, base_row, advance=False)
+
+    # -- filters (FR-019) ------------------------------------------------------------------
+
+    def set_mark_filter(self, mark: Mark | None) -> None:
+        self._apply_filter(lambda: self.proxy.set_mark_filter(mark))
+
+    def set_min_rating(self, rating: int) -> None:
+        self._apply_filter(lambda: self.proxy.set_min_rating(rating))
+
+    def clear_filters(self) -> None:
+        self._apply_filter(self.proxy.clear_filters)
+
+    def _apply_filter(self, change: Callable[[], None]) -> None:
+        in_loupe = self.stack.currentIndex() == LOUPE_PAGE
+        current = self.loupe.key if in_loupe else self.gallery.list.current_key()
+        change()
+        self.update_filter_label()
+        if in_loupe:
+            row = self.proxy.row_of(current) if current else None
+            if row is not None:
+                self._loupe_row = row
+            self._prefetch_viewer()
+            return
+        row = self.proxy.row_of(current) if current else None
+        if row is None and self.proxy.rowCount():
+            row = 0
+        if row is not None:
+            self.gallery.list.select_row(row)
+        self._on_visible_changed()
+
+    def update_filter_label(self) -> None:
+        parts = []
+        names = {Mark.KEEP: "Kept", Mark.REJECT: "Rejected", Mark.NONE: "Unmarked"}
+        if self.proxy.mark_filter is not None:
+            parts.append(names[self.proxy.mark_filter])
+        if self.proxy.min_rating:
+            parts.append(f"≥ {self.proxy.min_rating}★")
+        if parts:
+            self.filter_label.setText(f"Filter: {' · '.join(parts)}  ({self.proxy.rowCount()} shown, Esc clears)")
+        else:
+            self.filter_label.setText("")
+
     def toggle_auto_advance(self) -> None:
         value = not self.store.get_bool("auto_advance")
         self.store.set_setting("auto_advance", "true" if value else "false")
@@ -849,6 +933,8 @@ class MainWindow(QMainWindow):
     def _on_history_change(self, change: DecisionChange) -> None:
         self.model.refresh(change.item_keys)
         self.update_counts()
+        if self.proxy.active:
+            self.update_filter_label()
         self.on_decisions_changed(change)
 
     def on_decisions_changed(self, change: DecisionChange) -> None:
