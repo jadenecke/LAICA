@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
 BG = "#151618"
@@ -70,3 +70,15 @@ def apply_theme(app: QApplication) -> None:
         pal.setColor(role, QColor(color))
     app.setPalette(pal)
     app.setStyleSheet(STYLE_SHEET)
+
+
+def resized_font(font: QFont, delta: float, minimum: float = 8.0, bold: bool | None = None) -> QFont:
+    """Copy of ``font`` grown/shrunk by ``delta`` points, whether it is sized in points or pixels."""
+    f = QFont(font)
+    if f.pointSizeF() > 0:
+        f.setPointSizeF(max(minimum, f.pointSizeF() + delta))
+    elif f.pixelSize() > 0:
+        f.setPixelSize(max(int(minimum * 4 / 3), round(f.pixelSize() + delta * 4 / 3)))
+    if bold is not None:
+        f.setBold(bold)
+    return f

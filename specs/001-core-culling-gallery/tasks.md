@@ -318,17 +318,17 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 ### Tests for User Story 3
 
-- [ ] T063 [P] [US3] Write `tests/unit/test_zoom.py`:
+- [X] T063 [P] [US3] Write `tests/unit/test_zoom.py`:
   - `available_levels` across viewport / full-size combinations, including fit ≥ 100% → `[FIT]` only;
   - `step` up and down skipping unavailable levels;
   - `toggle` FIT ↔ Z100;
   - `carry_over` clamps `data-model.md ViewerState.zoom` to the nearest available lower level and keeps `data-model.md ViewerState.center`.
-- [ ] T064 [P] [US3] Write `tests/unit/test_raw_develop.py`:
+- [X] T064 [P] [US3] Write `tests/unit/test_raw_develop.py`:
   - developing a RAW fixture returns full-size pixels;
   - `cancel()` during a job terminates the worker, and the next request succeeds;
   - a new `request` cancels the previous one;
   - nothing is written to disk.
-- [ ] T065 [P] [US3] Write `tests/ui/test_loupe.py` (pytest-qt):
+- [X] T065 [P] [US3] Write `tests/ui/test_loupe.py` (pytest-qt):
   - Enter/Space opens and Esc returns with the last item selected;
   - →/← navigate;
   - P/X/U and 1–5 apply as in the gallery;
@@ -339,38 +339,38 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 ### Implementation for User Story 3
 
-- [ ] T066 [P] [US3] Implement `available_levels`, `step`, `toggle` and `carry_over` in `src/laica/core/zoom.py` per contracts/core-api.md and research R14 (`data-model.md ViewerState.zoom`, `data-model.md ViewerState.center`, relative to `data-model.md Item.full_width` / `data-model.md Item.full_height`)
-- [ ] T067 [US3] Implement `PreviewScheduler.set_viewer(current_key, zoomed)` in `src/laica/imaging/prefetch.py` per research R6:
+- [X] T066 [P] [US3] Implement `available_levels`, `step`, `toggle` and `carry_over` in `src/laica/core/zoom.py` per contracts/core-api.md and research R14 (`data-model.md ViewerState.zoom`, `data-model.md ViewerState.center`, relative to `data-model.md Item.full_width` / `data-model.md Item.full_height`)
+- [X] T067 [US3] Implement `PreviewScheduler.set_viewer(current_key, zoomed)` in `src/laica/imaging/prefetch.py` per research R6:
   - neighbours ±2 at screen size;
   - when zoomed, current ±1 also at full preview resolution;
   - at most 3 full-resolution images kept, evicted first;
   - cancel stale viewer jobs.
-- [ ] T068 [US3] Implement the large view in `src/laica/ui/loupe_view.py`:
+- [X] T068 [US3] Implement the large view in `src/laica/ui/loupe_view.py`:
   - fit-to-window painting with `QPainter` from a decoded `QImage`;
   - Enter/Space toggles and Esc leaves (context L), returning the gallery selection to the last viewed item;
   - →/←/Home/End navigation;
   - mark and rating overlays per `data-model.md Item.mark` / `data-model.md Item.rating`;
   - show the scaled-up screen-size image straight away when the full one is not ready yet.
   - Register the context L actions in `src/laica/ui/shortcuts.py`.
-- [ ] T069 [US3] Add zoom and pan to `src/laica/ui/loupe_view.py`:
+- [X] T069 [US3] Add zoom and pan to `src/laica/ui/loupe_view.py`:
   - Z toggles, centring on the pointer when it is over the image;
   - +/− step through the levels from `zoom.available_levels`;
   - Shift+arrow pans 10% of the view per press, and mouse drag pans;
   - keep `data-model.md ViewerState.center` across items via `carry_over`;
   - zoom changes only re-paint (SC-002a);
   - show a "preview resolution" notice when `data-model.md ViewerState.source_is_full_resolution` is false.
-- [ ] T070 [P] [US3] Implement `RawDeveloper` in `src/laica/imaging/raw_develop.py` per research R15:
+- [X] T070 [P] [US3] Implement `RawDeveloper` in `src/laica/imaging/raw_develop.py` per research R15:
   - a single-worker `multiprocessing` process;
   - `rawpy.postprocess` with camera white balance, 8-bit output, AHD and no auto-brightness;
   - `request` / `cancel` (terminate and restart) / `shutdown`;
   - in-memory results for the current item and the last 2 items.
-- [ ] T071 [US3] Integrate `RawDeveloper` into `src/laica/ui/loupe_view.py`:
+- [X] T071 [US3] Integrate `RawDeveloper` into `src/laica/ui/loupe_view.py`:
   - request only when `data-model.md Settings.full_raw_zoom` is true and the zoom requested is larger than the best available preview;
   - a progress indicator per `data-model.md ViewerState.develop_state`;
   - swap in the result without changing zoom or position;
   - cancel on navigation or when leaving the large view;
   - show a failure note on `FAILED`.
-- [ ] T072 [US3] Implement the settings screen in `src/laica/ui/settings_dialog.py`: Mod+, from G and L, holding `data-model.md Settings.auto_advance` and `data-model.md Settings.full_raw_zoom` (off by default), saved via `set_setting` and applied straight away (FR-010e). Register the action in `src/laica/ui/shortcuts.py`
+- [X] T072 [US3] Implement the settings screen in `src/laica/ui/settings_dialog.py`: Mod+, from G and L, holding `data-model.md Settings.auto_advance` and `data-model.md Settings.full_raw_zoom` (off by default), saved via `set_setting` and applied straight away (FR-010e). Register the action in `src/laica/ui/shortcuts.py`
 
 **Checkpoint**: The large view, with zoom, burst comparison and optional full RAW processing, works with the existing marking flow
 

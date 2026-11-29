@@ -97,9 +97,7 @@ class GalleryDelegate(QStyledItemDelegate):
 
         if self.caption_height():
             painter.setPen(QColor(theme.TEXT if selected else theme.TEXT_DIM))
-            f = QFont(painter.font())
-            f.setPointSizeF(max(8.0, f.pointSizeF() - 1))
-            painter.setFont(f)
+            painter.setFont(theme.resized_font(painter.font(), -1))
             cap = QRect(cell.x() + CELL_PAD, box.bottom() + 3, self.thumb_size, self.caption_height())
             text = painter.fontMetrics().elidedText(it.display_name, Qt.TextElideMode.ElideMiddle, cap.width())
             painter.drawText(cap, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, text)
@@ -128,9 +126,7 @@ class GalleryDelegate(QStyledItemDelegate):
 
     def _paint_center_note(self, painter: QPainter, rect: QRect, text: str, color: str) -> None:
         painter.save()
-        f = QFont(painter.font())
-        f.setPointSizeF(max(8.0, f.pointSizeF() - 1))
-        painter.setFont(f)
+        painter.setFont(theme.resized_font(painter.font(), -1))
         fm = painter.fontMetrics()
         w = fm.horizontalAdvance(text) + 14
         h = fm.height() + 6
@@ -143,10 +139,7 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.restore()
 
     def _badge_font(self, painter: QPainter) -> QFont:
-        f = QFont(painter.font())
-        f.setPointSizeF(7.5 if self.thumb_size < 160 else 8.5)
-        f.setBold(True)
-        return f
+        return theme.resized_font(painter.font(), -2.5 if self.thumb_size < 160 else -1.5, 7.0, bold=True)
 
     def _paint_pill(self, painter: QPainter, x: float, y: float, text: str, fg: str, bg: QColor) -> QRectF:
         painter.save()

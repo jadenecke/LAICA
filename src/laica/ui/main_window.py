@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from laica.core.history import DecisionHistory, mark_change
 from laica.core.metadata import read_metadata
 from laica.core.models import (
     DecisionChange,
+    DevelopState,
     Fingerprint,
     FolderSession,
     Item,
@@ -39,13 +41,21 @@ from laica.core.models import (
 )
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
-from laica.imaging.prefetch import JobScheduler, PreviewScheduler, Priority
+from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, JobScheduler, PreviewScheduler, Priority
 from laica.imaging.previews import PreviewFailure, PreviewImage, load_preview
-from laica.imaging.thumbnail_cache import THUMB_EDGE, ThumbnailCache, cache_key
+from laica.imaging.raw_develop import DevelopResult, RawDeveloper
+from laica.imaging.thumbnail_cache import THUMB_EDGE, ByteLRU, ThumbnailCache, cache_key
 from laica.platform.paths import app_cache_dir
 from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel, sort_items
 from laica.ui.gallery_view import GalleryView
+from laica.ui.loupe_view import (
+    QUALITY_DEVELOPED,
+    QUALITY_FULL,
+    QUALITY_SCREEN,
+    QUALITY_THUMB,
+    LoupeView,
+)
 from laica.ui.qt_util import GuiBridge, pil_to_qimage, run_in_thread
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
@@ -141,6 +151,14 @@ class MainWindow(QMainWindow):
         self.gallery.list.visible_changed.connect(self._on_visible_changed)
         self.gallery.list.selectionModel().currentChanged.connect(self._on_current_changed)
         self.stack.addWidget(self.gallery)
+        self.loupe = LoupeView()
+        self.stack.addWidget(self.loupe)
+        self.screen_cache: ByteLRU[str, tuple[QImage, bool]] = ByteLRU(
+            320 * 1024 * 1024, lambda v: int(v[0].sizeInBytes())
+        )
+        self.full_cache: OrderedDict[str, tuple[QImage, bool]] = OrderedDict()  # ≤ 3 (research R6)
+        self._raw_dev: RawDeveloper | None = None
+        self._loupe_row = 0
 
         # -- status bar ----------------------------------------------------------------------
         self.info_label = QLabel("")
@@ -232,9 +250,33 @@ class MainWindow(QMainWindow):
         r.register("finalize.cancel", "Cancel (no change on disk)", ["Escape"], ["F"], fin("reject"),
                    group="Finalize")
 
+        # Large view (US3)
+        r.register("loupe.toggle", "Large view on / off", ["Enter", "Space"], [G, L], self.toggle_loupe,
+                   group="Large view")
+        r.register("loupe.leave", "Back to gallery", ["Escape"], [L], self.close_loupe, group="Large view")
+        r.register("loupe.next", "Next item (zoom is kept)", ["Right"], [L], lambda: self.loupe_step(+1),
+                   group="Large view")
+        r.register("loupe.prev", "Previous item", ["Left"], [L], lambda: self.loupe_step(-1), group="Large view")
+        r.register("loupe.first", "First item", ["Home"], [L], lambda: self.loupe_jump(0), group="Large view")
+        r.register("loupe.last", "Last item", ["End"], [L], lambda: self.loupe_jump(-1), group="Large view")
+        r.register("zoom.toggle", "Zoom: fit ↔ 100% (at pointer)", ["Z"], [L], self.zoom_toggle, group="Zoom")
+        r.register("zoom.in", "Zoom in one step (50 / 75 / 100%)", ["Plus"], [L], lambda: self.zoom_step(+1),
+                   group="Zoom")
+        r.register("zoom.out", "Zoom out one step", ["Minus"], [L], lambda: self.zoom_step(-1), group="Zoom")
+        for name, key, dx, dy in (("left", "Left", -1, 0), ("right", "Right", 1, 0), ("up", "Up", 0, -1),
+                                  ("down", "Down", 0, 1)):
+            r.register(f"zoom.pan_{name}", f"Pan {name} (or drag)", [f"Shift+{key}"], [L],
+                       lambda dx=dx, dy=dy: self.loupe.pan(0.1 * dx, 0.1 * dy), group="Zoom")
+        r.register("settings.open", "Settings…", ["Mod+Comma"], [G, L], self.open_settings, group="Edit")
+
         self.add_menu_action("File", "file.open")
+        self.add_menu_action("View", "loupe.toggle")
+        self.add_menu_action("View", "zoom.toggle")
+        self.menus["View"].addSeparator()
         self.add_menu_action("Edit", "edit.undo")
         self.add_menu_action("Edit", "edit.redo")
+        self.menus["Edit"].addSeparator()
+        self.add_menu_action("Edit", "settings.open")
         self.add_menu_action("Cull", "cull.keep")
         self.add_menu_action("Cull", "cull.reject")
         self.add_menu_action("Cull", "cull.clear")
@@ -333,6 +375,10 @@ class MainWindow(QMainWindow):
         self._close_restore_banner()
         self.setWindowTitle(f"{session.folder_path.name} — LAICA")
         self.model.thumbs.clear()
+        self.screen_cache.clear()
+        self.full_cache.clear()
+        self._cancel_develop()
+        self.loupe.clear()
         self.proxy.clear_filters()
         self.model.set_items(sort_items(session.items, self._initial_order(session)))
         self.watcher.watch(session.folder_path)
@@ -494,8 +540,7 @@ class MainWindow(QMainWindow):
         return keys
 
     def loupe_key(self) -> str | None:
-        """The item shown in the large view (US3)."""
-        return None
+        return self.loupe.key
 
     def set_mark(self, mark: Mark) -> None:
         if self.session is None or self.history is None:
@@ -533,8 +578,232 @@ class MainWindow(QMainWindow):
         if row >= 0:
             lst.select_row(row)
 
+    # -- large view (US3) ------------------------------------------------------------------
+
+    def toggle_loupe(self) -> None:
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.close_loupe()
+        else:
+            self.open_loupe()
+
+    def open_loupe(self) -> None:
+        key = self.gallery.list.current_key()
+        if key is None or self.session is None:
+            return
+        self._loupe_row = self.proxy.row_of(key) or 0
+        self.stack.setCurrentIndex(LOUPE_PAGE)
+        self.loupe.setFocus()
+        self.show_in_loupe(key)
+
+    def close_loupe(self) -> None:
+        if self.stack.currentIndex() != LOUPE_PAGE:
+            return
+        self._cancel_develop()
+        key = self.loupe.key
+        self.previews.set_viewer(None, False)
+        self.jobs.cancel_where(lambda k: isinstance(k, tuple) and k[0] == "preview" and k[2] != THUMB_EDGE)
+        self.stack.setCurrentIndex(GALLERY_PAGE)
+        if self.proxy.active:
+            self.proxy.refilter()
+        row = self.proxy.row_of(key) if key else None
+        if row is None:
+            row = min(self._loupe_row, self.proxy.rowCount() - 1)
+        if row is not None and row >= 0:
+            self.gallery.list.select_row(row)
+        self.gallery.list.setFocus()
+
     def loupe_step(self, delta: int) -> None:
-        """Move the large view by ``delta`` items (US3)."""
+        if self.stack.currentIndex() != LOUPE_PAGE or self.proxy.rowCount() == 0:
+            return
+        cur = self.loupe.key
+        row = self.proxy.row_of(cur) if cur else None
+        if row is None:  # the current item was filtered out (e.g. just marked)
+            row = self._loupe_row - (1 if delta > 0 else 0)
+        new = max(0, min(self.proxy.rowCount() - 1, row + delta))
+        key = self.proxy.key_at(new)
+        if key is not None and (key != cur or row != new):
+            self._loupe_row = new
+            self.show_in_loupe(key)
+
+    def loupe_jump(self, row: int) -> None:
+        if self.proxy.rowCount() == 0:
+            return
+        row = self.proxy.rowCount() - 1 if row < 0 else row
+        key = self.proxy.key_at(row)
+        if key is not None:
+            self._loupe_row = row
+            self.show_in_loupe(key)
+
+    def show_in_loupe(self, key: str) -> None:
+        it = self.model.item(key)
+        if it is None:
+            return
+        if self.loupe.key != key:
+            self._cancel_develop()
+        img, quality, full_flag = self._best_loupe_image(key)
+        self.loupe.show_item(it, img, quality)
+        if quality == QUALITY_FULL:
+            self.loupe.offer_image(key, img, QUALITY_FULL, full_flag)  # type: ignore[arg-type]
+        if it.preview_state in (PreviewState.ERROR, PreviewState.NO_PREVIEW) and img is None:
+            self.loupe.set_message("No preview in this RAW file" if it.preview_state is PreviewState.NO_PREVIEW
+                                   else "This file cannot be read")
+        self._prefetch_viewer()
+        self._maybe_develop()
+        self.update_info_for(it)
+
+    def _best_loupe_image(self, key: str) -> tuple[QImage | None, int, bool | None]:
+        if self.loupe.zoomed and key in self.full_cache:
+            img, flag = self.full_cache[key]
+            return img, QUALITY_FULL, flag
+        screen = self.screen_cache.get(key)
+        if screen is not None:
+            return screen[0], QUALITY_SCREEN, None
+        thumb = self.model.thumbs.get(key)
+        if thumb is not None:
+            return thumb, QUALITY_THUMB, None
+        return None, 0, None
+
+    def _neighbour_keys(self, radius: int) -> list[str]:
+        cur = self.loupe.key
+        row = self.proxy.row_of(cur) if cur else None
+        if row is None:
+            return []
+        keys = []
+        for d in range(1, radius + 1):
+            for r in (row + d, row - d):
+                k = self.proxy.key_at(r) if 0 <= r < self.proxy.rowCount() else None
+                if k:
+                    keys.append(k)
+        return keys
+
+    def _prefetch_viewer(self) -> None:
+        """Current item and ±2 at screen size; when zoomed, current ±1 also at full size (R6)."""
+        cur = self.loupe.key
+        if cur is None:
+            return
+        zoomed = self.loupe.zoomed
+        self.previews.set_viewer(cur, zoomed)
+        wanted: set[tuple[str, int | None]] = set()
+
+        def want(key: str, edge: int | None, prio: Priority) -> None:
+            wanted.add((key, edge))
+            have = (key in self.full_cache) if edge is None else (key in self.screen_cache)
+            if not have:
+                self.previews.request(key, edge, prio)
+
+        want(cur, PREVIEW_EDGE_SCREEN, Priority.VIEWER_CURRENT)
+        if zoomed:
+            want(cur, None, Priority.VIEWER_CURRENT)
+        near = self._neighbour_keys(2)
+        for k in near:
+            want(k, PREVIEW_EDGE_SCREEN, Priority.VIEWER_NEIGHBOUR)
+        if zoomed:
+            for k in near[:2]:
+                want(k, None, Priority.VIEWER_NEIGHBOUR)
+        self.jobs.cancel_where(
+            lambda k: isinstance(k, tuple) and k[0] == "preview" and k[2] != THUMB_EDGE
+            and (k[1], k[2]) not in wanted
+        )
+
+    def on_preview_loaded(self, key: str, max_edge: int | None, state: PreviewState,
+                          img: QImage | None, info: object) -> None:
+        is_full = bool(getattr(info, "is_full_resolution", True))
+        if img is None:
+            if key == self.loupe.key and self.loupe.image is None:
+                self.loupe.set_message("No preview in this RAW file" if state is PreviewState.NO_PREVIEW
+                                       else "This file cannot be read")
+                self._maybe_develop(no_preview=True)
+            return
+        if max_edge == THUMB_EDGE:
+            if key == self.loupe.key:
+                self.loupe.offer_image(key, img, QUALITY_THUMB)
+            return
+        if max_edge is None:
+            self.full_cache[key] = (img, is_full)
+            self.full_cache.move_to_end(key)
+            while len(self.full_cache) > 3:
+                oldest = next(iter(self.full_cache))
+                if oldest == self.loupe.key and len(self.full_cache) > 1:
+                    self.full_cache.move_to_end(oldest)
+                    oldest = next(iter(self.full_cache))
+                self.full_cache.pop(oldest)
+            if key == self.loupe.key and self.loupe.zoomed:
+                self.loupe.offer_image(key, img, QUALITY_FULL, is_full)
+                self._maybe_develop()
+            return
+        self.screen_cache.put(key, (img, is_full))
+        if key == self.loupe.key:
+            self.loupe.offer_image(key, img, QUALITY_SCREEN)
+
+    # -- zoom ----------------------------------------------------------------------------
+
+    def zoom_toggle(self) -> None:
+        self.loupe.toggle_zoom()
+        self._after_zoom()
+
+    def zoom_step(self, direction: int) -> None:
+        self.loupe.step_zoom(direction)
+        self._after_zoom()
+
+    def _after_zoom(self) -> None:
+        key = self.loupe.key
+        if key is None:
+            return
+        if self.loupe.zoomed and key in self.full_cache:
+            img, flag = self.full_cache[key]
+            self.loupe.offer_image(key, img, QUALITY_FULL, flag)
+        self._prefetch_viewer()
+        self._maybe_develop()
+
+    # -- optional full RAW processing (FR-010d) --------------------------------------------
+
+    @property
+    def raw_developer(self) -> RawDeveloper:
+        if self._raw_dev is None:
+            self._raw_dev = RawDeveloper()
+        return self._raw_dev
+
+    def _maybe_develop(self, no_preview: bool = False) -> None:
+        it = self.model.item(self.loupe.key) if self.loupe.key else None
+        if it is None or self.session is None or not it.raw_files or it.missing:
+            return
+        if not self.store.get_bool("full_raw_zoom"):
+            return
+        if self.loupe.state.develop_state in (DevelopState.RUNNING, DevelopState.READY):
+            return
+        needs = no_preview or (
+            self.loupe.zoomed and self.loupe.full_preview_known and not self.loupe.state.source_is_full_resolution
+        )
+        if not needs:
+            return
+        key = it.base_key
+        self.loupe.set_develop_state(DevelopState.RUNNING)
+        path = self.session.folder_path / it.raw_files[0].name
+        self.raw_developer.request(key, path, lambda res: self.bridge.post(self._on_developed, res))
+
+    def _on_developed(self, res: DevelopResult) -> None:
+        if res.key != self.loupe.key:
+            return
+        if res.image is None:
+            self.loupe.set_develop_state(DevelopState.FAILED)
+            return
+        self.loupe.offer_image(res.key, pil_to_qimage(res.image), QUALITY_DEVELOPED, True)
+
+    def _cancel_develop(self) -> None:
+        if self._raw_dev is not None and self._raw_dev.busy:
+            self._raw_dev.cancel()
+        if self.loupe.state.develop_state is DevelopState.RUNNING:
+            self.loupe.set_develop_state(DevelopState.IDLE)
+
+    # -- settings ------------------------------------------------------------------------
+
+    def open_settings(self) -> None:
+        from laica.ui.settings_dialog import SettingsDialog
+
+        SettingsDialog(self, self.store).exec()
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self._maybe_develop()
+            self.loupe.setFocus()
 
     def toggle_auto_advance(self) -> None:
         value = not self.store.get_bool("auto_advance")
@@ -583,7 +852,8 @@ class MainWindow(QMainWindow):
         self.on_decisions_changed(change)
 
     def on_decisions_changed(self, change: DecisionChange) -> None:
-        """Hook for the large view (US3)."""
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.loupe.update()
 
     # -- finalize (US5) ------------------------------------------------------------------
 
@@ -621,6 +891,8 @@ class MainWindow(QMainWindow):
     def focus_main_view(self) -> None:
         if self.stack.currentIndex() == GALLERY_PAGE:
             self.gallery.list.setFocus()
+        elif self.stack.currentIndex() == LOUPE_PAGE:
+            self.loupe.setFocus()
 
     # -- sorting -------------------------------------------------------------------------
 
@@ -704,10 +976,6 @@ class MainWindow(QMainWindow):
         if max_edge == THUMB_EDGE:
             self.model.set_thumbnail(item_key, qimg, state)
         self.on_preview_loaded(item_key, max_edge, state, qimg, info)
-
-    def on_preview_loaded(self, key: str, max_edge: int | None, state: PreviewState,
-                          img: QImage | None, info: object) -> None:
-        """Hook for the large view (US3)."""
 
     # -- job results ---------------------------------------------------------------------
 
@@ -797,7 +1065,9 @@ class MainWindow(QMainWindow):
         return self.model.item(key) if key else None
 
     def update_info(self) -> None:
-        it = self.current_item()
+        self.update_info_for(self.current_item())
+
+    def update_info_for(self, it: Item | None) -> None:
         if it is None:
             self.info_label.setText("")
             return
@@ -871,6 +1141,8 @@ class MainWindow(QMainWindow):
         self._save_view_state()
         self.watcher.stop()
         self.jobs.shutdown()
+        if self._raw_dev is not None:
+            self._raw_dev.shutdown()
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         self.shutdown()
