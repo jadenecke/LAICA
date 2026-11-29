@@ -82,17 +82,16 @@ class Action:
 # -- physical key normalisation ------------------------------------------------------------
 
 _DIGIT_KEYS = {getattr(Qt.Key, f"Key_{d}"): str(d) for d in range(10)}
+# Only 0–5 are bound (ratings and filters); limiting the symbol tables to them avoids clashes
+# with keys such as "-" that share a physical key with 6 on AZERTY layouts.
 # Shifted symbols of the digit row on US and DE layouts (Shift held).
-_SHIFTED_DIGITS = {
-    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
-    '"': "2", "§": "3", "/": "7", "=": "0",
-}
-# Unshifted symbols of the digit row on the French AZERTY layout.
-_AZERTY_DIGITS = {"&": "1", "é": "2", '"': "3", "'": "4", "(": "5", "-": "6", "è": "7",
-                  "_": "8", "ç": "9", "à": "0"}
+_SHIFTED_DIGITS = {"!": "1", "@": "2", '"': "2", "#": "3", "§": "3", "$": "4", "%": "5",
+                   ")": "0", "=": "0"}
+# Unshifted symbols of the digit row on French/Belgian AZERTY layouts.
+_AZERTY_DIGITS = {"&": "1", "é": "2", '"': "3", "'": "4", "(": "5", "à": "0"}
 # macOS virtual key codes of the ANSI digit row (positional, layout independent).
-_MAC_VK_DIGITS = {0x12: "1", 0x13: "2", 0x14: "3", 0x15: "4", 0x17: "5", 0x16: "6", 0x1A: "7",
-                  0x1C: "8", 0x19: "9", 0x1D: "0"}
+_MAC_VK_DIGITS = {0x12: "1", 0x13: "2", 0x14: "3", 0x15: "4", 0x17: "5", 0x1D: "0"}
+_WIN_VK_DIGITS = {0x30 + d: str(d) for d in range(6)}
 _NAMED = {
     Qt.Key.Key_Left: "Left", Qt.Key.Key_Right: "Right", Qt.Key.Key_Up: "Up", Qt.Key.Key_Down: "Down",
     Qt.Key.Key_Home: "Home", Qt.Key.Key_End: "End", Qt.Key.Key_PageUp: "PageUp",
@@ -106,25 +105,33 @@ _NAMED = {
 _SHIFT_INSENSITIVE = {"Plus", "Question"}
 
 
+def _azerty_layout() -> bool:
+    from PySide6.QtGui import QGuiApplication
+
+    try:
+        name = QGuiApplication.inputMethod().locale().name().lower()
+    except Exception:  # noqa: BLE001
+        return False
+    return name.startswith("fr") or name.endswith("_be")
+
+
 def physical_digit(event: QKeyEvent) -> str | None:
     key = event.key()
-    if event.modifiers() & Qt.KeyboardModifier.KeypadModifier and key in _DIGIT_KEYS:
-        return _DIGIT_KEYS[Qt.Key(key)]
-    if IS_MAC:
-        vk = event.nativeVirtualKey()
-        if vk in _MAC_VK_DIGITS:
+    mods = event.modifiers()
+    if mods & Qt.KeyboardModifier.KeypadModifier:
+        return _DIGIT_KEYS.get(Qt.Key(key)) if key in _DIGIT_KEYS else None
+    vk = event.nativeVirtualKey()
+    if vk:
+        if IS_MAC and vk in _MAC_VK_DIGITS:
             return _MAC_VK_DIGITS[vk]
-    elif sys.platform == "win32":
-        vk = event.nativeVirtualKey()
-        if 0x30 <= vk <= 0x39:
-            return str(vk - 0x30)
+        if sys.platform == "win32" and vk in _WIN_VK_DIGITS:
+            return _WIN_VK_DIGITS[vk]
     if key in _DIGIT_KEYS:
         return _DIGIT_KEYS[Qt.Key(key)]
     text = event.text()
-    shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-    if shift and text in _SHIFTED_DIGITS:
-        return _SHIFTED_DIGITS[text]
-    if not shift and text in _AZERTY_DIGITS:
+    if mods & Qt.KeyboardModifier.ShiftModifier:
+        return _SHIFTED_DIGITS.get(text)
+    if text in _AZERTY_DIGITS and _azerty_layout():
         return _AZERTY_DIGITS[text]
     return None
 

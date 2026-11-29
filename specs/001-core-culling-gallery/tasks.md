@@ -94,7 +94,7 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 ### Tests for User Story 1
 
-- [ ] T018 [P] [US1] Write `tests/unit/test_scanner.py`:
+- [X] T018 [P] [US1] Write `tests/unit/test_scanner.py`:
   - case-insensitive pairing (`img_0001.jpg` + `IMG_0001.CR3`);
   - several RAWs or JPEGs sharing one base name;
   - `RAW_ONLY` / `JPEG_ONLY`;
@@ -104,12 +104,12 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
   - subfolders ignored;
   - `FolderUnavailableError`;
   - `diff_scan` added / removed / changed.
-- [ ] T019 [P] [US1] Write `tests/unit/test_metadata.py`:
+- [X] T019 [P] [US1] Write `tests/unit/test_metadata.py`:
   - JPEG EXIF capture time, sub-seconds, orientation, make/model/serial;
   - CR3 and RAF fixtures read through the box reader and the embedded EXIF;
   - `full_width`/`full_height` from a RAW fixture;
   - a corrupt file falls back to the modification time with `data-model.md Item.capture_time_is_fallback` set.
-- [ ] T020 [P] [US1] Write `tests/unit/test_previews.py`:
+- [X] T020 [P] [US1] Write `tests/unit/test_previews.py`:
   - JPEG decoded via draft at `max_edge`;
   - RAW embedded preview extracted;
   - EXIF orientation applied;
@@ -118,56 +118,56 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 ### Implementation for User Story 1
 
-- [ ] T021 [US1] Implement `scan_folder()` and `diff_scan()` in `src/laica/core/scanner.py` per contracts/core-api.md:
+- [X] T021 [US1] Implement `scan_folder()` and `diff_scan()` in `src/laica/core/scanner.py` per contracts/core-api.md:
   - Top level only, `stat` only.
   - Grouping by `data-model.md Item.base_key`.
   - `data-model.md Item.display_name` and `data-model.md Item.files`.
   - Preview source choice per `data-model.md Item.preview_source`.
   - Sidecar rules per `data-model.md ImageFile.sidecar_of`.
   - `data-model.md ImageFile.size_bytes` and `data-model.md ImageFile.mtime_ns` from `stat`.
-- [ ] T022 [US1] Implement `read_metadata()` in `src/laica/core/metadata.py` per research R5:
+- [X] T022 [US1] Implement `read_metadata()` in `src/laica/core/metadata.py` per research R5:
   - exifread for JPEG and TIFF-based RAWs.
   - An ISO-BMFF box reader for CR3 (`CMT1`/`CMT2`/`CMT3`).
   - Embedded-JPEG EXIF for RAF.
   - rawpy sizes for `data-model.md Item.full_width` / `data-model.md Item.full_height`.
   - Fill `data-model.md Item.capture_time`, `data-model.md Item.capture_time_is_fallback`, `data-model.md Item.orientation`, and the fingerprint fields of `ItemMetadata`.
   - Never raise.
-- [ ] T023 [US1] Add `save_metadata()` to `src/laica/core/session_store.py`. It caches the capture time, orientation and full size per item, accepts an optional fingerprint (filled in by US2), and clears the cache when a file's size or modification time changes
-- [ ] T024 [P] [US1] Implement `load_preview()` in `src/laica/imaging/previews.py` per contracts/core-api.md and research R3/R4: paired JPEG first, else `rawpy.extract_thumb()`; Pillow `draft()` plus resize; orientation; `max_edge=None` gives the full resolution of the source; returns `PreviewImage.is_full_resolution`
-- [ ] T025 [P] [US1] Implement `src/laica/imaging/thumbnail_cache.py` per research R7: a memory LRU capped at about 256 MB, and a disk cache of 512 px JPEGs in `app_cache_dir()` keyed by absolute path, size and modification time
-- [ ] T026 [US1] Implement `PreviewScheduler` in `src/laica/imaging/prefetch.py` per research R6:
+- [X] T023 [US1] Add `save_metadata()` to `src/laica/core/session_store.py`. It caches the capture time, orientation and full size per item, accepts an optional fingerprint (filled in by US2), and clears the cache when a file's size or modification time changes
+- [X] T024 [P] [US1] Implement `load_preview()` in `src/laica/imaging/previews.py` per contracts/core-api.md and research R3/R4: paired JPEG first, else `rawpy.extract_thumb()`; Pillow `draft()` plus resize; orientation; `max_edge=None` gives the full resolution of the source; returns `PreviewImage.is_full_resolution`
+- [X] T025 [P] [US1] Implement `src/laica/imaging/thumbnail_cache.py` per research R7: a memory LRU capped at about 256 MB, and a disk cache of 512 px JPEGs in `app_cache_dir()` keyed by absolute path, size and modification time
+- [X] T026 [US1] Implement `PreviewScheduler` in `src/laica/imaging/prefetch.py` per research R6:
   - a `ThreadPoolExecutor` with max(2, cores − 1) workers;
   - a priority queue (viewer current → viewer neighbours → visible thumbnails → off-screen → metadata);
   - `request` / `cancel` / `set_visible`;
   - a result callback.
   - Leave `set_viewer()` as a stub for US3.
-- [ ] T027 [US1] Implement `src/laica/ui/gallery_model.py`:
+- [X] T027 [US1] Implement `src/laica/ui/gallery_model.py`:
   - A `QAbstractListModel` over the session items, with roles for thumbnail, pair type, preview state and missing flag.
   - Ordering by `data-model.md FolderSession.sort_order`: file name order first, then a single re-order by `data-model.md Item.capture_time` once the metadata pass finishes, keeping the selection (research R5).
   - A Qt-signal bridge for scheduler results.
-- [ ] T028 [US1] Implement `src/laica/ui/gallery_delegate.py`:
+- [X] T028 [US1] Implement `src/laica/ui/gallery_delegate.py`:
   - Paints the thumbnail scaled from the 512 px cache entry.
   - Draws a pair-type corner badge per `data-model.md Item.pair_type` that stays legible from 96 to 512 px.
   - Shows a placeholder and problem note for `NO_PREVIEW` / `ERROR`, and a "missing" overlay for items no longer on disk.
-- [ ] T029 [US1] Implement `src/laica/ui/gallery_view.py`:
+- [X] T029 [US1] Implement `src/laica/ui/gallery_view.py`:
   - `QListView` in icon mode with uniform item sizes.
   - A size slider plus −/+ actions in context G. The range and step follow `data-model.md Settings.thumbnail_size` (step 32 px), the size is persisted via `set_setting`, and the selection stays visible on resize.
   - Arrow, Home/End and PgUp/PgDn navigation; Shift/Mod multi-selection; Mod+A.
   - Report visible rows to the scheduler.
-- [ ] T030 [US1] Implement folder loading in `src/laica/ui/main_window.py`:
+- [X] T030 [US1] Implement folder loading in `src/laica/ui/main_window.py`:
   - Open via Mod+O (native dialog), window drop and the CLI argument.
   - Flow: scan → `SessionStore.open` → model → thumbnails → background metadata pass → reorder.
   - An empty-state message when there are no supported images, and an "unavailable" message on `FolderUnavailableError`.
   - A View ▸ Sort by capture time / file name entry (FR-005).
   - Restore the last selected item, and save the view state on change.
-- [ ] T031 [US1] Implement `src/laica/ui/folder_watcher.py`: a `QFileSystemWatcher` on the open folder with a 500 ms debounce, then `diff_scan` and a model update (research R10). If the folder becomes unavailable, show a banner, keep the session and marks intact, and keep the UI responsive
-- [ ] T032 [P] [US1] Write `tests/ui/test_gallery.py` (pytest-qt):
+- [X] T031 [US1] Implement `src/laica/ui/folder_watcher.py`: a `QFileSystemWatcher` on the open folder with a 500 ms debounce, then `diff_scan` and a model update (research R10). If the folder becomes unavailable, show a banner, keep the session and marks intact, and keep the UI responsive
+- [X] T032 [P] [US1] Write `tests/ui/test_gallery.py` (pytest-qt):
   - open a generated sample folder and check the item count and badges;
   - −/+ change the size and persist it across a new window;
   - navigation keys move the selection;
   - a corrupt file shows a placeholder;
   - a `.txt` file is not shown.
-- [ ] T033 [P] [US1] Implement `tests/tools/make_sample_folder.py` per quickstart.md:
+- [X] T033 [P] [US1] Implement `tests/tools/make_sample_folder.py` per quickstart.md:
   - JPEG+RAW pairs, using copies of the fixture DNG renamed to the JPEG's base name;
   - RAW-only and JPEG-only files;
   - shared and file-specific `.xmp` sidecars;

@@ -16,9 +16,11 @@ from pathlib import Path
 from laica.core.models import (
     SETTING_DEFAULTS,
     FileRole,
+    Fingerprint,
     FolderSession,
     ImageFile,
     Item,
+    ItemMetadata,
     Mark,
     RestoreDecision,
     SortOrder,
@@ -180,10 +182,14 @@ class SessionStore:
 
     # -- open / reconcile ----------------------------------------------------------------
 
-    def open(self, folder: Path, scanned: Sequence[Item] | None = None) -> FolderSession:
+    def open(
+        self, folder: Path, scanned: Sequence[Item] | None = None, *, prune_missing: bool = True
+    ) -> FolderSession:
         """Create or load the session for ``folder`` and reconcile it with a scan.
 
-        If ``scanned`` is not given, the folder is scanned here.
+        If ``scanned`` is not given, the folder is scanned here. ``prune_missing=False`` is used
+        for rescans while the folder stays open, so items that went missing during this session
+        stay visible (contracts/session-store.md, reconciliation).
         """
         if scanned is None:
             from laica.core.scanner import scan_folder
@@ -203,8 +209,9 @@ class SessionStore:
                 )
             else:
                 c.execute("UPDATE folder_session SET opened_at=? WHERE folder_path=?", (now, fkey))
-            # Prune items that were already missing at the previous open.
-            c.execute("DELETE FROM item WHERE folder_path=? AND missing=1", (fkey,))
+            if prune_missing:
+                # Prune items that were already missing at the previous open.
+                c.execute("DELETE FROM item WHERE folder_path=? AND missing=1", (fkey,))
             stored_rows = {
                 r["base_key"]: r
                 for r in c.execute("SELECT * FROM item WHERE folder_path=?", (fkey,))
@@ -302,6 +309,32 @@ class SessionStore:
 
     def _touch(self, c: sqlite3.Connection, fkey: str) -> None:
         c.execute("UPDATE folder_session SET updated_at=? WHERE folder_path=?", (_now(), fkey))
+
+    # -- metadata cache ------------------------------------------------------------------
+
+    def save_metadata(
+        self, folder: Path, key: str, meta: ItemMetadata, fp: Fingerprint | None = None,
+        fallback_size: int | None = None,
+    ) -> None:
+        """Cache the metadata (and optionally the fingerprint) of one item."""
+        fkey = self.key(folder)
+        capture = meta.capture_time.isoformat() if meta.capture_time else None
+        with self._tx() as c:
+            c.execute(
+                "UPDATE item SET capture_time=?, capture_time_is_fallback=?, orientation=?, "
+                "full_width=?, full_height=?, "
+                "fingerprint=COALESCE(?, fingerprint), "
+                "fingerprint_is_fallback=CASE WHEN ? IS NULL THEN fingerprint_is_fallback ELSE ? END, "
+                "fallback_size=COALESCE(?, fallback_size) "
+                "WHERE folder_path=? AND base_key=?",
+                (
+                    capture, int(meta.is_fallback), meta.orientation, meta.full_width,
+                    meta.full_height,
+                    fp.value if fp else None,
+                    fp.value if fp else None, int(fp.is_fallback) if fp else 0,
+                    fallback_size, fkey, key,
+                ),
+            )
 
     # -- view state ----------------------------------------------------------------------
 

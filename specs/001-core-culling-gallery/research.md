@@ -99,8 +99,9 @@ restoring a moved folder); R3, R5, R6, R8 and R13 were updated for them.
 - **Decision**: A shared `concurrent.futures.ThreadPoolExecutor` for decoding and metadata, sized
   to the number of CPU cores minus one, with a minimum of 2. Results reach the GUI through Qt
   signals (queued connections). Jobs are prioritised in this order: large-view current item,
-  then large-view neighbours (±2), then visible thumbnails, then off-screen thumbnails, then
-  fingerprint metadata. Pending jobs for items scrolled out of view are cancelled.
+  then large-view neighbours (±2), then visible thumbnails, then metadata (capture time and
+  fingerprint), then off-screen thumbnails. (Updated during implementation: metadata runs before
+  off-screen thumbnails, because the one-time capture-time re-order waits for it.) Pending jobs for items scrolled out of view are cancelled.
 - **Zoom-aware prefetch**: At fit-to-window, neighbours are prefetched at screen size. When the
   large view is zoomed in, the current item and its ±1 neighbours are also decoded at full preview
   resolution, because zoom carries over to the next item (FR-010b). The ±2 neighbours stay at
