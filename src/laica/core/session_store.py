@@ -25,6 +25,8 @@ from laica.core.models import (
     Item,
     ItemMetadata,
     Mark,
+    RemovalPlan,
+    RemovalResult,
     RestoreDecision,
     SessionMatch,
     SortOrder,
@@ -477,6 +479,37 @@ class SessionStore:
         return DecisionChange(
             item_keys=tuple(after), kind=DecisionKind.RESTORE, before=before, after=after
         )
+
+    # -- finalize ------------------------------------------------------------------------
+
+    def apply_finalize_result(self, folder: Path, result: RemovalResult, plan: RemovalPlan) -> None:
+        """Bring the store in line with what finalize removed (one transaction).
+
+        * An item with no image file left is removed from the session.
+        * An item with image files left keeps its rating. A partial entry (the user kept an
+          image file) becomes unmarked; an entry with failed files stays rejected for a retry.
+        """
+        fkey = self.key(folder)
+        removed = result.removed_names()
+        with self._tx() as c:
+            for entry in plan.entries:
+                all_files = [*entry.remove, *entry.keep]
+                for f in all_files:
+                    if f.name in removed:
+                        c.execute(
+                            "DELETE FROM item_file WHERE folder_path=? AND name=?", (fkey, f.name)
+                        )
+                left = [f for f in all_files if f.is_image and f.name not in removed]
+                if not left:
+                    c.execute(
+                        "DELETE FROM item WHERE folder_path=? AND base_key=?", (fkey, entry.item_key)
+                    )
+                elif entry.partial:
+                    c.execute(
+                        "UPDATE item SET mark=? WHERE folder_path=? AND base_key=?",
+                        (Mark.NONE.value, fkey, entry.item_key),
+                    )
+            self._touch(c, fkey)
 
     # -- view state ----------------------------------------------------------------------
 

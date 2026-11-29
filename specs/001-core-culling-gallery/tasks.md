@@ -251,7 +251,7 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 ### Tests for User Story 5
 
-- [ ] T050 [P] [US5] Write `tests/unit/test_finalize_plan.py`:
+- [X] T050 [P] [US5] Write `tests/unit/test_finalize_plan.py`:
   - only `REJECT` items are included, with all files ticked by default;
   - sidecar rules per data-model.md "Sidecar rules": a file-specific sidecar follows its file, and a shared sidecar is removed only when all image files are ticked;
   - an item whose image files are all unticked is excluded;
@@ -260,35 +260,35 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
   - `data-model.md RemovalPlan.unmarked_count`;
   - a new `data-model.md RemovalPlan.id` per call;
   - pure: no disk access beyond reading.
-- [ ] T051 [P] [US5] Write `tests/unit/test_finalize_execute.py` using `RecordingTrash`:
+- [X] T051 [P] [US5] Write `tests/unit/test_finalize_execute.py` using `RecordingTrash`:
   - `ConfirmationMismatchError` for a stale plan id;
   - only `remove` files are trashed, and `keep` files and unrelated files are never touched;
   - `changed_since_plan` and `missing` reasons per `data-model.md RemovalResult.failed`;
   - trash unavailable → callback invoked once with all affected paths; `True` deletes permanently, `False` gives `no_trash_declined`;
   - processing continues after a per-file failure.
-- [ ] T052 [P] [US5] Write `tests/unit/test_finalize_result.py` for `apply_finalize_result()`, per data-model.md "Applying the result to the session":
+- [X] T052 [P] [US5] Write `tests/unit/test_finalize_result.py` for `apply_finalize_result()`, per data-model.md "Applying the result to the session":
   - a fully removed item is dropped;
   - a partial item keeps its rating, gets mark `NONE` and has its pair type re-derived;
   - an item with failed files stays `REJECT`.
-- [ ] T053 [P] [US5] Write `tests/integration/test_finalize_real_trash.py`: real `SystemTrash` on a temporary folder (skipped where no trash is available). Exactly the ticked files are gone from the folder, and hashes of every other file are unchanged (SC-005, SC-006)
-- [ ] T054 [P] [US5] Write `tests/unit/test_removal_isolation.py`, which runs `ruff check --select TID251` over `src/` and asserts no violations. A separately generated probe module that calls `os.remove` must be reported, which proves the rule is active (research R9)
+- [X] T053 [P] [US5] Write `tests/integration/test_finalize_real_trash.py`: real `SystemTrash` on a temporary folder (skipped where no trash is available). Exactly the ticked files are gone from the folder, and hashes of every other file are unchanged (SC-005, SC-006)
+- [X] T054 [P] [US5] Write `tests/unit/test_removal_isolation.py`, which runs `ruff check --select TID251` over `src/` and asserts no violations. A separately generated probe module that calls `os.remove` must be reported, which proves the rule is active (research R9)
 
 ### Implementation for User Story 5
 
-- [ ] T055 [P] [US5] Implement `TrashBackend`, `SystemTrash` (send2trash) and `TrashUnavailableError` in `src/laica/platform/trash.py`, mapping send2trash's `TrashPermissionError` and volume-without-trash `OSError` to `TrashUnavailableError`. Implement `RecordingTrash` in `tests/helpers/trash.py`
-- [ ] T056 [US5] Implement `plan_removal(session, unticked)` in `src/laica/core/finalize.py` per contracts/core-api.md and research R17:
+- [X] T055 [P] [US5] Implement `TrashBackend`, `SystemTrash` (send2trash) and `TrashUnavailableError` in `src/laica/platform/trash.py`, mapping send2trash's `TrashPermissionError` and volume-without-trash `OSError` to `TrashUnavailableError`. Implement `RecordingTrash` in `tests/helpers/trash.py`
+- [X] T056 [US5] Implement `plan_removal(session, unticked)` in `src/laica/core/finalize.py` per contracts/core-api.md and research R17:
   - `data-model.md RemovalSelection.unticked` as input;
   - `data-model.md RemovalPlan.entries` with `data-model.md RemovalEntry.remove` / `data-model.md RemovalEntry.keep`;
   - the sidecar rules using `data-model.md ImageFile.sidecar_of`;
   - totals and `unmarked_count`;
   - a fresh `id` on every call.
-- [ ] T057 [US5] Implement `RemovalConfirmation.from_user(plan)` and `execute()` in `src/laica/core/finalize.py` per contracts/core-api.md:
+- [X] T057 [US5] Implement `RemovalConfirmation.from_user(plan)` and `execute()` in `src/laica/core/finalize.py` per contracts/core-api.md:
   - check the plan id;
   - re-check `data-model.md ImageFile.size_bytes` / `data-model.md ImageFile.mtime_ns` before each file;
   - trash first, and permanent deletion only via the `on_trash_unavailable` callback;
   - full `RemovalResult` with the reasons from `data-model.md RemovalResult.failed`.
-- [ ] T058 [US5] Add `apply_finalize_result()` to `src/laica/core/session_store.py` as one transaction, per contracts/session-store.md "Finalize" and data-model.md "Applying the result to the session"
-- [ ] T059 [US5] Implement the finalize overview in `src/laica/ui/finalize_dialog.py`:
+- [X] T058 [US5] Add `apply_finalize_result()` to `src/laica/core/session_store.py` as one transaction, per contracts/session-store.md "Finalize" and data-model.md "Applying the result to the session"
+- [X] T059 [US5] Implement the finalize overview in `src/laica/ui/finalize_dialog.py`:
   - Rows are items with a thumbnail, with their files indented below, and "kept" files shown separately.
   - Totals for ticked files only, the unmarked count with "will stay in place", and a "nothing will be removed" state.
   - ↑/↓ navigation; Space ticks or unticks a file row, or all of an item's image files on an item row.
@@ -296,9 +296,9 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
   - Every change rebuilds the plan via `plan_removal`.
   - Esc cancels and discards the unticked state; Mod+Enter confirms.
   - Register the context F actions in `src/laica/ui/shortcuts.py`.
-- [ ] T060 [US5] Add the permanent-delete confirmation (a separate dialog listing the affected files, default button = cancel) and the result dialog (counts trashed / deleted, failed files with reasons) to `src/laica/ui/finalize_dialog.py`. Run `execute()` on a worker thread with a progress indicator so the GUI stays responsive (FR-030)
-- [ ] T061 [US5] Wire Cull ▸ Finalize (Mod+Enter in G and L) in `src/laica/ui/main_window.py`. After the result, call `apply_finalize_result()`, refresh the model (pair types updated, removed items gone) and update the status counts
-- [ ] T062 [P] [US5] Write `tests/ui/test_finalize_dialog.py` (pytest-qt, `RecordingTrash`):
+- [X] T060 [US5] Add the permanent-delete confirmation (a separate dialog listing the affected files, default button = cancel) and the result dialog (counts trashed / deleted, failed files with reasons) to `src/laica/ui/finalize_dialog.py`. Run `execute()` on a worker thread with a progress indicator so the GUI stays responsive (FR-030)
+- [X] T061 [US5] Wire Cull ▸ Finalize (Mod+Enter in G and L) in `src/laica/ui/main_window.py`. After the result, call `apply_finalize_result()`, refresh the model (pair types updated, removed items gone) and update the status counts
+- [X] T062 [P] [US5] Write `tests/ui/test_finalize_dialog.py` (pytest-qt, `RecordingTrash`):
   - the overview lists the expected files;
   - Space on a RAW row moves it and its sidecar to kept;
   - U removes an item and the totals update;

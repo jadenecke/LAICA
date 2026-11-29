@@ -93,6 +93,10 @@ class MainWindow(QMainWindow):
         self.session: FolderSession | None = None
         self.history: DecisionHistory | None = None
         self.restore_banner: RestoreBanner | None = None
+        self.trash_factory: Callable[[], object] | None = None  # tests inject a recording trash
+        self._finalize_dialog: object | None = None
+        self.last_finalize_result: object | None = None
+        self.show_finalize_results = True
         self._generation = 0
         self._pending_meta: set[str] = set()
         self.bridge = GuiBridge()
@@ -214,6 +218,20 @@ class MainWindow(QMainWindow):
         r.register("restore.dismiss", "Dismiss banner (ask next time)", ["Escape"], [R],
                    self.restore_dismiss, group="Restore", enabled=self._banner_shown)
 
+        # Finalize (US5): actions in context F are routed to the open overview dialog.
+        r.register("cull.finalize", "Finalize: review and remove rejected files…", ["Mod+Enter"], [G, L],
+                   self.open_finalize, group="Cull")
+        fin = lambda name: (lambda: self._finalize_call(name))  # noqa: E731
+        r.register("finalize.rows", "Move between rows", ["Down", "Up"], ["F"], group="Finalize")
+        r.register("finalize.toggle", "Tick / untick file (photo row: all its images)", ["Space"], ["F"],
+                   fin("toggle_current"), group="Finalize")
+        r.register("finalize.take_out", "Take photo out of removal set", ["U", "Delete", "Backspace"], ["F"],
+                   fin("take_out_current"), group="Finalize")
+        r.register("finalize.confirm", "Confirm: move ticked files to Trash", ["Mod+Enter"], ["F"],
+                   fin("confirm"), group="Finalize")
+        r.register("finalize.cancel", "Cancel (no change on disk)", ["Escape"], ["F"], fin("reject"),
+                   group="Finalize")
+
         self.add_menu_action("File", "file.open")
         self.add_menu_action("Edit", "edit.undo")
         self.add_menu_action("Edit", "edit.redo")
@@ -222,6 +240,8 @@ class MainWindow(QMainWindow):
         self.add_menu_action("Cull", "cull.clear")
         self.menus["Cull"].addSeparator()
         self.add_menu_action("Cull", "cull.auto_advance")
+        self.menus["Cull"].addSeparator()
+        self.add_menu_action("Cull", "cull.finalize")
         self.add_menu_action("View", "view.smaller")
         self.add_menu_action("View", "view.larger")
         self.menus["View"].addSeparator()
@@ -564,6 +584,39 @@ class MainWindow(QMainWindow):
 
     def on_decisions_changed(self, change: DecisionChange) -> None:
         """Hook for the large view (US3)."""
+
+    # -- finalize (US5) ------------------------------------------------------------------
+
+    def open_finalize(self) -> None:
+        if self.session is None or self.history is None or self.store.read_only:
+            return
+        from laica.core.finalize import system_trash
+        from laica.ui.finalize_dialog import FinalizeDialog
+
+        dialog = FinalizeDialog(
+            self, self.session, self.history, self.trash_factory or system_trash,
+            lambda key: self.model.thumbs.get(key), self.bridge,
+        )
+        dialog.suppress_result_dialog = not self.show_finalize_results
+        self._finalize_dialog = dialog
+        try:
+            accepted = dialog.exec() == FinalizeDialog.DialogCode.Accepted
+        finally:
+            self._finalize_dialog = None
+        if accepted and dialog.result is not None:
+            self.store.apply_finalize_result(self.session.folder_path, dialog.result, dialog.plan)
+            self.last_finalize_result = dialog.result
+            self._rescan()
+        self.update_counts()
+        self.model.refresh_all()
+        if self.proxy.active:
+            self.proxy.refilter()
+        self.focus_main_view()
+
+    def _finalize_call(self, name: str) -> None:
+        dialog = getattr(self, "_finalize_dialog", None)
+        if dialog is not None:
+            getattr(dialog, name)()
 
     def focus_main_view(self) -> None:
         if self.stack.currentIndex() == GALLERY_PAGE:
