@@ -191,9 +191,12 @@ restoring a moved folder); R3, R5, R6, R8 and R13 were updated for them.
   - CI on GitHub Actions with a Windows, macOS and Linux matrix.
 - **Fixtures**:
   - Pairing and finalize tests use generated dummy files; only extensions and names matter.
-  - Preview, metadata and fingerprint tests use a handful of small CC0 RAW samples (from
-    raw.pixls.us), including at least one CR3, one RAF and one RAW with a small preview. They are
-    stored under `tests/fixtures/raw/` using Git LFS.
+  - Preview, metadata and fingerprint tests use synthetic RAW files generated at test time by
+    `tests/helpers/raw_fixtures.py`: valid DNGs that LibRaw reads (including one with a small
+    preview), CR3-shaped files with `CMT1`–`CMT3` boxes, and RAF headers with an EXIF JPEG.
+    (Updated during implementation: Git LFS is not available, and generated files keep the
+    suite offline, small and reproducible. Real camera samples can be added later as an
+    optional, skipped-if-missing suite.)
   - Perf tests generate synthetic 24 MP JPEGs, with embedded-thumbnail DNG copies, into a
     temporary directory.
   - Fingerprint tests generate JPEGs with chosen EXIF values using Pillow.

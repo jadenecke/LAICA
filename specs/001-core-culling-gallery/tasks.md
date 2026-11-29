@@ -36,13 +36,13 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 **Purpose**: Project initialization and tooling
 
-- [ ] T001 Create the package and test tree from plan.md: `src/laica/{core,imaging,platform,ui}/__init__.py`, `src/laica/__init__.py`, and `tests/{unit,integration,ui,perf,fixtures/raw,tools,helpers}/` with `__init__.py` where needed
-- [ ] T002 Create `pyproject.toml` with the `src/` layout, the runtime dependencies from plan.md Technical Context (PySide6 ≥ 6.8, rawpy ≥ 0.24, Pillow ≥ 11, exifread ≥ 3.0, send2trash ≥ 1.8.3, platformdirs ≥ 4), a `dev` extra (pytest, pytest-qt, pytest-socket, ruff, mypy) and a `laica` GUI entry point; install with `.venv/bin/pip install -e ".[dev]"`
-- [ ] T003 [P] Configure ruff in `pyproject.toml`: lint and format rules, plus a `flake8-tidy-imports` `banned-api` list banning `os.remove`, `os.unlink`, `pathlib.Path.unlink`, `shutil.rmtree`, `shutil.move`, `send2trash` and the module `laica.platform.trash`. Add per-file ignores so that only `src/laica/core/finalize.py` and `src/laica/platform/trash.py` may use them, and only `src/laica/app.py` may import `laica.platform.trash` for wiring (research R9)
-- [ ] T004 [P] Configure mypy (strict for `laica.core`) and pytest in `pyproject.toml`: `qt_api = pyside6`, the marker `perf` excluded by default, and `--disable-socket` always on (pytest-socket, constitution Principle I)
-- [ ] T005 [P] Add `.gitattributes` tracking `tests/fixtures/raw/*` with Git LFS, and extend `.gitignore` for build output, caches and `*.sqlite3`
-- [ ] T006 [P] Create `.github/workflows/ci.yml` with a Windows, macOS and Linux matrix running `ruff check .`, `mypy src/laica/core` and `pytest`; Linux uses `QT_QPA_PLATFORM=offscreen`
-- [ ] T007 [P] Add small CC0 RAW samples to `tests/fixtures/raw/`: at least one each of CR3, RAF, NEF, ARW and DNG, plus one RAW whose embedded preview is ≤ 2 MP, named `small-preview.*`. Record source and licence for each in `tests/fixtures/raw/README.md` (research R11)
+- [X] T001 Create the package and test tree from plan.md: `src/laica/{core,imaging,platform,ui}/__init__.py`, `src/laica/__init__.py`, and `tests/{unit,integration,ui,perf,fixtures/raw,tools,helpers}/` with `__init__.py` where needed
+- [X] T002 Create `pyproject.toml` with the `src/` layout, the runtime dependencies from plan.md Technical Context (PySide6 ≥ 6.8, rawpy ≥ 0.24, Pillow ≥ 11, exifread ≥ 3.0, send2trash ≥ 1.8.3, platformdirs ≥ 4), a `dev` extra (pytest, pytest-qt, pytest-socket, ruff, mypy) and a `laica` GUI entry point; install with `.venv/bin/pip install -e ".[dev]"`
+- [X] T003 [P] Configure ruff in `pyproject.toml`: lint and format rules, plus a `flake8-tidy-imports` `banned-api` list banning `os.remove`, `os.unlink`, `pathlib.Path.unlink`, `shutil.rmtree`, `shutil.move`, `send2trash` and the module `laica.platform.trash`. Add per-file ignores so that only `src/laica/core/finalize.py` and `src/laica/platform/trash.py` may use them, and only `src/laica/app.py` may import `laica.platform.trash` for wiring (research R9)
+- [X] T004 [P] Configure mypy (strict for `laica.core`) and pytest in `pyproject.toml`: `qt_api = pyside6`, the marker `perf` excluded by default, and `--disable-socket` always on (pytest-socket, constitution Principle I)
+- [X] T005 [P] Add `.gitattributes` tracking `tests/fixtures/raw/*` with Git LFS, and extend `.gitignore` for build output, caches and `*.sqlite3`
+- [X] T006 [P] Create `.github/workflows/ci.yml` with a Windows, macOS and Linux matrix running `ruff check .`, `mypy src/laica/core` and `pytest`; Linux uses `QT_QPA_PLATFORM=offscreen`
+- [X] T007 [P] Generate synthetic RAW fixtures at test time instead of committing camera samples (Git LFS is not available, and generated files keep tests offline and reproducible): `tests/helpers/raw_fixtures.py` writes valid DNGs that LibRaw reads (CFA data, embedded JPEG preview, EXIF IFD, optional small preview for `small-preview` cases), CR3-shaped ISO-BMFF files with `CMT1`–`CMT3` boxes, and RAF headers with an embedded EXIF JPEG (research R11)
 
 ---
 

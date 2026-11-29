@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+# Synthetic test fixtures are generated at test time (tests/helpers/raw_fixtures.py).
+*.jpg binary
+*.dng binary
+*.cr3 binary
+*.raf binary

@@ -1,0 +1,100 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "laica"
+version = "0.1.0"
+description = "Local, assistive photo culling: fast JPG+RAW culling that leaves every decision to you."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "LicenseRef-Proprietary"
+dependencies = [
+    "PySide6>=6.8",
+    "rawpy>=0.24",
+    "Pillow>=11",
+    "exifread>=3.0",
+    "send2trash>=1.8.3",
+    "platformdirs>=4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-qt>=4.4",
+    "pytest-socket>=0.7",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[project.gui-scripts]
+laica = "laica.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# ---------------------------------------------------------------------------
+# ruff
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "TID"]
+ignore = ["E501"]  # long lines are handled by the formatter
+
+# Constitution Principle III: only laica/core/finalize.py may remove or move files
+# (research R9). Instance-method calls such as `some_path.unlink()` cannot be
+# resolved statically; tests/unit/test_removal_isolation.py adds a textual check.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.remove".msg = "File removal is only allowed in laica/core/finalize.py (constitution III)."
+"os.unlink".msg = "File removal is only allowed in laica/core/finalize.py (constitution III)."
+"os.rmdir".msg = "File removal is only allowed in laica/core/finalize.py (constitution III)."
+"os.rename".msg = "Moving files is only allowed in laica/core/finalize.py (constitution III)."
+"os.replace".msg = "Moving files is only allowed in laica/core/finalize.py (constitution III)."
+"pathlib.Path.unlink".msg = "File removal is only allowed in laica/core/finalize.py (constitution III)."
+"pathlib.Path.rename".msg = "Moving files is only allowed in laica/core/finalize.py (constitution III)."
+"pathlib.Path.replace".msg = "Moving files is only allowed in laica/core/finalize.py (constitution III)."
+"shutil.rmtree".msg = "File removal is only allowed in laica/core/finalize.py (constitution III)."
+"shutil.move".msg = "Moving files is only allowed in laica/core/finalize.py (constitution III)."
+"send2trash".msg = "Trash access goes through laica.platform.trash, used only by laica/core/finalize.py."
+"laica.platform.trash".msg = "Only laica/core/finalize.py may use the trash backend (constitution III)."
+
+[tool.ruff.lint.per-file-ignores]
+"src/laica/core/finalize.py" = ["TID251"]
+"src/laica/platform/trash.py" = ["TID251"]
+# Caches in the per-user cache directory (never the photo folder) may replace their own files.
+"src/laica/imaging/thumbnail_cache.py" = ["TID251"]
+# Tests create and clean up their own temporary files and use the trash backends directly.
+"tests/**" = ["TID251"]
+
+# ---------------------------------------------------------------------------
+# mypy
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+packages = ["laica.core"]
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["exifread", "exifread.*", "rawpy", "rawpy.*", "send2trash", "send2trash.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------------------
+# pytest
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+qt_api = "pyside6"
+# Constitution Principle I: no test may open a network connection.
+addopts = "--disable-socket --allow-unix-socket -m 'not perf' -ra"
+markers = [
+    "perf: performance budget checks (run with `pytest tests/perf -m perf`)",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:exifread.*",
+]
