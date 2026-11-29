@@ -86,10 +86,7 @@ class _TiffBuilder:
         body = bytearray(struct.pack("<H", len(entries)))
         for e in entries:
             raw, count = _encode_values(e.typ, e.values)
-            if len(raw) <= 4:
-                val = raw.ljust(4, b"\0")
-            else:
-                val = struct.pack("<I", self.add_blob(raw))
+            val = raw.ljust(4, b"\0") if len(raw) <= 4 else struct.pack("<I", self.add_blob(raw))
             body += struct.pack("<HHI", e.tag, e.typ, count) + val
         body += struct.pack("<I", next_ifd)
         self.buf[ifd_off : ifd_off + size] = body

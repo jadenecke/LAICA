@@ -32,6 +32,7 @@ CREATE TABLE item (
     fingerprint   TEXT,                         -- SHA-256 hex (research R16); NULL until metadata read
     fingerprint_is_fallback INTEGER NOT NULL DEFAULT 0,
     fallback_size INTEGER,                      -- size of largest image file, for fallback matching
+    missing       INTEGER NOT NULL DEFAULT 0,   -- 1 = not on disk at the last open; pruned next open
     PRIMARY KEY (folder_path, base_key)
 );
 
@@ -58,7 +59,8 @@ CREATE TABLE preference (
 **Reconciliation on open**:
 - Items found by the scan but not in the store are inserted as `NONE` with rating 0.
 - Items in the store but no longer on disk are kept for this session only, flagged as missing in
-  the UI, and pruned the next time the folder is opened.
+  the UI (`missing = 1`), and pruned the next time the folder is opened. An item that reappears
+  on disk before then has its flag cleared.
 - File size and modification time are refreshed from the scan. If they changed, the cached
   metadata and fingerprint are cleared and read again.
 

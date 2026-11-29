@@ -52,32 +52,32 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T008 [P] Implement all enums and dataclasses in `src/laica/core/models.py` exactly as defined in data-model.md:
+- [X] T008 [P] Implement all enums and dataclasses in `src/laica/core/models.py` exactly as defined in data-model.md:
   - Enums: `FileRole`, `PairType`, `Mark`, `SortOrder`, `PreviewState`, `ZoomLevel`, `RestoreDecision`.
   - Entities: `FolderSession`, `Item`, `ImageFile`, `ViewerState`, `DecisionChange`, `SessionMatch`, `RemovalEntry`, `RemovalPlan`, `RemovalResult`, plus `ItemMetadata` and `Fingerprint` from contracts/core-api.md.
   - Make `Item.pair_type` a derived property per `data-model.md Item.pair_type`.
   - Validate `data-model.md Item.rating` (0..5) and `data-model.md Item.mark` on construction.
   - Make `RemovalPlan` and `RemovalEntry` frozen.
-- [ ] T009 [P] Implement the extension → role mapping in `src/laica/core/formats.py` per the data-model.md Formats table (`data-model.md ImageFile.role`), case-insensitive; unknown extensions return `None`
-- [ ] T010 [P] Implement `app_data_dir()`, `app_cache_dir()` (platformdirs, app name "LAICA") and `normalise_folder_path()` in `src/laica/platform/paths.py`. Normalisation is absolute and resolved, and case-folded on case-insensitive filesystems (`data-model.md FolderSession.folder_path`)
-- [ ] T011 Implement `SessionStore` basics in `src/laica/core/session_store.py`:
+- [X] T009 [P] Implement the extension → role mapping in `src/laica/core/formats.py` per the data-model.md Formats table (`data-model.md ImageFile.role`), case-insensitive; unknown extensions return `None`
+- [X] T010 [P] Implement `app_data_dir()`, `app_cache_dir()` (platformdirs, app name "LAICA") and `normalise_folder_path()` in `src/laica/platform/paths.py`. Normalisation is absolute and resolved, and case-folded on case-insensitive filesystems (`data-model.md FolderSession.folder_path`)
+- [X] T011 Implement `SessionStore` basics in `src/laica/core/session_store.py`:
   - Create schema v1 exactly as in contracts/session-store.md (WAL, `synchronous=NORMAL`, foreign keys on).
   - Check `user_version`; open a newer database read-only and expose a warning flag.
   - `open(folder)`, with reconciliation per contracts/session-store.md "Reconciliation on open".
   - `save_view_state()` (`data-model.md FolderSession.sort_order`, `data-model.md FolderSession.last_selected_key`).
   - `get_setting()` / `set_setting()` with the defaults from `data-model.md Settings.thumbnail_size`, `data-model.md Settings.auto_advance` and `data-model.md Settings.full_raw_zoom`.
   - Commit every mutating call before returning.
-- [ ] T012 [P] Write `tests/unit/test_session_store_base.py`: schema creation, reconciliation (new / missing / changed files), read-only open of a newer `user_version`, settings defaults and round-trip, and durability (write, close without explicit flush, reopen in a new connection)
-- [ ] T013 [P] Create `tests/conftest.py` and `tests/helpers/files.py` with fixtures for temporary photo folders: dummy JPEG/RAW/XMP files by name, real small JPEGs with chosen EXIF via Pillow, and file hashing for "unchanged on disk" assertions. Add `tests/unit/test_no_network.py`, which asserts that opening a socket fails under the test configuration
-- [ ] T014 [P] Implement the dark Fusion palette and style sheet in `src/laica/ui/theme.py` (constitution Principle IX)
-- [ ] T015 Implement the central action registry in `src/laica/ui/shortcuts.py`:
+- [X] T012 [P] Write `tests/unit/test_session_store_base.py`: schema creation, reconciliation (new / missing / changed files), read-only open of a newer `user_version`, settings defaults and round-trip, and durability (write, close without explicit flush, reopen in a new connection)
+- [X] T013 [P] Create `tests/conftest.py` and `tests/helpers/files.py` with fixtures for temporary photo folders: dummy JPEG/RAW/XMP files by name, real small JPEGs with chosen EXIF via Pillow, and file hashing for "unchanged on disk" assertions. Add `tests/unit/test_no_network.py`, which asserts that opening a socket fails under the test configuration
+- [X] T014 [P] Implement the dark Fusion palette and style sheet in `src/laica/ui/theme.py` (constitution Principle IX)
+- [X] T015 Implement the central action registry in `src/laica/ui/shortcuts.py`:
   - Contexts G, L, F and R as in contracts/keyboard-shortcuts.md.
   - Each key has exactly one meaning per context, and the registry raises on duplicates.
   - Number keys are matched by physical key (main row and numpad); `+` also accepts `=`.
   - Standard `QKeySequence` keys for Open, Undo, Redo and Preferences.
   - The registry can be queried, for the overlay and for tooltips.
-- [ ] T016 [P] Implement the `?`/F1 shortcut overlay in `src/laica/ui/shortcut_overlay.py`, rendering every registered action grouped by context
-- [ ] T017 Implement the app shell:
+- [X] T016 [P] Implement the `?`/F1 shortcut overlay in `src/laica/ui/shortcut_overlay.py`, rendering every registered action grouped by context
+- [X] T017 Implement the app shell:
   - `src/laica/ui/main_window.py`: menus File / Edit / View / Cull / Help, a central stacked widget for the gallery and large view, a status bar and a banner slot.
   - `src/laica/app.py`: QApplication, theme, SessionStore, action registry and overlay wiring.
   - `src/laica/__main__.py`: `python -m laica [folder]`.

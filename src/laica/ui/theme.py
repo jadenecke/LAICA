@@ -1,0 +1,72 @@
+"""Dark, minimal theme (constitution Principle IX): the image is the focus."""
+
+from __future__ import annotations
+
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QApplication
+
+BG = "#151618"
+SURFACE = "#1d1f22"
+SURFACE_HI = "#26292d"
+BORDER = "#2f3337"
+TEXT = "#e6e6e6"
+TEXT_DIM = "#9aa0a6"
+ACCENT = "#4c9aff"
+KEEP = "#3ecf8e"
+REJECT = "#ff5c5c"
+STAR = "#ffc940"
+
+STYLE_SHEET = f"""
+QWidget {{ color: {TEXT}; font-size: 13px; }}
+QMainWindow, QDialog {{ background: {BG}; }}
+QMenuBar {{ background: {BG}; border: none; }}
+QMenuBar::item:selected {{ background: {SURFACE_HI}; }}
+QMenu {{ background: {SURFACE}; border: 1px solid {BORDER}; padding: 4px; }}
+QMenu::item {{ padding: 5px 24px 5px 16px; border-radius: 4px; }}
+QMenu::item:selected {{ background: {SURFACE_HI}; }}
+QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 8px; }}
+QStatusBar {{ background: {BG}; color: {TEXT_DIM}; border-top: 1px solid {BORDER}; }}
+QStatusBar QLabel {{ color: {TEXT_DIM}; padding: 0 8px; }}
+QListView {{ background: {BG}; border: none; outline: none; }}
+QTreeWidget {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 6px; outline: none; }}
+QTreeWidget::item {{ padding: 3px; }}
+QTreeWidget::item:selected {{ background: {SURFACE_HI}; color: {TEXT}; }}
+QHeaderView::section {{ background: {SURFACE}; color: {TEXT_DIM}; border: none; padding: 4px; }}
+QPushButton {{
+    background: {SURFACE_HI}; border: 1px solid {BORDER}; border-radius: 6px; padding: 6px 14px;
+}}
+QPushButton:hover {{ border-color: {ACCENT}; }}
+QPushButton:default {{ border-color: {ACCENT}; }}
+QPushButton#danger {{ background: #5a1f22; border-color: {REJECT}; }}
+QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}
+QSlider::handle:horizontal {{
+    width: 12px; margin: -5px 0; border-radius: 6px; background: {TEXT_DIM};
+}}
+QCheckBox {{ spacing: 8px; }}
+QLabel#dim {{ color: {TEXT_DIM}; }}
+QFrame#banner {{ background: {SURFACE_HI}; border-bottom: 1px solid {BORDER}; }}
+QToolTip {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {BORDER}; }}
+"""
+
+
+def apply_theme(app: QApplication) -> None:
+    app.setStyle("Fusion")
+    pal = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: BG,
+        QPalette.ColorRole.WindowText: TEXT,
+        QPalette.ColorRole.Base: SURFACE,
+        QPalette.ColorRole.AlternateBase: SURFACE_HI,
+        QPalette.ColorRole.Text: TEXT,
+        QPalette.ColorRole.Button: SURFACE_HI,
+        QPalette.ColorRole.ButtonText: TEXT,
+        QPalette.ColorRole.Highlight: ACCENT,
+        QPalette.ColorRole.HighlightedText: "#ffffff",
+        QPalette.ColorRole.ToolTipBase: SURFACE,
+        QPalette.ColorRole.ToolTipText: TEXT,
+        QPalette.ColorRole.PlaceholderText: TEXT_DIM,
+    }
+    for role, color in roles.items():
+        pal.setColor(role, QColor(color))
+    app.setPalette(pal)
+    app.setStyleSheet(STYLE_SHEET)
