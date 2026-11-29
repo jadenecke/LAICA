@@ -22,8 +22,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from laica.core.fingerprint import fingerprint
+from laica.core.history import DecisionHistory, mark_change
 from laica.core.metadata import read_metadata
-from laica.core.models import FolderSession, Item, ItemMetadata, PreviewState, SortOrder
+from laica.core.models import (
+    DecisionChange,
+    Fingerprint,
+    FolderSession,
+    Item,
+    ItemMetadata,
+    Mark,
+    PreviewState,
+    RestoreDecision,
+    SessionMatch,
+    SortOrder,
+)
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
 from laica.imaging.prefetch import JobScheduler, PreviewScheduler, Priority
@@ -34,8 +47,9 @@ from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel, sort_items
 from laica.ui.gallery_view import GalleryView
 from laica.ui.qt_util import GuiBridge, pil_to_qimage, run_in_thread
+from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
-from laica.ui.shortcuts import ALL_CONTEXTS, ActionRegistry, G, L
+from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, G, L, R
 
 EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE = 0, 1, 2
 
@@ -77,6 +91,8 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.session: FolderSession | None = None
+        self.history: DecisionHistory | None = None
+        self.restore_banner: RestoreBanner | None = None
         self._generation = 0
         self._pending_meta: set[str] = set()
         self.bridge = GuiBridge()
@@ -179,7 +195,33 @@ class MainWindow(QMainWindow):
         r.register("view.sort_name", "Sort by file name", [], [G, L],
                    lambda: self.set_sort_order(SortOrder.FILE_NAME), group="View")
 
+        # Decisions (US2)
+        r.register("cull.keep", "Keep", ["P"], [G, L], lambda: self.set_mark(Mark.KEEP), group="Cull")
+        r.register("cull.reject", "Reject (no file is changed)", ["X"], [G, L],
+                   lambda: self.set_mark(Mark.REJECT), group="Cull")
+        r.register("cull.clear", "Clear mark", ["U"], [G, L], lambda: self.set_mark(Mark.NONE), group="Cull")
+        r.register("cull.auto_advance", "Toggle auto-advance", ["A"], [G, L], self.toggle_auto_advance,
+                   group="Cull")
+        redo_keys = ["Mod+Shift+Z"] if IS_MAC else ["Mod+Shift+Z", "Mod+Y"]
+        r.register("edit.undo", "Undo", ["Mod+Z"], [G, L, "F"], self.undo, group="Edit",
+                   enabled=lambda: self.history is not None and self.history.can_undo)
+        r.register("edit.redo", "Redo", redo_keys, [G, L, "F"], self.redo, group="Edit",
+                   enabled=lambda: self.history is not None and self.history.can_redo)
+        r.register("restore.apply", "Restore earlier marks", ["Mod+R"], [G, L, R], self.restore_earlier,
+                   group="Restore", enabled=self._banner_shown)
+        r.register("restore.fresh", "Start fresh (don't ask again)", ["Mod+Shift+R"], [G, L, R],
+                   self.restore_decline, group="Restore", enabled=self._banner_shown)
+        r.register("restore.dismiss", "Dismiss banner (ask next time)", ["Escape"], [R],
+                   self.restore_dismiss, group="Restore", enabled=self._banner_shown)
+
         self.add_menu_action("File", "file.open")
+        self.add_menu_action("Edit", "edit.undo")
+        self.add_menu_action("Edit", "edit.redo")
+        self.add_menu_action("Cull", "cull.keep")
+        self.add_menu_action("Cull", "cull.reject")
+        self.add_menu_action("Cull", "cull.clear")
+        self.menus["Cull"].addSeparator()
+        self.add_menu_action("Cull", "cull.auto_advance")
         self.add_menu_action("View", "view.smaller")
         self.add_menu_action("View", "view.larger")
         self.menus["View"].addSeparator()
@@ -205,9 +247,10 @@ class MainWindow(QMainWindow):
             return [ctx] if ctx else []
         if self.overlay.isVisible():
             return []
-        if self.stack.currentIndex() == LOUPE_PAGE:
-            return [L]
-        return [G]
+        base = [L] if self.stack.currentIndex() == LOUPE_PAGE else [G]
+        if self.restore_banner is not None and self.restore_banner.has_focus_within():
+            return [R, *base]
+        return base
 
     @staticmethod
     def _is_mac() -> bool:
@@ -265,6 +308,9 @@ class MainWindow(QMainWindow):
         assert isinstance(result, FolderSession)
         session = result
         self.session = session
+        self.history = DecisionHistory(self.store, session)
+        self.history.on_change = self._on_history_change
+        self._close_restore_banner()
         self.setWindowTitle(f"{session.folder_path.name} — LAICA")
         self.model.thumbs.clear()
         self.proxy.clear_filters()
@@ -313,21 +359,24 @@ class MainWindow(QMainWindow):
             self._on_metadata_pass_done()
 
     def metadata_complete(self, it: Item) -> bool:
-        return it.capture_time is not None
+        return it.capture_time is not None and it.fingerprint is not None
 
     def compute_metadata(self, it: Item, folder: Path) -> object:
-        """Runs on a worker thread. Later stories extend the result (fingerprint)."""
-        return read_metadata(it, folder)
+        """Runs on a worker thread: metadata plus the photo fingerprint (FR-017a)."""
+        meta = read_metadata(it, folder)
+        return meta, fingerprint(meta, it)
 
     def apply_metadata(self, it: Item, result: object) -> None:
         assert self.session is not None
-        meta = result
-        assert isinstance(meta, ItemMetadata)
+        assert isinstance(result, tuple)
+        meta, fp = result
+        assert isinstance(meta, ItemMetadata) and isinstance(fp, Fingerprint)
         it.capture_time = meta.capture_time
         it.capture_time_is_fallback = meta.is_fallback
         it.orientation = meta.orientation
         it.full_width, it.full_height = meta.full_width, meta.full_height
-        self.store.save_metadata(self.session.folder_path, it.base_key, meta)
+        it.fingerprint, it.fingerprint_is_fallback = fp.value, fp.is_fallback
+        self.store.save_metadata(self.session.folder_path, it.base_key, meta, fp, it.largest_image_size)
 
     def _on_metadata_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
@@ -352,7 +401,173 @@ class MainWindow(QMainWindow):
         self.after_metadata_pass()
 
     def after_metadata_pass(self) -> None:
-        """Hook for later stories (moved-folder matching)."""
+        self._maybe_offer_restore()
+
+    # -- moved-folder restore (FR-017b/c) -------------------------------------------------
+
+    def _maybe_offer_restore(self) -> None:
+        session = self.session
+        if session is None or self.restore_banner is not None or self.store.read_only:
+            return
+        if session.restore_decision is not RestoreDecision.NONE:
+            return
+        if any(it.mark is not Mark.NONE or it.rating for it in session.items):
+            return  # the user already culled here; never offer to overwrite
+        gen = self._generation
+        items = list(session.items)
+        folder = session.folder_path
+        store = self.store
+        run_in_thread(self.bridge, lambda: store.find_session_match(folder, items),
+                      lambda res: self._on_session_match(gen, res))
+
+    def _on_session_match(self, gen: int, result: object) -> None:
+        if gen != self._generation or self.session is None or not isinstance(result, SessionMatch):
+            return
+        banner = RestoreBanner(result, len([i for i in self.session.items if not i.missing]))
+        banner.restore_requested.connect(self.restore_earlier)
+        banner.fresh_requested.connect(self.restore_decline)
+        banner.dismissed.connect(self.restore_dismiss)
+        self.banner_slot.addWidget(banner)
+        self.restore_banner = banner
+
+    def _banner_shown(self) -> bool:
+        return self.restore_banner is not None and self.restore_banner.isVisible()
+
+    def _close_restore_banner(self) -> None:
+        if self.restore_banner is not None:
+            self.restore_banner.hide()
+            self.restore_banner.deleteLater()
+            self.restore_banner = None
+            self.focus_main_view()
+
+    def restore_earlier(self) -> None:
+        if self.restore_banner is None or self.session is None or self.history is None:
+            return
+        match = self.restore_banner.match
+        change = self.store.apply_restore(self.session.folder_path, match)
+        self.session.restored_from = match.source_folder
+        self.history.record(change)
+        self._close_restore_banner()
+        self.statusBar().showMessage(f"Restored marks and ratings for {len(change.item_keys)} photos "
+                                     f"(undo with {self.registry.action('edit.undo').shortcut_label()})", 6000)
+
+    def restore_decline(self) -> None:
+        if self.restore_banner is None or self.session is None:
+            return
+        self.store.set_restore_decision(self.session.folder_path, RestoreDecision.DECLINED)
+        self.session.restore_decision = RestoreDecision.DECLINED
+        self._close_restore_banner()
+
+    def restore_dismiss(self) -> None:
+        self._close_restore_banner()
+
+    # -- decisions (US2) -----------------------------------------------------------------
+
+    def decision_targets(self) -> list[str]:
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            key = self.loupe_key()
+            return [key] if key else []
+        keys = self.gallery.list.selected_keys()
+        if not keys:
+            cur = self.gallery.list.current_key()
+            keys = [cur] if cur else []
+        return keys
+
+    def loupe_key(self) -> str | None:
+        """The item shown in the large view (US3)."""
+        return None
+
+    def set_mark(self, mark: Mark) -> None:
+        if self.session is None or self.history is None:
+            return
+        keys = [k for k in self.decision_targets() if self.model.item(k) is not None]
+        if not keys:
+            return
+        lst = self.gallery.list
+        current = lst.current_key()
+        base_row = self.proxy.row_of(current) if current else None
+        self.history.apply(mark_change(self.session, keys, mark))
+        advance = mark is not Mark.NONE and self.store.get_bool("auto_advance")
+        self.after_decision(keys, base_row, advance)
+
+    def after_decision(self, keys: list[str], base_row: int | None, advance: bool) -> None:
+        """Keep the selection sensible after a decision (filters, auto-advance)."""
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            if advance:
+                self.loupe_step(+1)
+            return
+        lst = self.gallery.list
+        current = lst.current_key()
+        if self.proxy.active:
+            self.proxy.refilter()
+        if base_row is None:
+            return
+        still_visible = current is not None and self.proxy.row_of(current) is not None
+        if advance:
+            row = (self.proxy.row_of(current) + 1) if still_visible and current else base_row
+        elif not still_visible:
+            row = base_row
+        else:
+            return
+        row = min(row, self.proxy.rowCount() - 1)
+        if row >= 0:
+            lst.select_row(row)
+
+    def loupe_step(self, delta: int) -> None:
+        """Move the large view by ``delta`` items (US3)."""
+
+    def toggle_auto_advance(self) -> None:
+        value = not self.store.get_bool("auto_advance")
+        self.store.set_setting("auto_advance", "true" if value else "false")
+        self.statusBar().showMessage(f"Auto-advance {'on' if value else 'off'}", 3000)
+
+    def undo(self) -> None:
+        if self.history is None:
+            return
+        change = self.history.undo()
+        if change is not None:
+            self._reveal(change)
+            self.statusBar().showMessage(f"Undone: {self._describe(change)}", 3000)
+
+    def redo(self) -> None:
+        if self.history is None:
+            return
+        change = self.history.redo()
+        if change is not None:
+            self._reveal(change)
+            self.statusBar().showMessage(f"Redone: {self._describe(change)}", 3000)
+
+    @staticmethod
+    def _describe(change: DecisionChange) -> str:
+        n = len(change.item_keys)
+        what = {"mark": "mark", "rating": "rating", "restore": "restore"}[change.kind.value]
+        return f"{what} on {n} photo{'s' if n != 1 else ''}"
+
+    def _reveal(self, change: DecisionChange) -> None:
+        if self.stack.currentIndex() == LOUPE_PAGE or not change.item_keys:
+            return
+        if self.proxy.active:
+            self.proxy.refilter()
+        rows = [r for r in (self.proxy.row_of(k) for k in change.item_keys) if r is not None]
+        if rows:
+            self.gallery.list.select_row(min(rows))
+            from PySide6.QtCore import QItemSelectionModel
+
+            sm = self.gallery.list.selectionModel()
+            for r in rows[1:]:
+                sm.select(self.proxy.index(r, 0), QItemSelectionModel.SelectionFlag.Select)
+
+    def _on_history_change(self, change: DecisionChange) -> None:
+        self.model.refresh(change.item_keys)
+        self.update_counts()
+        self.on_decisions_changed(change)
+
+    def on_decisions_changed(self, change: DecisionChange) -> None:
+        """Hook for the large view (US3)."""
+
+    def focus_main_view(self) -> None:
+        if self.stack.currentIndex() == GALLERY_PAGE:
+            self.gallery.list.setFocus()
 
     # -- sorting -------------------------------------------------------------------------
 
@@ -540,7 +755,19 @@ class MainWindow(QMainWindow):
         self.info_label.setText(f"{names}   {when}")
 
     def update_counts(self) -> None:
-        """Kept / rejected / unmarked counts (US2)."""
+        """Kept / rejected / unmarked counts (FR-020)."""
+        if self.session is None:
+            self.counts_label.setText("")
+            return
+        c = self.model.counts()
+        self.counts_label.setText(
+            f"<span style='color:#3ecf8e'>✓ {c[Mark.KEEP]}</span>&nbsp;&nbsp;"
+            f"<span style='color:#ff5c5c'>✕ {c[Mark.REJECT]}</span>&nbsp;&nbsp;"
+            f"○ {c[Mark.NONE]}"
+        )
+        self.counts_label.setToolTip(
+            f"Kept {c[Mark.KEEP]} · Rejected {c[Mark.REJECT]} · Unmarked {c[Mark.NONE]}"
+        )
 
     def _save_view_state(self) -> None:
         if self.session is None or getattr(self, "_shut_down", False):

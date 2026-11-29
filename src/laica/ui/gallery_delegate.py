@@ -6,7 +6,7 @@ from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QRectF, QS
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
-from laica.core.models import Item, PairType, PreviewState
+from laica.core.models import Item, Mark, PairType, PreviewState
 from laica.imaging.thumbnail_cache import ByteLRU
 from laica.ui import theme
 from laica.ui.gallery_model import ItemRole, ThumbRole
@@ -113,8 +113,8 @@ class GalleryDelegate(QStyledItemDelegate):
     # -- parts ---------------------------------------------------------------------------
 
     def dim_for(self, it: Item) -> float:
-        """Opacity of the thumbnail (rejected items are dimmed in US2)."""
-        return 1.0
+        """Rejected items are dimmed but stay visible."""
+        return 0.35 if it.mark is Mark.REJECT else 1.0
 
     def _paint_placeholder(self, painter: QPainter, box: QRect, it: Item) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
@@ -170,7 +170,33 @@ class GalleryDelegate(QStyledItemDelegate):
         )
 
     def paint_mark(self, painter: QPainter, image_rect: QRect, it: Item) -> None:
-        """Keep / reject marker (US2)."""
+        """Keep / reject marker in the top-left corner (data-model.md Item.mark)."""
+        if it.mark is Mark.NONE:
+            return
+        d = 22 if self.thumb_size >= 160 else 18
+        r = QRectF(image_rect.left() + 5, image_rect.top() + 5, d, d)
+        color = QColor(theme.KEEP if it.mark is Mark.KEEP else theme.REJECT)
+        painter.save()
+        painter.setPen(QPen(QColor(0, 0, 0, 120), 1))
+        painter.setBrush(color)
+        painter.drawEllipse(r)
+        pen = QPen(QColor("#0d0e10"), 2.2 if d >= 22 else 1.8)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        c = r.center()
+        s = d * 0.22
+        if it.mark is Mark.KEEP:
+            path = QPainterPath()
+            path.moveTo(c.x() - s, c.y())
+            path.lineTo(c.x() - s * 0.25, c.y() + s * 0.8)
+            path.lineTo(c.x() + s * 1.1, c.y() - s * 0.8)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
+        else:
+            painter.drawLine(int(c.x() - s), int(c.y() - s), int(c.x() + s), int(c.y() + s))
+            painter.drawLine(int(c.x() - s), int(c.y() + s), int(c.x() + s), int(c.y() - s))
+        painter.restore()
 
     def paint_rating(self, painter: QPainter, image_rect: QRect, it: Item) -> None:
         """Star rating (US4)."""

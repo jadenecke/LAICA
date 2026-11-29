@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from laica.core.models import (
+    RESTORE_MATCH_THRESHOLD,
     SETTING_DEFAULTS,
+    DecisionChange,
+    DecisionKind,
     FileRole,
     Fingerprint,
     FolderSession,
@@ -23,7 +26,9 @@ from laica.core.models import (
     ItemMetadata,
     Mark,
     RestoreDecision,
+    SessionMatch,
     SortOrder,
+    StoredItem,
     validate_mark,
     validate_rating,
 )
@@ -335,6 +340,143 @@ class SessionStore:
                     fallback_size, fkey, key,
                 ),
             )
+
+    # -- decisions -----------------------------------------------------------------------
+
+    def write_decisions(
+        self, folder: Path, marks: Mapping[str, Mark] | None = None,
+        ratings: Mapping[str, int] | None = None,
+    ) -> None:
+        """Write per-item marks and/or ratings in one committed transaction."""
+        fkey = self.key(folder)
+        mark_rows = [(validate_mark(m).value, fkey, k) for k, m in (marks or {}).items()]
+        rating_rows = [(validate_rating(r), fkey, k) for k, r in (ratings or {}).items()]
+        with self._tx() as c:
+            if mark_rows:
+                c.executemany("UPDATE item SET mark=? WHERE folder_path=? AND base_key=?", mark_rows)
+            if rating_rows:
+                c.executemany("UPDATE item SET rating=? WHERE folder_path=? AND base_key=?", rating_rows)
+            self._touch(c, fkey)
+
+    def set_mark(self, folder: Path, keys: Sequence[str], mark: Mark) -> None:
+        mark = validate_mark(mark)
+        self.write_decisions(folder, marks={k: mark for k in keys})
+
+    def set_rating(self, folder: Path, keys: Sequence[str], rating: int) -> None:
+        rating = validate_rating(rating)
+        self.write_decisions(folder, ratings={k: rating for k in keys})
+
+    # -- moved-folder restore (research R16) ----------------------------------------------
+
+    def set_restore_decision(
+        self, folder: Path, decision: RestoreDecision, restored_from: str | None = None
+    ) -> None:
+        fkey = self.key(folder)
+        with self._tx() as c:
+            c.execute(
+                "UPDATE folder_session SET restore_decision=?, restored_from=? WHERE folder_path=?",
+                (RestoreDecision(decision).value, restored_from, fkey),
+            )
+
+    def _stored_items(self, fkey: str) -> list[StoredItem]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT base_key, fingerprint, fingerprint_is_fallback, fallback_size, capture_time, "
+                "mark, rating FROM item WHERE folder_path=? AND fingerprint IS NOT NULL",
+                (fkey,),
+            ).fetchall()
+        return [
+            StoredItem(
+                base_key=r["base_key"], fingerprint=r["fingerprint"],
+                fingerprint_is_fallback=bool(r["fingerprint_is_fallback"]),
+                fallback_size=r["fallback_size"], capture_time=_parse_dt(r["capture_time"]),
+                mark=Mark(r["mark"]), rating=r["rating"],
+            )
+            for r in rows
+        ]
+
+    def find_session_match(self, folder: Path, items: Sequence[Item]) -> SessionMatch | None:
+        """Best earlier session whose photos match ≥ 90 % of this folder's items (FR-017b)."""
+        from laica.core.fingerprint import match_items
+
+        fkey = self.key(folder)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT restore_decision FROM folder_session WHERE folder_path=?", (fkey,)
+            ).fetchone()
+        if row is not None and row["restore_decision"] != RestoreDecision.NONE.value:
+            return None
+        present = [it for it in items if not it.missing]
+        fps = sorted({it.fingerprint for it in present if it.fingerprint})
+        if not present or not fps:
+            return None
+        needed = RESTORE_MATCH_THRESHOLD * len(present)
+        hits: dict[str, int] = {}
+        with self._lock:
+            for i in range(0, len(fps), 900):
+                chunk = fps[i : i + 900]
+                marks = ",".join("?" * len(chunk))
+                for r in self._conn.execute(
+                    f"SELECT folder_path, COUNT(*) AS hits FROM item WHERE fingerprint IN ({marks}) "  # noqa: S608
+                    "AND folder_path <> ? GROUP BY folder_path",
+                    (*chunk, fkey),
+                ):
+                    hits[r["folder_path"]] = hits.get(r["folder_path"], 0) + r["hits"]
+            updated = {
+                r["folder_path"]: _parse_dt(r["updated_at"])
+                for r in self._conn.execute("SELECT folder_path, updated_at FROM folder_session")
+            }
+        best: SessionMatch | None = None
+        for source, count in sorted(hits.items(), key=lambda kv: -kv[1]):
+            if count < needed:
+                continue
+            stored = self._stored_items(source)
+            matched = match_items(present, stored)
+            ratio = len(matched) / len(present)
+            if ratio < RESTORE_MATCH_THRESHOLD:
+                continue
+            decided = {s.base_key for s in stored if s.mark is not Mark.NONE or s.rating > 0}
+            if not decided.intersection(matched.values()):
+                continue  # nothing to restore from this session
+            cand = SessionMatch(source, updated.get(source), matched, ratio)
+            if best is None or (len(cand.matched), cand.source_updated_at or datetime.min.replace(tzinfo=UTC)) > (
+                len(best.matched), best.source_updated_at or datetime.min.replace(tzinfo=UTC)
+            ):
+                best = cand
+        return best
+
+    def apply_restore(self, folder: Path, match: SessionMatch) -> DecisionChange:
+        """Copy marks/ratings of matched items that are still untouched here (FR-017c)."""
+        fkey = self.key(folder)
+        source = {s.base_key: s for s in self._stored_items(match.source_folder)}
+        before: dict[str, tuple[Mark, int]] = {}
+        after: dict[str, tuple[Mark, int]] = {}
+        with self._tx() as c:
+            current = {
+                r["base_key"]: (Mark(r["mark"]), r["rating"])
+                for r in c.execute("SELECT base_key, mark, rating FROM item WHERE folder_path=?", (fkey,))
+            }
+            for new_key, old_key in match.matched.items():
+                src = source.get(old_key)
+                cur = current.get(new_key)
+                if src is None or cur is None or cur != (Mark.NONE, 0):
+                    continue
+                if src.mark is Mark.NONE and src.rating == 0:
+                    continue
+                before[new_key] = cur
+                after[new_key] = (src.mark, src.rating)
+                c.execute(
+                    "UPDATE item SET mark=?, rating=? WHERE folder_path=? AND base_key=?",
+                    (src.mark.value, src.rating, fkey, new_key),
+                )
+            c.execute(
+                "UPDATE folder_session SET restore_decision=?, restored_from=? WHERE folder_path=?",
+                (RestoreDecision.RESTORED.value, match.source_folder, fkey),
+            )
+            self._touch(c, fkey)
+        return DecisionChange(
+            item_keys=tuple(after), kind=DecisionKind.RESTORE, before=before, after=after
+        )
 
     # -- view state ----------------------------------------------------------------------
 

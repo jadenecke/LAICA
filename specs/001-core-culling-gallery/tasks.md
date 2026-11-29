@@ -186,52 +186,52 @@ Single project: `src/laica/`, `tests/` at the repository root (see plan.md, Proj
 
 ### Tests for User Story 2
 
-- [ ] T034 [P] [US2] Write `tests/unit/test_history.py`:
+- [X] T034 [P] [US2] Write `tests/unit/test_history.py`:
   - `apply`/`undo`/`redo` for marks on one and on several items;
   - redo cleared on a new change;
   - cap of 1,000 entries;
   - a `restore` change restores both mark and rating per item, and undoing it resets `data-model.md FolderSession.restore_decision` to `NONE`;
   - write-through to the store.
-- [ ] T035 [P] [US2] Write `tests/unit/test_fingerprint.py`:
+- [X] T035 [P] [US2] Write `tests/unit/test_fingerprint.py`:
   - a stable hash of the R16 tuple;
   - the fallback (`data-model.md Item.fingerprint_is_fallback`) when there is no capture time;
   - duplicate fingerprints told apart by base key;
   - renamed files still match;
   - a fallback fingerprint matches only if the size matches;
   - `match_items` is deterministic.
-- [ ] T036 [P] [US2] Write `tests/unit/test_session_match.py`:
+- [X] T036 [P] [US2] Write `tests/unit/test_session_match.py`:
   - `find_session_match` offers only candidates with `data-model.md SessionMatch.match_ratio` ≥ 0.90 and picks the best;
   - returns `None` when the folder's `restore_decision` is `RESTORED` or `DECLINED`;
   - `apply_restore` writes only to matched items that are still unmarked and unrated, and sets `data-model.md FolderSession.restored_from`.
-- [ ] T037 [P] [US2] Write `tests/integration/test_marks_durability.py`:
+- [X] T037 [P] [US2] Write `tests/integration/test_marks_durability.py`:
   - a subprocess opens a store, sets marks, then calls `os._exit(1)`; on reopen all marks are present (SC-007);
   - photo folder file hashes are identical before and after marking (FR-016, FR-018).
-- [ ] T038 [P] [US2] Write `tests/integration/test_restore_moved_folder.py`: cull a generated folder, copy it to a new path, rename two files, open it, match, restore, then undo, asserting marks and ratings at each step (quickstart V24, V25)
+- [X] T038 [P] [US2] Write `tests/integration/test_restore_moved_folder.py`: cull a generated folder, copy it to a new path, rename two files, open it, match, restore, then undo, asserting marks and ratings at each step (quickstart V24, V25)
 
 ### Implementation for User Story 2
 
-- [ ] T039 [US2] Add `set_mark(folder, keys, mark)` to `src/laica/core/session_store.py`: one transaction per call, validated per `data-model.md Item.mark`
-- [ ] T040 [US2] Implement `DecisionHistory` in `src/laica/core/history.py` per contracts/core-api.md: `apply`, `record`, `undo`, `redo`, `can_undo`, `can_redo`, with entries per `data-model.md DecisionChange.item_keys`, `data-model.md DecisionChange.kind`, `data-model.md DecisionChange.before` and `data-model.md DecisionChange.after`, the 1,000-entry cap, and write-through to `SessionStore`
-- [ ] T041 [US2] Implement `fingerprint()` and `match_items()` in `src/laica/core/fingerprint.py` per research R16 (`data-model.md Item.fingerprint`, `data-model.md Item.fingerprint_is_fallback`, `data-model.md SessionMatch.matched`)
-- [ ] T042 [US2] Add `find_session_match()`, `apply_restore()` and `set_restore_decision()` to `src/laica/core/session_store.py`:
+- [X] T039 [US2] Add `set_mark(folder, keys, mark)` to `src/laica/core/session_store.py`: one transaction per call, validated per `data-model.md Item.mark`
+- [X] T040 [US2] Implement `DecisionHistory` in `src/laica/core/history.py` per contracts/core-api.md: `apply`, `record`, `undo`, `redo`, `can_undo`, `can_redo`, with entries per `data-model.md DecisionChange.item_keys`, `data-model.md DecisionChange.kind`, `data-model.md DecisionChange.before` and `data-model.md DecisionChange.after`, the 1,000-entry cap, and write-through to `SessionStore`
+- [X] T041 [US2] Implement `fingerprint()` and `match_items()` in `src/laica/core/fingerprint.py` per research R16 (`data-model.md Item.fingerprint`, `data-model.md Item.fingerprint_is_fallback`, `data-model.md SessionMatch.matched`)
+- [X] T042 [US2] Add `find_session_match()`, `apply_restore()` and `set_restore_decision()` to `src/laica/core/session_store.py`:
   - the indexed lookup query from contracts/session-store.md, then an exact check with `match_items()`;
   - the 0.90 threshold on `data-model.md SessionMatch.match_ratio`;
   - `data-model.md FolderSession.restore_decision` and `data-model.md FolderSession.restored_from` updated as in data-model.md "Moved-folder restore".
-- [ ] T043 [US2] Extend the metadata pass in `src/laica/ui/main_window.py` to compute `fingerprint()` per item and store it via `save_metadata()`. When the folder had no stored session, run `find_session_match()` on a worker thread once the pass completes (≤ 500 ms budget, quickstart P7)
-- [ ] T044 [US2] Register the Keep (P), Reject (X) and Clear (U) actions for contexts G and L in `src/laica/ui/shortcuts.py`, and implement them in `src/laica/ui/main_window.py`:
+- [X] T043 [US2] Extend the metadata pass in `src/laica/ui/main_window.py` to compute `fingerprint()` per item and store it via `save_metadata()`. When the folder had no stored session, run `find_session_match()` on a worker thread once the pass completes (≤ 500 ms budget, quickstart P7)
+- [X] T044 [US2] Register the Keep (P), Reject (X) and Clear (U) actions for contexts G and L in `src/laica/ui/shortcuts.py`, and implement them in `src/laica/ui/main_window.py`:
   - apply to all selected items as one `DecisionChange`;
   - auto-advance after P/X when `data-model.md Settings.auto_advance` is true;
   - A toggles auto-advance and shows a status message.
-- [ ] T045 [US2] Add Edit ▸ Undo/Redo (Mod+Z, Mod+Shift+Z, plus Mod+Y on Windows/Linux) in `src/laica/ui/main_window.py`, wired to `DecisionHistory`, with enabled state from `can_undo`/`can_redo`
-- [ ] T046 [P] [US2] Extend `src/laica/ui/gallery_delegate.py` with keep and reject markers per `data-model.md Item.mark`: a clear corner badge, and rejected items dimmed, with the image still visible
-- [ ] T047 [US2] Add live kept / rejected / unmarked counts to the status bar in `src/laica/ui/main_window.py` (FR-020)
-- [ ] T048 [US2] Implement `src/laica/ui/restore_banner.py`:
+- [X] T045 [US2] Add Edit ▸ Undo/Redo (Mod+Z, Mod+Shift+Z, plus Mod+Y on Windows/Linux) in `src/laica/ui/main_window.py`, wired to `DecisionHistory`, with enabled state from `can_undo`/`can_redo`
+- [X] T046 [P] [US2] Extend `src/laica/ui/gallery_delegate.py` with keep and reject markers per `data-model.md Item.mark`: a clear corner badge, and rejected items dimmed, with the image still visible
+- [X] T047 [US2] Add live kept / rejected / unmarked counts to the status bar in `src/laica/ui/main_window.py` (FR-020)
+- [X] T048 [US2] Implement `src/laica/ui/restore_banner.py`:
   - a slim banner that does not block, showing the earlier path, date and number of matching photos;
   - Restore (Mod+R) → `apply_restore`, then `history.record`;
   - Start fresh (Mod+Shift+R) → `DECLINED`;
   - Esc dismisses without a decision.
   - Register these actions in context R and, while the banner is shown, in G and L, in `src/laica/ui/shortcuts.py`.
-- [ ] T049 [P] [US2] Write `tests/ui/test_marking.py` (pytest-qt):
+- [X] T049 [P] [US2] Write `tests/ui/test_marking.py` (pytest-qt):
   - P/X/U set marks and auto-advance;
   - A toggles auto-advance;
   - Shift+→ ×2 then X marks three items, and one undo reverts all three;
