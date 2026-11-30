@@ -75,11 +75,11 @@ from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcut_reference import ShortcutReference
-from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, G, L, R
+from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, C, G, L, R
 from laica.ui.sidebar import InfoPanelContent, Sidebar
 from laica.ui.toast import Toast
 
-EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE = 0, 1, 2
+EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE, COMPARE_PAGE = 0, 1, 2, 3
 META_BATCH = 25  # items per metadata job (one process round trip, one GUI delivery)
 FIRST_PAINT_GRACE_MS = 100  # background work waits for the gallery's first paint
 EXPOSURE_CACHE_SIZE = 2000
@@ -437,7 +437,8 @@ class MainWindow(QMainWindow):
             return [ctx] if ctx else []
         if self.overlay.isVisible():
             return []
-        base = [L] if self.stack.currentIndex() == LOUPE_PAGE else [G]
+        page = self.stack.currentIndex()
+        base = [L] if page == LOUPE_PAGE else [C] if page == COMPARE_PAGE else [G]
         if self.restore_banner is not None and self.restore_banner.has_focus_within():
             return [R, *base]
         return base

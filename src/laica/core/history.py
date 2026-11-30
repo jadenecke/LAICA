@@ -1,7 +1,12 @@
-"""Undo / redo of culling decisions (FR-015, data-model.md DecisionChange).
+"""Undo / redo of culling decisions and grouping edits (FR-015, data-model.md DecisionChange,
+feature 003 research G6).
 
-Changes are applied to the in-memory session and written through to the store. History is
-limited to the current session and capped at ``HISTORY_CAP`` entries.
+Changes are applied to the in-memory session and written through to the store. Decisions and
+grouping edits share one history, so Mod+Z undoes the user's last action whatever it was. The
+history is limited to the current session and capped at ``HISTORY_CAP`` entries.
+
+Groups are owned by the UI (``laica.core.grouping.Grouping``); the history writes them to the
+store and reports each applied state through ``on_grouping_change``.
 """
 
 from __future__ import annotations
@@ -14,12 +19,16 @@ from laica.core.models import (
     DecisionChange,
     DecisionKind,
     FolderSession,
+    Group,
+    GroupingChange,
     Mark,
     RestoreDecision,
     validate_mark,
     validate_rating,
 )
 from laica.core.session_store import SessionStore
+
+Change = DecisionChange | GroupingChange
 
 
 def mark_change(session: FolderSession, keys: Sequence[str], mark: Mark) -> DecisionChange:
@@ -44,13 +53,22 @@ def rating_change(session: FolderSession, keys: Sequence[str], rating: int) -> D
     )
 
 
+def _removed_ids(old: Sequence[Group], new: Sequence[Group]) -> tuple[str, ...]:
+    keep = {g.id for g in new}
+    return tuple(g.id for g in old if g.id not in keep)
+
+
 class DecisionHistory:
     def __init__(self, store: SessionStore, session: FolderSession) -> None:
         self.store = store
         self.session = session
-        self._undo: deque[DecisionChange] = deque(maxlen=HISTORY_CAP)
-        self._redo: list[DecisionChange] = []
+        self._undo: deque[Change] = deque(maxlen=HISTORY_CAP)
+        self._redo: list[Change] = []
         self.on_change: Callable[[DecisionChange], None] = lambda _c: None
+        # (change, groups now in effect, ids of groups removed by this step)
+        self.on_grouping_change: Callable[[GroupingChange, tuple[Group, ...], tuple[str, ...]], None] = (
+            lambda _c, _g, _r: None
+        )
 
     @property
     def can_undo(self) -> bool:
@@ -88,6 +106,11 @@ class DecisionHistory:
                     it.rating = ratings[key]
         self.store.write_decisions(folder, marks, ratings)
 
+    def _write_groups(self, change: GroupingChange, old: Sequence[Group], new: Sequence[Group]) -> None:
+        removed = _removed_ids(old, new)
+        self.store.save_groups(self.session.folder_path, new, removed)
+        self.on_grouping_change(change, tuple(new), removed)
+
     def _after_values(self, change: DecisionChange) -> Mapping[str, object]:
         if change.kind is DecisionKind.RESTORE:
             assert isinstance(change.after, Mapping)
@@ -98,10 +121,35 @@ class DecisionHistory:
         self.session.restore_decision = decision
         self.store.set_restore_decision(self.session.folder_path, decision, source)
 
+    def _do(self, change: Change) -> None:
+        if isinstance(change, GroupingChange):
+            self._write_groups(change, change.before, change.after)
+            return
+        self._write(change.kind, self._after_values(change))
+        if change.kind is DecisionKind.RESTORE:
+            self._set_restore_decision(RestoreDecision.RESTORED, self.session.restored_from)
+
+    def _undo_one(self, change: Change) -> None:
+        if isinstance(change, GroupingChange):
+            self._write_groups(change, change.after, change.before)
+            return
+        self._write(change.kind, change.before)
+        if change.kind is DecisionKind.RESTORE:
+            self._set_restore_decision(RestoreDecision.NONE)
+
+    def _notify(self, change: Change) -> None:
+        if isinstance(change, DecisionChange):
+            self.on_change(change)
+
     # -- public API ----------------------------------------------------------------------
 
     def apply(self, change: DecisionChange) -> None:
         self._write(change.kind, self._after_values(change))
+        self._push(change)
+
+    def apply_grouping(self, change: GroupingChange) -> None:
+        """Write a grouping edit to the store, report it and make it undoable."""
+        self._write_groups(change, change.before, change.after)
         self._push(change)
 
     def record(self, change: DecisionChange) -> None:
@@ -124,32 +172,40 @@ class DecisionHistory:
             self.session.restore_decision = RestoreDecision.RESTORED
         self._push(change)
 
-    def _push(self, change: DecisionChange) -> None:
+    def _push(self, change: Change) -> None:
+        if len(self._undo) >= HISTORY_CAP:
+            self._undo.popleft()
         self._undo.append(change)
         self._redo.clear()
-        self.on_change(change)
+        self._notify(change)
 
-    def undo(self) -> DecisionChange | None:
+    def undo(self) -> Change | None:
         if not self._undo:
             return None
         change = self._undo.pop()
-        self._write(change.kind, change.before)
-        if change.kind is DecisionKind.RESTORE:
-            self._set_restore_decision(RestoreDecision.NONE)
+        self._undo_one(change)
         self._redo.append(change)
-        self.on_change(change)
+        self._notify(change)
         return change
 
-    def redo(self) -> DecisionChange | None:
+    def redo(self) -> Change | None:
         if not self._redo:
             return None
         change = self._redo.pop()
-        self._write(change.kind, self._after_values(change))
-        if change.kind is DecisionKind.RESTORE:
-            self._set_restore_decision(RestoreDecision.RESTORED, self.session.restored_from)
+        self._do(change)
         self._undo.append(change)
-        self.on_change(change)
+        self._notify(change)
         return change
+
+    def drop_items(self, keys: set[str]) -> None:
+        """Forget history entries that touch ``keys`` (photos moved out by an export, G13)."""
+        def touches(c: Change) -> bool:
+            return bool(keys.intersection(c.item_keys))
+
+        kept = [c for c in self._undo if not touches(c)]
+        self._undo.clear()
+        self._undo.extend(kept)
+        self._redo = [c for c in self._redo if not touches(c)]
 
     def clear(self) -> None:
         self._undo.clear()

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
 
@@ -74,6 +74,13 @@ class DecisionKind(StrEnum):
     RESTORE = "restore"
 
 
+class GroupOrigin(StrEnum):
+    """Where a group came from (feature 003, data-model.md Group.origin, research G5)."""
+
+    SUGGESTED = "SUGGESTED"
+    USER = "USER"
+
+
 class FailureReason(StrEnum):
     MISSING = "missing"
     CHANGED_SINCE_PLAN = "changed_since_plan"
@@ -102,6 +109,10 @@ SETTING_DEFAULTS: dict[str, str] = {
     "view.chrome_hidden": "false",
     # Information sidebar
     "view.sidebar": "true",
+    # Feature 003 (specs/003-photo-groups/data-model.md, Preferences)
+    "view.groups": "true",
+    "compare.min_rating": "1",
+    "export.last_target_parent": "",
 }
 
 RATING_MIN = 0
@@ -124,6 +135,26 @@ def validate_mark(mark: Mark | str) -> Mark:
         return Mark(mark)
     except ValueError as exc:
         raise ValueError(f"invalid mark {mark!r}") from exc
+
+
+GROUP_NAME_MAX = 120
+
+
+def validate_group_name(name: str | None) -> str | None:
+    """data-model.md Group.name: stripped, 1–120 characters, no control characters.
+
+    Empty text (or ``None``) means "use the suggested name" and returns ``None``.
+    """
+    if name is None:
+        return None
+    text = name.replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()  # pasted text
+    if not text:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        raise ValueError("a group name cannot contain control characters")
+    if len(text) > GROUP_NAME_MAX:
+        raise ValueError(f"a group name has at most {GROUP_NAME_MAX} characters")
+    return text
 
 
 def clamp_thumbnail_size(size: int) -> int:
@@ -273,6 +304,57 @@ class DecisionChange:
     kind: DecisionKind
     before: Mapping[str, object]
     after: object
+
+
+@dataclass(frozen=True)
+class Group:
+    """A series of photos of one folder (feature 003, data-model.md Group).
+
+    ``members`` are item keys in gallery order (capture time, then file name). ``name`` is the
+    user's name, ``None`` while the suggested name is used. The start time and the suggested name
+    need the items' capture times and are derived by ``laica.core.grouping``.
+    """
+
+    id: str
+    folder: str
+    name: str | None
+    origin: GroupOrigin
+    members: tuple[str, ...]
+    day: date | None
+
+    def __post_init__(self) -> None:
+        if not self.members:
+            raise ValueError(f"group {self.id!r} has no members")
+        object.__setattr__(self, "origin", GroupOrigin(self.origin))
+        object.__setattr__(self, "name", validate_group_name(self.name))
+
+    @property
+    def is_single(self) -> bool:
+        return len(self.members) == 1
+
+    @property
+    def is_user(self) -> bool:
+        return self.origin is GroupOrigin.USER
+
+
+@dataclass(frozen=True)
+class GroupingChange:
+    """One undoable grouping edit (data-model.md GroupingChange, research G6).
+
+    ``before`` / ``after`` are the full records of the affected groups; groups only in
+    ``before`` were deleted by the change, groups only in ``after`` were created.
+    """
+
+    before: tuple[Group, ...]
+    after: tuple[Group, ...]
+    label: str
+
+    @property
+    def item_keys(self) -> tuple[str, ...]:
+        keys: dict[str, None] = {}
+        for g in (*self.after, *self.before):
+            keys.update(dict.fromkeys(g.members))
+        return tuple(keys)
 
 
 @dataclass(frozen=True)

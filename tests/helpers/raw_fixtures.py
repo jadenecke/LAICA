@@ -157,10 +157,16 @@ def _exif_ifd_entries(info: ExifInfo) -> list[_Entry]:
 
 
 def jpeg_bytes(width: int, height: int, color: tuple[int, int, int] = (90, 140, 200),
-               exif: ExifInfo | None = None, quality: int = 85) -> bytes:
-    """A JPEG with a simple gradient (so scaling is visible) and optional EXIF."""
-    img = Image.linear_gradient("L").resize((width, height))
-    rgb = Image.merge("RGB", [img.point(lambda v, c=c: (v * c) // 255) for c in color])
+               exif: ExifInfo | None = None, quality: int = 85, image: Image.Image | None = None) -> bytes:
+    """A JPEG with a simple gradient (so scaling is visible) and optional EXIF.
+
+    ``image`` replaces the gradient (synthetic scenes for grouping tests, tests/helpers/scenes.py).
+    """
+    if image is not None:
+        rgb = image.convert("RGB")
+    else:
+        img = Image.linear_gradient("L").resize((width, height))
+        rgb = Image.merge("RGB", [img.point(lambda v, c=c: (v * c) // 255) for c in color])
     out = io.BytesIO()
     kwargs: dict[str, object] = {"quality": quality}
     if exif is not None:
@@ -192,8 +198,8 @@ def jpeg_bytes(width: int, height: int, color: tuple[int, int, int] = (90, 140, 
 
 
 def write_jpeg(path: Path, width: int = 640, height: int = 427, exif: ExifInfo | None = None,
-               color: tuple[int, int, int] = (90, 140, 200)) -> Path:
-    path.write_bytes(jpeg_bytes(width, height, color=color, exif=exif))
+               color: tuple[int, int, int] = (90, 140, 200), image: Image.Image | None = None) -> Path:
+    path.write_bytes(jpeg_bytes(width, height, color=color, exif=exif, image=image))
     return path
 
 

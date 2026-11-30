@@ -10,7 +10,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from laica.core.models import (
@@ -21,6 +21,8 @@ from laica.core.models import (
     FileRole,
     Fingerprint,
     FolderSession,
+    Group,
+    GroupOrigin,
     ImageFile,
     Item,
     ItemMetadata,
@@ -34,11 +36,14 @@ from laica.core.models import (
     validate_mark,
     validate_rating,
 )
+from laica.core.similarity import Descriptor
 from laica.platform.paths import normalise_folder_path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
-_SCHEMA = """
+# Version 1 (features 001, 002). Version 2 (feature 003) only adds tables (_SCHEMA_V2), so a
+# version-1 catalog is upgraded in place by creating them.
+SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS folder_session (
     folder_path        TEXT PRIMARY KEY,
     sort_order         TEXT NOT NULL DEFAULT 'CAPTURE_TIME'
@@ -87,6 +92,56 @@ CREATE TABLE IF NOT EXISTS preference (
     value  TEXT NOT NULL
 );
 """
+
+# Feature 003 (specs/003-photo-groups/data-model.md): groups, descriptors, export log.
+_SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS photo_group (
+    id           TEXT PRIMARY KEY,
+    folder_path  TEXT NOT NULL REFERENCES folder_session(folder_path) ON DELETE CASCADE,
+    name         TEXT,
+    origin       TEXT NOT NULL CHECK (origin IN ('SUGGESTED','USER')),
+    day          TEXT,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS photo_group_folder ON photo_group(folder_path);
+
+CREATE TABLE IF NOT EXISTS group_member (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    group_id     TEXT NOT NULL REFERENCES photo_group(id) ON DELETE CASCADE,
+    position     INTEGER NOT NULL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS group_member_group ON group_member(group_id);
+
+CREATE TABLE IF NOT EXISTS item_descriptor (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    signature    TEXT NOT NULL,
+    version      INTEGER NOT NULL,
+    phash        INTEGER NOT NULL,
+    grid         BLOB NOT NULL,
+    hist         BLOB NOT NULL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS export_log (
+    folder_path  TEXT NOT NULL REFERENCES folder_session(folder_path) ON DELETE CASCADE,
+    base_key     TEXT NOT NULL,
+    target_path  TEXT NOT NULL,
+    group_name   TEXT NOT NULL,
+    mark         TEXT NOT NULL,
+    rating       INTEGER NOT NULL,
+    exported_at  TEXT NOT NULL
+);
+"""
+
+_SCHEMA = SCHEMA_V1 + _SCHEMA_V2
 
 
 class StoreError(Exception):
@@ -520,6 +575,133 @@ class SessionStore:
                         (Mark.NONE.value, fkey, entry.item_key),
                     )
             self._touch(c, fkey)
+
+    # -- groups (feature 003, data-model.md Group) ---------------------------------------
+
+    def load_groups(self, folder: Path) -> list[Group]:
+        """The stored groups of ``folder``; groups left without members are dropped."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM photo_group WHERE folder_path=? ORDER BY created_at, id", (fkey,)
+            ).fetchall()
+            members: dict[str, list[str]] = {}
+            for r in self._conn.execute(
+                "SELECT group_id, base_key FROM group_member WHERE folder_path=? "
+                "ORDER BY group_id, position", (fkey,)
+            ):
+                members.setdefault(r["group_id"], []).append(r["base_key"])
+        groups = []
+        for r in rows:
+            keys = members.get(r["id"])
+            if not keys:
+                continue
+            day = date.fromisoformat(r["day"]) if r["day"] else None
+            groups.append(Group(r["id"], fkey, r["name"], GroupOrigin(r["origin"]), tuple(keys), day))
+        return groups
+
+    def save_groups(
+        self, folder: Path, groups: Sequence[Group], removed_ids: Sequence[str] = (),
+        *, replace_all: bool = False,
+    ) -> None:
+        """Write groups and their members in one transaction.
+
+        ``removed_ids`` are deleted first; ``replace_all`` deletes every other group of the
+        folder (a fresh suggestion or regroup). Members whose item is not in the catalog are
+        skipped.
+        """
+        fkey = self.key(folder)
+        now = _now()
+        with self._tx() as c:
+            if replace_all:
+                c.execute("DELETE FROM photo_group WHERE folder_path=?", (fkey,))
+            elif removed_ids:
+                c.executemany("DELETE FROM photo_group WHERE id=? AND folder_path=?",
+                              [(gid, fkey) for gid in removed_ids])
+            if not groups:
+                return
+            known = {r["base_key"] for r in c.execute(
+                "SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            for g in groups:
+                c.execute(
+                    "INSERT INTO photo_group(id, folder_path, name, origin, day, created_at, updated_at) "
+                    "VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
+                    "origin=excluded.origin, day=excluded.day, updated_at=excluded.updated_at",
+                    (g.id, fkey, g.name, g.origin.value, g.day.isoformat() if g.day else None, now, now),
+                )
+                c.execute("DELETE FROM group_member WHERE group_id=?", (g.id,))
+                c.executemany(
+                    "INSERT OR REPLACE INTO group_member(folder_path, base_key, group_id, position) "
+                    "VALUES (?,?,?,?)",
+                    [(fkey, k, g.id, i) for i, k in enumerate(g.members) if k in known],
+                )
+            # Groups that lost all their members to the groups written above.
+            c.execute(
+                "DELETE FROM photo_group WHERE folder_path=? AND id NOT IN "
+                "(SELECT DISTINCT group_id FROM group_member WHERE folder_path=?)", (fkey, fkey),
+            )
+
+    # -- descriptors (feature 003, data-model.md Descriptor) -------------------------------
+
+    def load_descriptors(self, folder: Path) -> dict[str, tuple[str, Descriptor]]:
+        """``item key → (signature, descriptor)``; rows of other versions are left out."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM item_descriptor WHERE folder_path=?", (fkey,)
+            ).fetchall()
+        result = {}
+        for r in rows:
+            try:
+                d = Descriptor(Descriptor.unsigned(r["phash"]), bytes(r["grid"]), bytes(r["hist"]),
+                               r["version"])
+            except ValueError:
+                continue
+            result[r["base_key"]] = (r["signature"], d)
+        return result
+
+    def save_descriptors(self, folder: Path, rows: Sequence[tuple[str, str, Descriptor]]) -> None:
+        """Store ``(item key, signature, descriptor)`` rows in one transaction."""
+        if not rows:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            known = {r["base_key"] for r in c.execute(
+                "SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            c.executemany(
+                "INSERT OR REPLACE INTO item_descriptor(folder_path, base_key, signature, version, "
+                "phash, grid, hist) VALUES (?,?,?,?,?,?,?)",
+                [(fkey, k, sig, d.version, d.phash_signed, d.grid, d.hist)
+                 for k, sig, d in rows if k in known],
+            )
+
+    # -- export log (feature 003, data-model.md ExportLog) --------------------------------
+
+    @staticmethod
+    def _export_log_rows(
+        fkey: str, rows: Sequence[tuple[str, str, str, Mark, int]]
+    ) -> list[tuple[object, ...]]:
+        now = _now()
+        return [(fkey, key, target, group, Mark(mark).value, rating, now)
+                for key, target, group, mark, rating in rows]
+
+    def append_export_log(self, folder: Path, rows: Sequence[tuple[str, str, str, Mark, int]]) -> None:
+        """``(item key, target path, group name, mark, rating)`` per moved photo."""
+        fkey = self.key(folder)
+        with self._tx() as c:
+            c.executemany(
+                "INSERT INTO export_log(folder_path, base_key, target_path, group_name, mark, rating, "
+                "exported_at) VALUES (?,?,?,?,?,?,?)", self._export_log_rows(fkey, rows),
+            )
+
+    def export_log(self, folder: Path) -> list[tuple[str, str, str, Mark, int]]:
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM export_log WHERE folder_path=? ORDER BY rowid", (fkey,)
+            ).fetchall()
+        return [(r["base_key"], r["target_path"], r["group_name"], Mark(r["mark"]), r["rating"])
+                for r in rows]
 
     # -- view state ----------------------------------------------------------------------
 

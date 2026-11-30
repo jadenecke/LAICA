@@ -1,6 +1,7 @@
 """Central, context-routed action registry (contracts/keyboard-shortcuts.md, research R13).
 
-* Contexts: ``G`` gallery, ``L`` large view, ``F`` finalize overview, ``R`` restore banner.
+* Contexts: ``G`` gallery, ``L`` large view, ``C`` comparison (feature 003), ``F`` finalize
+  overview, ``R`` restore banner.
 * Each chord has exactly one meaning per context; registering a clash raises.
 * Number keys are matched by *physical* key (main row and numpad), so Shift+1 works on US, DE and
   FR layouts.
@@ -31,9 +32,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-G, L, F, R = "G", "L", "F", "R"
-ALL_CONTEXTS = (G, L, F, R)
-CONTEXT_TITLES = {G: "Gallery", L: "Large view", F: "Finalize overview", R: "Restore banner"}
+G, L, C, F, R = "G", "L", "C", "F", "R"
+ALL_CONTEXTS = (G, L, C, F, R)
+CONTEXT_TITLES = {G: "Gallery", L: "Large view", C: "Comparison", F: "Finalize overview",
+                  R: "Restore banner"}
 
 IS_MAC = sys.platform == "darwin"
 _TEXT_INPUTS = (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)
@@ -114,7 +116,7 @@ _NAMED = {
     Qt.Key.Key_Space: "Space", Qt.Key.Key_Escape: "Escape", Qt.Key.Key_Delete: "Delete",
     Qt.Key.Key_Backspace: "Backspace", Qt.Key.Key_Plus: "Plus", Qt.Key.Key_Equal: "Plus",
     Qt.Key.Key_Minus: "Minus", Qt.Key.Key_Underscore: "Minus", Qt.Key.Key_Question: "Question",
-    Qt.Key.Key_F1: "F1", Qt.Key.Key_F11: "F11", Qt.Key.Key_Comma: "Comma", Qt.Key.Key_Tab: "Tab",
+    Qt.Key.Key_F1: "F1", Qt.Key.Key_F2: "F2", Qt.Key.Key_F11: "F11", Qt.Key.Key_Comma: "Comma", Qt.Key.Key_Tab: "Tab",
     Qt.Key.Key_Backtab: "Tab", Qt.Key.Key_Slash: "Slash",
 }
 # Keys whose Shift state is part of typing the symbol, not a modifier of the shortcut.
