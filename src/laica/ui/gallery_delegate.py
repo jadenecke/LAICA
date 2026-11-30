@@ -20,6 +20,7 @@ CELL_PAD = 6
 CAPTION_MIN_SIZE = 160
 BAND_RADIUS = 7
 BAND_GAP = 3  # px kept free at a group's ends, so neighbouring groups read as separate
+TITLE_H = 18  # strip at the top of each cell for the group's name (gallery with bands)
 
 PAIR_LABELS = {PairType.JPEG_RAW: "RAW+JPG", PairType.RAW_ONLY: "RAW", PairType.JPEG_ONLY: "JPG"}
 
@@ -40,14 +41,20 @@ class GalleryDelegate(QStyledItemDelegate):
         # Where each shown name pill was painted (viewport coordinates): double-click renames.
         self.pill_rects: dict[str, QRectF] = {}
         self.group_rows = False  # group gallery: headers instead of bands and pills
+        self.band_titles = False  # gallery with bands: a title strip above the thumbnails
+        self.current_group: str | None = None  # group of the selected photo (highlighted band)
 
     # -- geometry ------------------------------------------------------------------------
 
     def caption_height(self) -> int:
         return 18 if self.thumb_size >= CAPTION_MIN_SIZE else 0
 
+    def title_height(self) -> int:
+        return TITLE_H if self.band_titles and not self.group_rows else 0
+
     def cell_size(self) -> QSize:
-        return QSize(self.thumb_size + 2 * CELL_PAD, self.thumb_size + 2 * CELL_PAD + self.caption_height())
+        return QSize(self.thumb_size + 2 * CELL_PAD,
+                     self.thumb_size + 2 * CELL_PAD + self.caption_height() + self.title_height())
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> QSize:  # noqa: N802
         return self.cell_size()
@@ -108,7 +115,7 @@ class GalleryDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(theme.SURFACE_HI))
             painter.drawRoundedRect(bg, 6, 6)
 
-        box = QRect(cell.x() + CELL_PAD, cell.y() + CELL_PAD, self.thumb_size, self.thumb_size)
+        box = QRect(cell.x() + CELL_PAD, cell.y() + CELL_PAD + self.title_height(), self.thumb_size, self.thumb_size)
         img = index.data(ThumbRole)
         image_rect = QRect(box)
         if isinstance(img, QImage) and not img.isNull():
@@ -175,7 +182,8 @@ class GalleryDelegate(QStyledItemDelegate):
                     nxt: GroupInfo | None) -> None:
         """The group's band, joined with the neighbouring cells of the same group."""
         target = self.drop_group is not None and g.group_id == self.drop_group
-        if g.tint is None and not target:
+        current = self.current_group is not None and g.group_id == self.current_group
+        if g.tint is None and not target and not current:
             return
         starts = prev is None or prev.group_id != g.group_id
         ends = nxt is None or nxt.group_id != g.group_id
@@ -186,7 +194,8 @@ class GalleryDelegate(QStyledItemDelegate):
         path.addRoundedRect(QRectF(left, band.top(), right - left, band.height()), BAND_RADIUS, BAND_RADIUS)
         painter.save()
         painter.setClipRect(rect)
-        color = theme.GROUP_DROP if target else theme.GROUP_TINT_A if g.tint == 0 else theme.GROUP_TINT_B
+        color = (theme.GROUP_DROP if target else theme.GROUP_CURRENT if current
+                 else theme.GROUP_TINT_A if g.tint == 0 else theme.GROUP_TINT_B)
         painter.fillPath(path, QColor(color))
         painter.restore()
 
@@ -237,11 +246,35 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.setPen(QColor(fg))
         painter.drawText(r, Qt.AlignmentFlag.AlignCenter, shown)
 
+    def title_text(self, g: GroupInfo, prev: GroupInfo | None) -> str | None:
+        """The band's title on a group's first shown photo; the day's first group adds the date."""
+        name = self.pill_text(g, prev)
+        day = g.day.strftime("%a %d %b") if g.day is not None and self.day_text(g, prev) else None
+        if name and day:
+            return f"{day}  ·  {name}"
+        return name or day
+
     def _paint_group_marks(self, painter: QPainter, rect: QRect, image_rect: QRect, g: GroupInfo,
                            prev: GroupInfo | None, key: str = "") -> None:
         day = self.day_text(g, prev)
         if day:
             painter.fillRect(QRect(rect.left() + 1, rect.top() + 6, 2, rect.height() - 12), QColor(theme.ACCENT))
+        if self.title_height():
+            title = self.title_text(g, prev)
+            if not title:
+                return
+            painter.save()
+            current = g.group_id == self.current_group
+            painter.setFont(theme.resized_font(painter.font(), -1, bold=current))
+            r = QRect(rect.left() + BAND_GAP + 8, rect.top() + 3, rect.width() - 2 * BAND_GAP - 12, TITLE_H)
+            painter.setPen(QColor(theme.TEXT if current else theme.TEXT_DIM))
+            shown = painter.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, r.width())
+            painter.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shown)
+            if key and g.size > 1:
+                w = painter.fontMetrics().horizontalAdvance(shown)
+                self.pill_rects[key] = QRectF(r.left(), r.top(), w, r.height())  # double-click renames
+            painter.restore()
+            return
         name = self.pill_text(g, prev)
         if not day and not name:
             return

@@ -103,6 +103,9 @@ Decisions are numbered G1–G14 and referenced from the plan, data model and con
   no band. The first photo of a group shows a small, dim name pill in its top-right corner; the
   first photo of a day shows the date in that pill and a 2 px accent mark on its left edge. The
   gallery's order becomes: groups by first capture time, members by capture time.
+- **Revision (2026-12-01)**: bands slightly stronger (`GROUP_TINT_A/B` ~4–6 % lighter); the name
+  pill on the image is replaced by a title strip at the top of the band (cells grow by 18 px while
+  bands are shown); the current photo's group is drawn in `GROUP_CURRENT` with a bold title.
 - **Revision (US7)**: the user asked for a row per group as a second mode, the **group gallery**
   (G). It reuses the same virtualised list with free item positions (`QListView` free movement,
   `setPositionForIndex`): each group starts a new row below a painted header; positions are

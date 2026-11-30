@@ -1023,6 +1023,7 @@ class MainWindow(QMainWindow):
         before = self.model.keys()
         self.grouping = grouping
         self.model.set_grouping(grouping, enabled)
+        self._sync_band_titles()
         if self.model.keys() != before:
             self.proxy.invalidate()
             self._restore_selection(current, selected)
@@ -1030,8 +1031,13 @@ class MainWindow(QMainWindow):
             row = self.proxy.row_of(shown) if shown else None
             if row is not None:
                 self._loupe_row = row
+        self.gallery.list.update_current_group()
         self.update_sidebar_view()
         self.update_photo_info()
+
+    def _sync_band_titles(self) -> None:
+        on = self.model.groups_shown and self.model.groups_enabled and not self.gallery.list.group_rows
+        self.gallery.set_band_titles(on)
 
     @property
     def groups_visible(self) -> bool:
@@ -1202,6 +1208,7 @@ class MainWindow(QMainWindow):
         self.model.group_rows = on
         self.show_grouping(self.grouping)
         self.gallery.list.set_group_rows(on)
+        self._sync_band_titles()
         self.update_sidebar_view()
         self.update_key_hints()
         self.notify("Group gallery: pick the best photo of each group" if on else "Gallery: fix the groups", 2500)
@@ -2412,8 +2419,10 @@ class MainWindow(QMainWindow):
         current = self.gallery.list.current_key()
         selected = set(self.gallery.list.selected_keys())
         self.model.sort_by(order)
+        self._sync_band_titles()
         self.proxy.invalidate()
         self._restore_selection(current, selected)
+        self.gallery.list.update_current_group()
         self.update_photo_info()  # the Group section depends on the order (groups need capture time)
 
     def _restore_selection(self, current: str | None, selected: set[str]) -> None:

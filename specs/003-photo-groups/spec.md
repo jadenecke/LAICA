@@ -64,6 +64,11 @@ Terms used in this spec:
   reject whole group, and add a hotkey / button to mark all unmarked images in the group as
   rejected. Also add a small info window at the bottom left which shows relevant hotkeys to the
   current situation." → User Story 7, FR-042–FR-047.
+- User request (2026-12-01): "make the grouping bands slightly more apparent and add the group
+  name to the top of the band … show the currently selected group in a slightly more prominent
+  highlight color" → FR-007 refined: bands ~4–6 % lighter than the background, the group's name
+  on a thin strip at the top of its band (with the date on a day's first group), and the band of
+  the selected photo's group in a bluish highlight with a bold name.
 
 ## User Scenarios & Testing *(mandatory)*
 

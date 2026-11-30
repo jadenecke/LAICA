@@ -358,3 +358,22 @@ def test_double_click_on_the_pill_renames_elsewhere_opens(qtbot, grouped: MainWi
     rect = lst.visualRect(grouped.proxy.index(grouped.proxy.row_of("b_0002"), 0))
     QTest.mouseDClick(lst.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, rect.center())
     assert grouped.stack.currentIndex() == LOUPE_PAGE and grouped.loupe.key == "b_0002"
+
+
+def test_band_titles_and_current_group_highlight(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    """Names sit at the top of the bands; the selected photo's group is highlighted."""
+    d = grouped.gallery.delegate
+    assert d.title_height() > 0
+    select_key(grouped, "b_0002")
+    assert d.current_group == grouped.grouping.group_of("b_0002").id
+    select_key(grouped, "a_0000")
+    assert d.current_group == grouped.grouping.group_of("a_0000").id
+    info = grouped.proxy.index(0, 0).data(GroupRole)
+    assert d.title_text(info, None) == "Mon 01 Jun  ·  09-00 Series 1"
+    b = grouped.proxy.index(grouped.proxy.row_of("b_0000"), 0).data(GroupRole)
+    assert d.title_text(b, info) == "09-00 Series 2"
+    press(qtbot, grouped, Qt.Key.Key_G, SHIFT_)  # bands off: no title strip
+    assert d.title_height() == 0
+    press(qtbot, grouped, Qt.Key.Key_G, SHIFT_)
+    grouped.set_sort_order(SortOrder.FILE_NAME)
+    assert d.title_height() == 0

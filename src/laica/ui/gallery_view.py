@@ -190,6 +190,15 @@ class GalleryList(QListView):
 
     # -- group gallery (US7) ------------------------------------------------------------------
 
+    def update_current_group(self) -> None:
+        """Highlight the band of the selected photo's group (gallery with bands)."""
+        idx = self.currentIndex()
+        info = idx.data(GroupRole) if idx.isValid() else None
+        gid = info.group_id if isinstance(info, GroupInfo) else None
+        if gid != self.delegate.current_group:
+            self.delegate.current_group = gid
+            self.viewport().update()
+
     def set_group_rows(self, on: bool) -> None:
         """Switch between the gallery (one flowing grid) and the group gallery (a row per group)."""
         if on == self.group_rows:
@@ -486,6 +495,7 @@ class GalleryView(QWidget):
         self.delegate = GalleryDelegate(clamp_thumbnail_size(thumb_size))
         self.list = GalleryList(self.delegate)
         self.list.setModel(proxy)
+        self.list.selectionModel().currentChanged.connect(lambda _c, _p: self.list.update_current_group())
         self.proxy = proxy
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -559,6 +569,18 @@ class GalleryView(QWidget):
             self.list.scrollTo(current, QAbstractItemView.ScrollHint.PositionAtCenter)
         if save:
             self.size_changed.emit(size)
+        self.list.visible_changed.emit()
+
+    def set_band_titles(self, on: bool) -> None:
+        """A strip for group names above the thumbnails while bands are shown (cells grow by it)."""
+        if on == self.delegate.band_titles:
+            return
+        current = self.list.currentIndex()
+        self.delegate.band_titles = on
+        self.list.apply_size()
+        self.list.doItemsLayout()
+        if current.isValid():
+            self.list.scrollTo(current)
         self.list.visible_changed.emit()
 
     def step_size(self, direction: int) -> None:
