@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -606,24 +606,27 @@ class SessionStore:
 
     def save_groups(
         self, folder: Path, groups: Sequence[Group], removed_ids: Sequence[str] = (),
-        *, replace_all: bool = False,
-    ) -> None:
-        """Write groups and their members in one transaction.
+        *, replace_all: bool = False, only_if: Callable[[], bool] | None = None,
+    ) -> bool:
+        """Write groups and their members in one transaction; only changed members are written.
 
         ``removed_ids`` are deleted first; ``replace_all`` deletes every other group of the
         folder (a fresh suggestion or regroup). Members whose item is not in the catalog are
-        skipped.
+        skipped. ``only_if`` is checked inside the transaction (a background save of a
+        suggestion is dropped if the user edited the grouping meanwhile); returns whether it wrote.
         """
         fkey = self.key(folder)
         now = _now()
         with self._tx() as c:
+            if only_if is not None and not only_if():
+                return False
             if replace_all:
                 c.execute("DELETE FROM photo_group WHERE folder_path=?", (fkey,))
             elif removed_ids:
                 c.executemany("DELETE FROM photo_group WHERE id=? AND folder_path=?",
                               [(gid, fkey) for gid in removed_ids])
             if not groups:
-                return
+                return True
             known = {r["base_key"] for r in c.execute(
                 "SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
             for g in groups:
@@ -633,17 +636,25 @@ class SessionStore:
                     "origin=excluded.origin, day=excluded.day, updated_at=excluded.updated_at",
                     (g.id, fkey, g.name, g.origin.value, g.day.isoformat() if g.day else None, now, now),
                 )
-                c.execute("DELETE FROM group_member WHERE group_id=?", (g.id,))
+                # The gallery orders members by capture time, so only membership matters here.
+                stored = {r["base_key"] for r in c.execute(
+                    "SELECT base_key FROM group_member WHERE group_id=?", (g.id,))}
+                wanted = {k for k in g.members if k in known}
+                gone = stored - wanted
+                if gone:
+                    c.executemany("DELETE FROM group_member WHERE group_id=? AND base_key=?",
+                                  [(g.id, k) for k in gone])
                 c.executemany(
                     "INSERT OR REPLACE INTO group_member(folder_path, base_key, group_id, position) "
                     "VALUES (?,?,?,?)",
-                    [(fkey, k, g.id, i) for i, k in enumerate(g.members) if k in known],
+                    [(fkey, k, g.id, i) for i, k in enumerate(g.members) if k in wanted - stored],
                 )
             # Groups that lost all their members to the groups written above.
             c.execute(
                 "DELETE FROM photo_group WHERE folder_path=? AND id NOT IN "
                 "(SELECT DISTINCT group_id FROM group_member WHERE folder_path=?)", (fkey, fkey),
             )
+        return True
 
     # -- descriptors (feature 003, data-model.md Descriptor) -------------------------------
 

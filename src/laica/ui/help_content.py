@@ -23,6 +23,7 @@ LICENCES: list[tuple[str, str]] = [
     ("rawpy", "MIT"),
     ("LibRaw", "LGPL-2.1 or CDDL-1.0"),
     ("Pillow", "MIT-CMU"),
+    ("NumPy", "BSD-3-Clause"),
     ("ExifRead", "BSD-3-Clause"),
     ("Send2Trash", "BSD-3-Clause"),
     ("platformdirs", "MIT"),
@@ -31,6 +32,7 @@ _DISTRIBUTIONS = {
     "Qt / PySide6": "PySide6",
     "rawpy": "rawpy",
     "Pillow": "Pillow",
+    "NumPy": "numpy",
     "ExifRead": "ExifRead",
     "Send2Trash": "Send2Trash",
     "platformdirs": "platformdirs",
@@ -62,9 +64,26 @@ zoom where the pointer is (up to 200 %); swipe with two fingers or drag to move 
 lens and exposure of the selected photo and your progress; {key:view.sidebar} hides or shows it.
 {key:loupe.leave} goes back to the gallery.</p>
 
-<h3>5. Finish</h3>
-<p>{key:cull.finalize} opens the overview of everything that will go to the trash. You can
-take photos or single files out of it before confirming.</p>
+<h3>5. Series of photos</h3>
+<p>LAICA groups photos taken close together that look alike, and shows each group on a faint
+band with its name. {key:group.next} / {key:group.prev} jump between groups. When a group is
+wrong: {key:group.merge_next} merges it with the next one, {key:group.split} splits it before the
+selected photo, {key:group.move_next} / {key:group.move_prev} move the selected photos to the next
+or previous group — or drag them onto another group. {key:group.rename} renames a group;
+{key:view.groups} hides or shows the groups.</p>
+
+<h3>6. Pick the best of a group</h3>
+<p>Rate the good frames, then {key:compare.open} compares them four at a time. Arrows move
+between them, {key:compare.remove} rejects the weaker one and the grid closes the gap;
+zooming one photo zooms them all. {key:compare.finish} keeps the photos that are left,
+{key:compare.close} leaves without marking.</p>
+
+<h3>7. Finish</h3>
+<p>{key:file.export} moves the kept photos into one folder per group (singles together in
+“Singles”) after an overview; rejected and unmarked photos stay. {key:filter.mark_unmarked} and
+{key:filter.unrated} show what is still undecided. {key:cull.finalize} opens the overview of the
+rejected files that will go to the trash. You can take photos or single files out of it before
+confirming.</p>
 
 <p>All shortcuts: {key:help.reference} (searchable) or {key:help.shortcuts} (quick sheet).</p>
 """

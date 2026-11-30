@@ -75,9 +75,14 @@ class Grouping:
         self.groups: list[Group] = ordered
         self._by_id = {g.id: g for g in ordered}
         self._of: dict[str, str] = {}
+        self._index = {g.id: i for i, g in enumerate(ordered)}
+        self._day_index: dict[str, int] = {}  # 1-based position among the day's groups
+        per_day: dict[date | None, int] = {}
         for g in ordered:
             for k in g.members:
                 self._of.setdefault(k, g.id)  # an item is in exactly one group
+            per_day[g.day] = per_day.get(g.day, 0) + 1
+            self._day_index[g.id] = per_day[g.day]
 
     # -- lookups -------------------------------------------------------------------------
 
@@ -95,7 +100,7 @@ class Grouping:
         return self._by_id.get(gid)
 
     def index(self, group: Group) -> int:
-        return next(i for i, g in enumerate(self.groups) if g.id == group.id)
+        return self._index[group.id]
 
     def neighbour(self, group: Group, step: int) -> Group | None:
         i = self.index(group) + step
@@ -119,13 +124,7 @@ class Grouping:
 
     def index_in_day(self, group: Group) -> int:
         """1-based position of ``group`` among the groups of its day."""
-        n = 0
-        for g in self.groups:
-            if g.day == group.day:
-                n += 1
-            if g.id == group.id:
-                return n
-        return n
+        return self._day_index.get(group.id, 0)
 
     def suggested_name(self, group: Group) -> str:
         start = self.start_time(group)

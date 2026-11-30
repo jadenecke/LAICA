@@ -186,6 +186,10 @@ class MainWindow(QMainWindow):
         self._grouping_busy = False
         self._grouping_again = False
         self._grouping_epoch = 0  # bumped by user edits: a suggestion computed before is dropped
+        from concurrent.futures import ThreadPoolExecutor
+
+        # Saves of suggestions run off the GUI thread, one after another, in order.
+        self._persist_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="laica-groups")
 
         # -- layout ------------------------------------------------------------------------
         central = QWidget(self)
@@ -657,7 +661,10 @@ class MainWindow(QMainWindow):
         store = self.store
         extra: dict[str, Any] = {}
 
+        pending_saves = self._persist_queue.submit(lambda: None)  # queued after any group save
+
         def work() -> FolderSession:
+            pending_saves.result()  # groups saved for the previous folder are in the catalog first
             session = store.open(folder, scan_folder(folder))
             # Stored groups and descriptors (feature 003, SC-003): shown with the gallery.
             descs = valid_descriptors(session.items, store.load_descriptors(folder))
@@ -692,6 +699,9 @@ class MainWindow(QMainWindow):
         self.history = DecisionHistory(self.store, session)
         self.history.on_change = self._on_history_change
         self.history.on_grouping_change = self._on_grouping_change
+        folder_path = session.folder_path
+        self.history.write_groups = lambda groups, removed: self._persist_queue.submit(
+            self.store.save_groups, folder_path, groups, removed)
         self.gallery.list.folder_key = SessionStore.key(session.folder_path)
         self._close_restore_banner()
         self.setWindowTitle(f"{session.folder_path.name} — LAICA")
@@ -964,15 +974,23 @@ class MainWindow(QMainWindow):
         self._persist_grouping(old, result)
 
     def _persist_grouping(self, old: Grouping | None, new: Grouping) -> None:
-        """Write the groups that differ from ``old`` (the catalog's state)."""
+        """Write the suggested groups that differ from ``old`` (the catalog's state).
+
+        Off the GUI thread; dropped inside the store's transaction if the user edited the
+        grouping in the meantime (their edit is already saved and wins).
+        """
         if self.session is None or self.store.read_only:
             return
         before = {g.id: g for g in old.groups} if old is not None else {}
         changed = [g for g in new.groups if before.get(g.id) != g]
         keep_ids = {g.id for g in new.groups}
         removed = [gid for gid in before if gid not in keep_ids]
-        if changed or removed:
-            self.store.save_groups(self.session.folder_path, changed, removed, replace_all=old is None)
+        if not changed and not removed:
+            return
+        folder, store, epoch, replace_all = self.session.folder_path, self.store, self._grouping_epoch, old is None
+        current = lambda: self._grouping_epoch == epoch  # noqa: E731
+        self._persist_queue.submit(store.save_groups, folder, changed, removed, replace_all=replace_all,
+                                   only_if=current)
 
     def show_grouping(self, grouping: Grouping | None, enabled: bool | None = None) -> None:
         """Show a grouping in the gallery; the current photo and the selection stay (FR-005)."""
@@ -2501,6 +2519,7 @@ class MainWindow(QMainWindow):
         self._exposure_timer.stop()
         self._regroup_timer.stop()
         self._flush_descriptors()
+        self._persist_queue.shutdown(wait=True)  # a suggestion still being saved finishes first
         self.gallery.flush_pending_save()
         self.flush_metadata(background=False)
         self._save_view_state()

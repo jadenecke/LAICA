@@ -69,6 +69,10 @@ class DecisionHistory:
         self.on_grouping_change: Callable[[GroupingChange, tuple[Group, ...], tuple[str, ...]], None] = (
             lambda _c, _g, _r: None
         )
+        # Writes grouping edits to the store; the UI may queue them off the GUI thread (in order).
+        self.write_groups: Callable[[Sequence[Group], tuple[str, ...]], object] = (
+            lambda groups, removed: store.save_groups(session.folder_path, groups, removed)
+        )
 
     @property
     def can_undo(self) -> bool:
@@ -108,7 +112,7 @@ class DecisionHistory:
 
     def _write_groups(self, change: GroupingChange, old: Sequence[Group], new: Sequence[Group]) -> None:
         removed = _removed_ids(old, new)
-        self.store.save_groups(self.session.folder_path, new, removed)
+        self.write_groups(new, removed)
         self.on_grouping_change(change, tuple(new), removed)
 
     def _after_values(self, change: DecisionChange) -> Mapping[str, object]:

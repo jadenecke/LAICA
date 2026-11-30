@@ -40,8 +40,9 @@ calibrated on the reference set (SC-001); any change bumps `GROUPING_VERSION` (a
 
 ## Similarity
 
-`sim(a, b) = 0.40·(1 − hamming(phash_a, phash_b)/64) + 0.35·exp(−‖grid_a − grid_b‖ / 40) +
-0.25·Σ min(hist_a, hist_b)`; histograms normalised to sum 1. Symmetric; `sim(a, a) = 1`.
+`sim(a, b) = 0.40·(1 − hamming(phash_a, phash_b)/64) + 0.35·exp(−ΔE / 40) +
+0.25·Σ min(hist_a, hist_b)`, where ΔE is the mean CIE76 colour difference of the 64 grid cells;
+histograms normalised to sum 1. Symmetric; `sim(a, a) = 1`.
 
 ## Test obligations
 

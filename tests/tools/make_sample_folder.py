@@ -3,10 +3,16 @@
     python -m tests.tools.make_sample_folder /tmp/laica-sample --pairs 20 --raw-only 3 \
         --jpeg-only 3 --sidecars 5
 
+    python -m tests.tools.make_sample_folder /tmp/laica-groups --groups
+
 Creates JPEG+RAW pairs (a synthetic DNG stands in for the RAW), RAW-only and JPEG-only files,
 shared and file-specific ``.xmp`` sidecars, one corrupt file, one ``.txt`` file and one RAW with
 a small embedded preview (``small-preview``). The JPEGs carry distinct EXIF capture times,
 sub-seconds and a serial number, so fingerprints can be checked.
+
+``--groups`` (feature 003, quickstart.md) instead writes series for grouping: three bursts (12,
+6 and 4 frames), a scene change within one second, the same scene again after 3 minutes, a slow
+pan, eight singles and a second day, plus ``groups.json`` with the expected groups.
 """
 
 from __future__ import annotations
@@ -66,6 +72,58 @@ def make_sample_folder(
     return folder
 
 
+def make_groups_folder(folder: Path, size: tuple[int, int] = (1200, 800)) -> Path:
+    """The grouping sample of quickstart.md; ``groups.json`` lists the expected groups."""
+    import json
+
+    from tests.helpers import scenes
+
+    day1 = datetime(2026, 6, 14, 9, 41, 0)
+    series: list[tuple[str, list[scenes.Shot]]] = [
+        ("burst of 12 (JPG+RAW)", scenes.shots("heron", scenes.burst(12, seed=11, kind="bird", size=size),
+                                               day1, 0.2, raw=True)),
+        ("scene change within a second: burst of 6",
+         scenes.shots("runner", scenes.burst(6, seed=12, kind="person", size=size), day1 + timedelta(seconds=2.7), 0.3)),
+        ("burst of 4", scenes.shots("trees", scenes.burst(4, seed=13, kind="forest", size=size),
+                                    day1 + timedelta(minutes=1), 0.4)),
+        ("same scene again after 3 minutes", scenes.shots("trees", scenes.burst(3, seed=13, kind="forest", size=size),
+                                                          day1 + timedelta(minutes=4, seconds=2), 0.4, first=4)),
+        ("slow pan (splits where the view has drifted)",
+         scenes.shots("pan", scenes.pan(10, step=6 * size[0] // 240, size=size), day1 + timedelta(minutes=10), 5)),
+    ]
+    singles = [scenes.Shot(f"single_{i:04d}", scenes.scene(scenes.KINDS[i % 6], 100 + i, size=size),
+                           day1 + timedelta(minutes=20 + i)) for i in range(8)]
+    day2 = scenes.shots("duck", scenes.burst(5, seed=14, kind="water", size=size), datetime(2026, 6, 15, 7, 5), 0.5)
+    shots = [s for _label, group in series for s in group] + singles + day2
+    scenes.write_series(folder, shots)
+
+    # Expected groups. The pan is grouped by the rules themselves (anchor check), measured on
+    # the written files, so the file documents what "split where it drifted" means here.
+    expected: list[list[str]] = [[s.name.lower() for s in g] for label, g in series if not label.startswith("slow")]
+    pan_groups = _pan_groups(folder, [s.name.lower() for s in series[4][1]])
+    expected += pan_groups + [[s.name.lower()] for s in singles] + [[s.name.lower() for s in day2]]
+    (folder / "groups.json").write_text(json.dumps({"groups": expected}, indent=1))
+    return folder
+
+
+def _pan_groups(folder: Path, keys: list[str]) -> list[list[str]]:
+    import tempfile
+
+    from laica.core.grouping import suggest
+    from laica.core.metadata import read_metadata
+    from laica.core.scanner import scan_folder
+    from laica.core.similarity import Descriptor
+    from laica.imaging.decode_pool import descriptor_batch_task
+
+    items = [it for it in scan_folder(folder) if it.base_key in keys]
+    for it in items:
+        it.capture_time = read_metadata(it, folder).capture_time
+    with tempfile.TemporaryDirectory() as cache:
+        rows = descriptor_batch_task(items, folder, cache)
+    descs = {k: Descriptor.from_bytes(b) if b else None for k, _sig, b in rows}
+    return [list(g.members) for g in suggest(items, descs).groups]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("folder", type=Path)
@@ -73,8 +131,12 @@ def main() -> None:
     ap.add_argument("--raw-only", type=int, default=3)
     ap.add_argument("--jpeg-only", type=int, default=3)
     ap.add_argument("--sidecars", type=int, default=5)
+    ap.add_argument("--groups", action="store_true", help="series for grouping (feature 003) + groups.json")
     a = ap.parse_args()
-    make_sample_folder(a.folder, a.pairs, a.raw_only, a.jpeg_only, a.sidecars)
+    if a.groups:
+        make_groups_folder(a.folder)
+    else:
+        make_sample_folder(a.folder, a.pairs, a.raw_only, a.jpeg_only, a.sidecars)
     print(f"Sample folder written to {a.folder}")
 
 

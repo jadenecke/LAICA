@@ -6,8 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 LAICA is a local, AI/algorithm-assisted photo culling desktop app (Python 3.12, PySide6). The
 governing rules are in `.specify/memory/constitution.md`; feature designs live in `specs/`
-(Spec Kit). Features 001 (core culling gallery) and 002 (help menu, gesture zoom, quality-of-life actions;
-`specs/002-help-zoom-qol/`) are implemented.
+(Spec Kit). Features 001 (core culling gallery), 002 (help menu, gesture zoom, quality-of-life actions;
+`specs/002-help-zoom-qol/`) and 003 (photo groups, comparison grid, grouped export;
+`specs/003-photo-groups/`) are implemented.
 
 ## Environment and commands
 
@@ -34,19 +35,28 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 - `core/zoom.py`: the large view's zoom is a float (`ViewerState.scale`, `None` = fit, max 200 %);
   keys step through `ZOOM_STOPS`. `core/navigation.py` (next unmarked), `core/recent.py`.
 - `platform/reveal.py`: show a file in Finder / Explorer / the freedesktop file manager.
-- `ui/sidebar.py`: the information sidebar (folder, progress, filter, photo info, view, thumbnail
-  size). The status bar only carries short `notify()` messages.
+- `ui/sidebar.py`: the information sidebar (folder, progress, filter chips, group with its editable
+  name, photo info, view, thumbnail size). The status bar only carries short `notify()` messages.
+- Feature 003: `core/similarity.py` (CPU descriptors: pHash, Lab grid, HSV histogram),
+  `core/grouping.py` (`suggest`, `Grouping`, merge/split/move/rename/regroup), `core/export.py`
+  (plan → `ExportConfirmation` → execute) with `platform/fs_move.py` (no-clobber, verified moves),
+  `ui/compare_view.py` (2×2 comparison, context C), `ui/export_dialog.py` (context E). Catalog
+  schema v2 adds `photo_group`, `group_member`, `item_descriptor`, `export_log`. Grouping edits and
+  decisions share one undo history; group writes go through `MainWindow._persist_queue` (ordered,
+  off the GUI thread).
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.
 
 ## Rules that are easy to break
 
-- Only `core/finalize.py` may remove or move files (ruff `banned-api`, plus
-  `tests/unit/test_removal_isolation.py`). Never write into the user's photo folders.
+- Only `core/finalize.py` and `core/export.py` (through `platform/fs_move.py`, which only
+  `export.py` may import) may remove or move files (ruff `banned-api`, plus
+  `tests/unit/test_removal_isolation.py`). Never write into the user's photo folders; the export
+  writes only into the target the user confirmed.
 - Every user action needs a shortcut registered in `ui/shortcuts.py`'s registry (one meaning per
-  context). `tests/ui/test_shortcut_contract.py` mirrors both features'
-  `contracts/keyboard-shortcuts.md`. The Quick Start text refers to keys as `{key:<action id>}`.
+  context; contexts G, L, C comparison, F finalize, E export, R restore). `tests/ui/test_shortcut_contract.py`
+  mirrors the features' `contracts/keyboard-shortcuts.md`. The Quick Start text refers to keys as `{key:<action id>}`.
 - The registry filters key presses on the native windows of the main window and its modal
   dialogs (`ActionRegistry.attach`), never app-wide (an app-wide Python event filter crashed
   PySide now and then), and never while a text field has focus. UI tests must send keys with
@@ -54,6 +64,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 - Garbage collection runs on the GUI thread only (`ui/gc_guard.py`, installed in `create_app`);
   collecting on worker threads crashed PySide now and then.
 - User feedback goes through `MainWindow.notify()` (status bar, or a toast while it is hidden).
+- Similarity descriptors are computed only after `metadata_settled`, in `decode_pool`
+  (`descriptor_batch_task`, `Priority.ANALYSIS`), and cached in the catalog by file signature.
 - Exposure data for the sidebar is read on demand (`decode_pool.exposure_task`), never during
   a folder load (in the gallery only after `metadata_settled`, debounced) (perf P4).
 - Worker results reach the GUI through `GuiBridge` (time-boxed draining). Never block the GUI

@@ -1,4 +1,4 @@
-"""Performance budgets (T081): quickstart P1–P7, SC-001–SC-003, SC-002a.
+"""Performance budgets (T081): quickstart P1–P7, SC-001–SC-003, SC-002a; feature 003 P7–P9.
 
 Run with ``pytest tests/perf -m perf`` on a CPU-only reference machine.
 """
@@ -211,6 +211,75 @@ def test_p7_fingerprint_lookup(seeded_store_path: Path, big_folder: Path) -> Non
     RESULTS["P7 fingerprint lookup"] = f"{elapsed:.0f} ms"
     assert match is not None and match.source_folder == "/archive/session-07"
     assert elapsed <= 500
+
+
+# -- feature 003 (specs/003-photo-groups/quickstart.md P7–P9; named 003-P7 … here) ---------------
+
+
+def _open_grouped(w: MainWindow, folder: Path) -> float:
+    """Open the folder; ms from ``metadata_settled`` until the time-only groups are shown."""
+    w.open_folder(folder)
+    _wait_until(lambda: w.session is not None and w.model.rowCount() > 0)
+    _wait_until(lambda: w.metadata_settled, timeout=120)
+    t0 = time.perf_counter()
+    _wait_until(lambda: w.grouping is not None and w.model.groups_shown, timeout=30)
+    return (time.perf_counter() - t0) * 1000
+
+
+def test_003_p7_p8_grouping(perf_window: MainWindow, big_folder: Path) -> None:
+    """003-P7: time-only groups ≤ 3 s after the metadata pass; 003-P8: descriptors and refined
+    groups for 1,000 photos ≤ 120 s on the CPU, GUI stall ≤ 50 ms meanwhile."""
+    w = perf_window
+    shown = _open_grouped(w, big_folder)
+    dog = EventLoopWatchdog()
+    dog.start()
+    t0 = time.perf_counter()
+    _wait_until(lambda: w.grouping_settled, timeout=300)
+    refined = time.perf_counter() - t0
+    stall = dog.stop()
+    RESULTS["003-P7 time-only groups shown"] = f"{shown:.0f} ms"
+    RESULTS["003-P8 descriptors + refined"] = f"{refined:.1f} s, stall {stall:.0f} ms"
+    assert shown <= 3000
+    assert refined <= 120
+    assert stall <= 50
+
+
+def test_003_p9_group_edits_and_comparison(qtbot, perf_window: MainWindow, big_folder: Path) -> None:  # noqa: ANN001
+    """003-P9: merge / split / move / comparison slide / remove reflected ≤ 100 ms (p95)."""
+    w = perf_window
+    _open_grouped(w, big_folder)
+    _wait_until(lambda: w.grouping_settled, timeout=300)
+    w.gallery.list.setFocus()
+    lst = w.gallery.list
+    samples: dict[str, list[float]] = {"split": [], "merge": [], "move": [], "slide": [], "remove": []}
+
+    def timed(name: str, key: Qt.Key, mod: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+              widget: object = None) -> None:
+        if widget is not None:  # SC-005: measured with the candidates' previews already loaded
+            w.jobs.wait_idle(30)
+            QApplication.processEvents()
+        t0 = time.perf_counter()
+        send_key(qtbot, w, key, mod)
+        (widget or lst.viewport()).repaint()  # type: ignore[attr-defined]
+        samples[name].append((time.perf_counter() - t0) * 1000)
+
+    for i in range(20):
+        lst.select_row(100 + i * 10)
+        timed("split", Qt.Key.Key_S)
+        timed("move", Qt.Key.Key_Left, Qt.KeyboardModifier.AltModifier)
+        timed("merge", Qt.Key.Key_M, Qt.KeyboardModifier.ShiftModifier)
+    lst.select_row(0)
+    send_key(qtbot, w, Qt.Key.Key_0, Qt.KeyboardModifier.ShiftModifier)  # all photos of the group
+    send_key(qtbot, w, Qt.Key.Key_C)
+    if w.compare.session is None:
+        pytest.skip("comparison did not open")
+    send_key(qtbot, w, Qt.Key.Key_0, Qt.KeyboardModifier.ShiftModifier)
+    for _ in range(20):
+        timed("slide", Qt.Key.Key_PageDown, widget=w.compare)
+        timed("remove", Qt.Key.Key_X, widget=w.compare)
+    for name, values in samples.items():
+        RESULTS[f"003-P9 {name} p95"] = f"{_p95(values):.0f} ms"
+    assert all(_p95(v) <= 100 for v in samples.values()), {k: round(_p95(v)) for k, v in samples.items()}
 
 
 def test_zz_report() -> None:

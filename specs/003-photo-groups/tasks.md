@@ -202,11 +202,11 @@ reopen; names kept and used for export folders.
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [ ] T055 [P] Add `--groups` to tests/tools/make_sample_folder.py writing the quickstart layout and `groups.json`
-- [ ] T056 [P] Add perf tests P7–P9 (quickstart.md) to tests/perf/test_budgets.py and record results in specs/003-photo-groups/checklists/validation.md
-- [ ] T057 [P] Update the Quick Start text in src/laica/ui/help_content.py (groups, comparison, export with `{key:…}` placeholders) and the shortcut overlay groups if needed in src/laica/ui/shortcut_overlay.py
-- [ ] T058 [P] Update README.md (groups, comparison, export layout and safety, new keys), CLAUDE.md (new modules, the second file-moving module rule, context C) and the constitution-facing note in specs/003-photo-groups/contracts/export-layout.md if anything changed
-- [ ] T059 Run `ruff check .`, `mypy src/laica/core`, full `pytest` (several runs for stability) and `pytest tests/perf -m perf`; record counts and numbers in specs/003-photo-groups/checklists/validation.md
+- [X] T055 [P] Add `--groups` to tests/tools/make_sample_folder.py writing the quickstart layout and `groups.json`
+- [X] T056 [P] Add perf tests P7–P9 (quickstart.md) to tests/perf/test_budgets.py and record results in specs/003-photo-groups/checklists/validation.md
+- [X] T057 [P] Update the Quick Start text in src/laica/ui/help_content.py (groups, comparison, export with `{key:…}` placeholders) and the shortcut overlay groups if needed in src/laica/ui/shortcut_overlay.py
+- [X] T058 [P] Update README.md (groups, comparison, export layout and safety, new keys), CLAUDE.md (new modules, the second file-moving module rule, context C) and the constitution-facing note in specs/003-photo-groups/contracts/export-layout.md if anything changed
+- [X] T059 Run `ruff check .`, `mypy src/laica/core`, full `pytest` (several runs for stability) and `pytest tests/perf -m perf`; record counts and numbers in specs/003-photo-groups/checklists/validation.md
 - [ ] T060 Run the quickstart.md manual scenarios Q1–Q14 available on macOS, evaluate grouping on a real shoot for SC-001 (wrong joins ≤ 2 %, repairable splits ≥ 80 %), tune constants in src/laica/core/grouping.py if needed (bump `GROUPING_VERSION`), and record results and open items (Windows/Linux, second volume) in specs/003-photo-groups/checklists/validation.md
 
 ---
