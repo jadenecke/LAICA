@@ -182,20 +182,16 @@ def make_dng(path: Path, width: int = 600, height: int = 400,
     preview = jpeg_bytes(pw, ph, color=(200, 150, 90))
 
     # Bayer RGGB mosaic of a smooth gradient, 16-bit little endian, 12-bit values.
-    row = bytearray()
-    raw = bytearray()
-    for y in range(height):
-        row.clear()
-        for x in range(width):
-            base = 400 + (x * 3000) // max(width - 1, 1)
-            if (y % 2, x % 2) == (0, 0):
-                v = base  # R
-            elif (y % 2, x % 2) == (1, 1):
-                v = base // 2  # B
-            else:
-                v = (base * 3) // 4  # G
-            row += struct.pack("<H", v + (y * 200) // max(height - 1, 1))
-        raw += row
+    import numpy as np
+
+    xs = 400 + (np.arange(width, dtype=np.int64) * 3000) // max(width - 1, 1)
+    ys = (np.arange(height, dtype=np.int64) * 200) // max(height - 1, 1)
+    base = np.broadcast_to(xs, (height, width)).copy()
+    mosaic = (base * 3) // 4  # green
+    mosaic[0::2, 0::2] = base[0::2, 0::2]  # red
+    mosaic[1::2, 1::2] = base[1::2, 1::2] // 2  # blue
+    mosaic += ys[:, None]
+    raw = mosaic.astype("<u2").tobytes()
 
     t = _TiffBuilder()
     raw_off = t.add_blob(bytes(raw))

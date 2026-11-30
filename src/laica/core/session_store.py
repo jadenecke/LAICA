@@ -324,24 +324,34 @@ class SessionStore:
         fallback_size: int | None = None,
     ) -> None:
         """Cache the metadata (and optionally the fingerprint) of one item."""
+        self.save_metadata_many(folder, [(key, meta, fp, fallback_size)])
+
+    def save_metadata_many(
+        self, folder: Path,
+        rows: Sequence[tuple[str, ItemMetadata, Fingerprint | None, int | None]],
+    ) -> None:
+        """Cache metadata for many items in one transaction."""
+        if not rows:
+            return
         fkey = self.key(folder)
-        capture = meta.capture_time.isoformat() if meta.capture_time else None
         with self._tx() as c:
-            c.execute(
-                "UPDATE item SET capture_time=?, capture_time_is_fallback=?, orientation=?, "
-                "full_width=?, full_height=?, "
-                "fingerprint=COALESCE(?, fingerprint), "
-                "fingerprint_is_fallback=CASE WHEN ? IS NULL THEN fingerprint_is_fallback ELSE ? END, "
-                "fallback_size=COALESCE(?, fallback_size) "
-                "WHERE folder_path=? AND base_key=?",
-                (
-                    capture, int(meta.is_fallback), meta.orientation, meta.full_width,
-                    meta.full_height,
-                    fp.value if fp else None,
-                    fp.value if fp else None, int(fp.is_fallback) if fp else 0,
-                    fallback_size, fkey, key,
-                ),
-            )
+            for key, meta, fp, fallback_size in rows:
+                capture = meta.capture_time.isoformat() if meta.capture_time else None
+                c.execute(
+                    "UPDATE item SET capture_time=?, capture_time_is_fallback=?, orientation=?, "
+                    "full_width=?, full_height=?, "
+                    "fingerprint=COALESCE(?, fingerprint), "
+                    "fingerprint_is_fallback=CASE WHEN ? IS NULL THEN fingerprint_is_fallback ELSE ? END, "
+                    "fallback_size=COALESCE(?, fallback_size) "
+                    "WHERE folder_path=? AND base_key=?",
+                    (
+                        capture, int(meta.is_fallback), meta.orientation, meta.full_width,
+                        meta.full_height,
+                        fp.value if fp else None,
+                        fp.value if fp else None, int(fp.is_fallback) if fp else 0,
+                        fallback_size, fkey, key,
+                    ),
+                )
 
     # -- decisions -----------------------------------------------------------------------
 

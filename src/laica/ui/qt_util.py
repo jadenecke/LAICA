@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import threading
+import time
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
 from PIL import Image
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QImage
 
 
@@ -17,24 +19,50 @@ def pil_to_qimage(img: Image.Image) -> QImage:
         img = img.convert("RGB")
     data = img.tobytes("raw", "RGB")
     qimg = QImage(data, img.width, img.height, img.width * 3, QImage.Format.Format_RGB888)
-    return qimg.copy()
+    # Qt's native 32-bit format: painting and QPixmap conversion need no further conversion.
+    return qimg.convertToFormat(QImage.Format.Format_RGB32)
 
 
 class GuiBridge(QObject):
-    """Emit from any thread; the callback runs on the GUI thread (queued connection)."""
+    """Post work from any thread; it runs on the GUI thread in time-boxed slices.
 
-    _call = Signal(object, object)
+    Qt would deliver all queued cross-thread events back-to-back, so a burst of worker results
+    (e.g. 1,000 metadata reads) could stall the event loop. Here results are queued and drained at
+    most ``SLICE_MS`` at a time, so input and painting stay responsive (FR-030).
+    """
+
+    SLICE_MS = 8.0
+    _wake = Signal()
 
     def __init__(self) -> None:
         super().__init__()
-        self._call.connect(self._run, Qt.ConnectionType.QueuedConnection)
+        self._queue: deque[tuple[Callable[[Any], None], Any]] = deque()
+        self._lock = threading.Lock()
+        self._scheduled = False
+        self.closed = False  # set on shutdown: queued work is dropped
+        self._wake.connect(self._drain, Qt.ConnectionType.QueuedConnection)
 
     def post(self, fn: Callable[[Any], None], arg: Any = None) -> None:
-        self._call.emit(fn, arg)
+        with self._lock:
+            self._queue.append((fn, arg))
+            if self._scheduled:
+                return
+            self._scheduled = True
+        self._wake.emit()
 
-    @staticmethod
-    def _run(fn: Callable[[Any], None], arg: Any) -> None:
-        fn(arg)
+    def _drain(self) -> None:
+        deadline = time.perf_counter() + self.SLICE_MS / 1000
+        while True:
+            with self._lock:
+                if not self._queue:
+                    self._scheduled = False
+                    return
+                fn, arg = self._queue.popleft()
+            if not self.closed:
+                fn(arg)
+            if time.perf_counter() >= deadline:
+                QTimer.singleShot(0, self._drain)  # let input and painting run first
+                return
 
 
 def run_in_thread(bridge: GuiBridge, fn: Callable[[], Any], on_done: Callable[[Any], None]) -> threading.Thread:

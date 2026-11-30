@@ -41,6 +41,15 @@ class GalleryDelegate(QStyledItemDelegate):
     def set_thumb_size(self, size: int) -> None:
         self.thumb_size = size
 
+    def seed(self, key: str, source: QImage, display: QImage) -> None:
+        """Use a display-size image prepared on a worker thread (keeps painting cheap)."""
+        if display.isNull():
+            return
+        box = self.thumb_size
+        if max(display.width(), display.height()) != box and min(source.width(), source.height()) > 0:
+            return  # prepared for another size
+        self._scaled.put((key, box, int(source.cacheKey())), QPixmap.fromImage(display))
+
     # -- painting ------------------------------------------------------------------------
 
     def _scaled_pixmap(self, it: Item, img: QImage, box: QSize) -> QPixmap:

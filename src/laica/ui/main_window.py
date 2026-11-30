@@ -7,6 +7,7 @@ from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
 from PySide6.QtCore import QModelIndex, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QImage, QResizeEvent
 from PySide6.QtWidgets import (
@@ -42,7 +43,7 @@ from laica.core.models import (
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
 from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, JobScheduler, PreviewScheduler, Priority
-from laica.imaging.previews import PreviewFailure, PreviewImage, load_preview
+from laica.imaging.previews import PreviewImage, load_preview
 from laica.imaging.raw_develop import DevelopResult, RawDeveloper
 from laica.imaging.thumbnail_cache import THUMB_EDGE, ByteLRU, ThumbnailCache, cache_key
 from laica.platform.paths import app_cache_dir
@@ -101,6 +102,8 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.session: FolderSession | None = None
+        self._shut_down = False
+        self.metadata_settled = False  # metadata read, saved and the capture-time order applied
         self.history: DecisionHistory | None = None
         self.restore_banner: RestoreBanner | None = None
         self.trash_factory: Callable[[], object] | None = None  # tests inject a recording trash
@@ -110,7 +113,10 @@ class MainWindow(QMainWindow):
         self._generation = 0
         self._pending_meta: set[str] = set()
         self.bridge = GuiBridge()
-        self.jobs = JobScheduler(self._on_job_result_thread)
+        # Pure-Python EXIF parsing and off-screen thumbnails hold the GIL part of the time; capping
+        # them keeps painting and input responsive (research R6, FR-030).
+        self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2},
+                                 background=(Priority.OFFSCREEN, 2))
         self.previews = PreviewScheduler(self.jobs, self._load_preview_job)
         self.thumb_cache = ThumbnailCache(app_cache_dir())
         self._result_handlers: dict[str, Callable[[Hashable, Any], None]] = {
@@ -176,6 +182,13 @@ class MainWindow(QMainWindow):
         self.watcher.changed.connect(self._rescan)
         self.watcher.availability_changed.connect(self._on_availability_changed)
         self._unavailable_banner: InfoBanner | None = None
+
+        # Metadata is written in batches (one transaction per flush), not one commit per item.
+        self._meta_buffer: list[tuple[str, ItemMetadata, Fingerprint | None, int | None]] = []
+        self._meta_flush = QTimer(self)
+        self._meta_flush.setSingleShot(True)
+        self._meta_flush.setInterval(150)
+        self._meta_flush.timeout.connect(self.flush_metadata)
 
         self._save_view_timer = QTimer(self)
         self._save_view_timer.setSingleShot(True)
@@ -369,6 +382,7 @@ class MainWindow(QMainWindow):
             self.open_folder(Path(folder))
 
     def open_folder(self, folder: Path) -> None:
+        self.flush_metadata(background=False)
         self._save_view_state()
         self._generation += 1
         gen = self._generation
@@ -444,6 +458,7 @@ class MainWindow(QMainWindow):
 
     def _start_metadata_pass(self, items: list[Item]) -> None:
         assert self.session is not None
+        self.metadata_settled = False
         folder = self.session.folder_path
         gen = self._generation
         for it in items:
@@ -473,7 +488,9 @@ class MainWindow(QMainWindow):
         it.orientation = meta.orientation
         it.full_width, it.full_height = meta.full_width, meta.full_height
         it.fingerprint, it.fingerprint_is_fallback = fp.value, fp.is_fallback
-        self.store.save_metadata(self.session.folder_path, it.base_key, meta, fp, it.largest_image_size)
+        self._meta_buffer.append((it.base_key, meta, fp, it.largest_image_size))
+        if not self._meta_flush.isActive():
+            self._meta_flush.start()
 
     def _on_metadata_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
@@ -492,10 +509,36 @@ class MainWindow(QMainWindow):
         if not self._pending_meta:
             self._on_metadata_pass_done()
 
+    def flush_metadata(self, then: Callable[[], None] | None = None, background: bool = True) -> None:
+        """Write buffered metadata in one transaction, off the GUI thread by default."""
+        self._meta_flush.stop()
+        rows, self._meta_buffer = self._meta_buffer, []
+        if not rows or self.session is None:
+            if then is not None:
+                then()
+            return
+        folder, store = self.session.folder_path, self.store
+        if not background:
+            store.save_metadata_many(folder, rows)
+            if then is not None:
+                then()
+            return
+        gen = self._generation
+
+        def done(_result: object) -> None:
+            if then is not None and gen == self._generation and not self._shut_down:
+                then()
+
+        run_in_thread(self.bridge, lambda: store.save_metadata_many(folder, rows), done)
+
     def _on_metadata_pass_done(self) -> None:
+        self.flush_metadata(then=self._after_metadata_flushed)
+
+    def _after_metadata_flushed(self) -> None:
         if self.session is not None and self.session.sort_order is SortOrder.CAPTURE_TIME:
             self._resort(SortOrder.CAPTURE_TIME)
         self.after_metadata_pass()
+        self.metadata_settled = True
 
     def after_metadata_pass(self) -> None:
         self._maybe_offer_restore()
@@ -1026,7 +1069,14 @@ class MainWindow(QMainWindow):
     def _on_visible_changed(self) -> None:
         self.previews.set_visible(self.gallery.list.visible_keys(), THUMB_EDGE)
 
-    def _load_preview_job(self, key: str, max_edge: int | None) -> tuple[int, PreviewState, QImage | None, PreviewImage | PreviewFailure | None]:
+    def _thumb_display(self, img: Image.Image) -> QImage:
+        """Display-size copy of a thumbnail, scaled on the worker thread."""
+        box = self.gallery.thumb_size
+        small = img.copy()
+        small.thumbnail((box, box), Image.Resampling.BILINEAR, reducing_gap=2.0)
+        return pil_to_qimage(small)
+
+    def _load_preview_job(self, key: str, max_edge: int | None) -> tuple[Any, ...]:
         """Runs on a worker thread."""
         gen = self._generation
         session = self.session
@@ -1039,12 +1089,12 @@ class MainWindow(QMainWindow):
             ck = cache_key(folder / src.name, src.size_bytes, src.mtime_ns)
             cached = self.thumb_cache.get(ck)
             if cached is not None:
-                return gen, PreviewState.READY, pil_to_qimage(cached), None
+                return gen, PreviewState.READY, pil_to_qimage(cached), None, self._thumb_display(cached)
             res = load_preview(it, folder, THUMB_EDGE)
             if isinstance(res, PreviewImage):
                 self.thumb_cache.put(ck, res.image)
-                return gen, PreviewState.READY, pil_to_qimage(res.image), res
-            return gen, res.state, None, res
+                return gen, PreviewState.READY, pil_to_qimage(res.image), res, self._thumb_display(res.image)
+            return gen, res.state, None, res, None
         res = load_preview(it, folder, max_edge)
         if isinstance(res, PreviewImage):
             return gen, PreviewState.READY, pil_to_qimage(res.image), res
@@ -1056,10 +1106,13 @@ class MainWindow(QMainWindow):
         if isinstance(result, Exception):
             self.model.set_thumbnail(item_key, None, PreviewState.ERROR)
             return
-        gen, state, qimg, info = result
+        gen, state, qimg, info = result[:4]
         if gen != self._generation:
             return
         if max_edge == THUMB_EDGE:
+            display = result[4] if len(result) > 4 else None
+            if qimg is not None and display is not None:
+                self.gallery.delegate.seed(item_key, qimg, display)
             self.model.set_thumbnail(item_key, qimg, state)
         self.on_preview_loaded(item_key, max_edge, state, qimg, info)
 
@@ -1179,7 +1232,7 @@ class MainWindow(QMainWindow):
         )
 
     def _save_view_state(self) -> None:
-        if self.session is None or getattr(self, "_shut_down", False):
+        if self.session is None or self._shut_down:
             return
         self.store.save_view_state(
             self.session.folder_path, self.gallery.list.current_key(), self.session.sort_order
@@ -1220,12 +1273,15 @@ class MainWindow(QMainWindow):
 
     def shutdown(self) -> None:
         """Persist view state and stop background work (idempotent)."""
-        if getattr(self, "_shut_down", False):
+        if self._shut_down:
             return
         self._shut_down = True
+        self._generation += 1  # late worker results are ignored from now on
+        self.bridge.closed = True
         self._save_view_timer.stop()
+        self.flush_metadata(background=False)
         self._save_view_state()
-        self.watcher.stop()
+        self.watcher.shutdown()
         self.jobs.shutdown()
         if self._raw_dev is not None:
             self._raw_dev.shutdown()

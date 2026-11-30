@@ -46,7 +46,7 @@ F = finalize overview, R = restore banner focused.
 | Finalize | Mod+Enter | G, L | Opens the overview |
 | Move between rows | ↑ / ↓ | F | Rows are items, with their files indented below |
 | Tick / untick | Space | F | On a file row: toggles that file. On an item row: toggles all of its image files |
-| Take item out of removal set | U or Delete | F | Item mark → `NONE`; totals update. Never removes files |
+| Take item out of removal set | U, Delete or Backspace (the Mac delete key) | F | Item mark → `NONE`; totals update. Never removes files |
 | Confirm finalize | Mod+Enter | F | Second confirmation needed if the trash is unavailable |
 | Cancel finalize | Esc | F | No change on disk; unticked files are discarded |
 

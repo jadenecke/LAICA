@@ -16,6 +16,9 @@ from laica.ui.theme import apply_theme
 
 
 def create_app(argv: list[str] | None = None) -> QApplication:
+    # Shorter GIL switch interval: the GUI thread gets its turn quickly even while worker
+    # threads run pure-Python code (EXIF parsing) — keeps input and painting responsive.
+    sys.setswitchinterval(0.001)
     app = QApplication.instance()
     if app is None:
         app = QApplication(argv if argv is not None else sys.argv)

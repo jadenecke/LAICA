@@ -26,6 +26,9 @@ def sample_folder(tmp_path: Path) -> Path:
 def window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     app = QApplication.instance()
     assert app is not None
+    import sys
+
+    sys.setswitchinterval(0.001)  # as in laica.app.create_app
     apply_theme(app)  # type: ignore[arg-type]
     store = SessionStore(tmp_path / "sessions.sqlite3")
     registry = ActionRegistry()
@@ -45,7 +48,7 @@ def open_and_wait(qtbot, window: MainWindow, folder: Path, timeout: int = 10000)
     window.open_folder(folder)
     qtbot.waitUntil(lambda: window.session is not None and window.session.folder_path == folder.resolve(),
                     timeout=timeout)
-    qtbot.waitUntil(lambda: not window._pending_meta, timeout=timeout)
+    qtbot.waitUntil(lambda: window.metadata_settled, timeout=timeout)
     window.jobs.wait_idle(timeout / 1000)
     QApplication.processEvents()
 

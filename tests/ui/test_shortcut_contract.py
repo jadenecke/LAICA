@@ -1,0 +1,111 @@
+"""Keyboard contract (T082): contracts/keyboard-shortcuts.md, FR-029, quickstart V15."""
+
+from __future__ import annotations
+
+import pytest
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
+
+from laica.ui.main_window import MainWindow
+from laica.ui.shortcuts import (
+    ActionRegistry,
+    F,
+    G,
+    L,
+    R,
+    ShortcutClashError,
+    chord,
+    chord_from_event,
+)
+
+# (context, key spec, action id) for every row of the contract that LAICA handles itself.
+CONTRACT = [
+    (G, "Mod+O", "file.open"), (L, "Mod+O", "file.open"),
+    (G, "Mod+Comma", "settings.open"), (L, "Mod+Comma", "settings.open"),
+    (L, "Right", "loupe.next"), (L, "Left", "loupe.prev"), (L, "Home", "loupe.first"), (L, "End", "loupe.last"),
+    (G, "P", "cull.keep"), (L, "P", "cull.keep"),
+    (G, "X", "cull.reject"), (L, "X", "cull.reject"),
+    (G, "U", "cull.clear"), (L, "U", "cull.clear"),
+    *[(ctx, str(n), f"rate.{n}") for n in range(1, 6) for ctx in (G, L)],
+    (G, "0", "rate.0"), (L, "0", "rate.0"),
+    (G, "Mod+Z", "edit.undo"), (L, "Mod+Z", "edit.undo"), (F, "Mod+Z", "edit.undo"),
+    (G, "Mod+Shift+Z", "edit.redo"), (L, "Mod+Shift+Z", "edit.redo"), (F, "Mod+Shift+Z", "edit.redo"),
+    (G, "A", "cull.auto_advance"), (L, "A", "cull.auto_advance"),
+    (G, "Minus", "view.smaller"), (G, "Plus", "view.larger"),
+    (G, "Mod+0", "filter.mark_all"), (G, "Mod+1", "filter.mark_kept"),
+    (G, "Mod+2", "filter.mark_rejected"), (G, "Mod+3", "filter.mark_unmarked"),
+    *[(G, f"Shift+{n}", f"filter.min_{n}") for n in range(0, 6)],
+    (G, "Escape", "filter.clear"),
+    (G, "Mod+Enter", "cull.finalize"), (L, "Mod+Enter", "cull.finalize"),
+    (G, "Enter", "loupe.toggle"), (G, "Space", "loupe.toggle"), (L, "Enter", "loupe.toggle"),
+    (L, "Space", "loupe.toggle"), (L, "Escape", "loupe.leave"),
+    (L, "Z", "zoom.toggle"), (L, "Plus", "zoom.in"), (L, "Minus", "zoom.out"),
+    (L, "Shift+Left", "zoom.pan_left"), (L, "Shift+Right", "zoom.pan_right"),
+    (L, "Shift+Up", "zoom.pan_up"), (L, "Shift+Down", "zoom.pan_down"),
+    (F, "Space", "finalize.toggle"), (F, "U", "finalize.take_out"), (F, "Delete", "finalize.take_out"),
+    (F, "Mod+Enter", "finalize.confirm"), (F, "Escape", "finalize.cancel"),
+    (G, "Mod+R", "restore.apply"), (L, "Mod+R", "restore.apply"),
+    (G, "Mod+Shift+R", "restore.fresh"), (L, "Mod+Shift+R", "restore.fresh"),
+    (R, "Escape", "restore.dismiss"),
+]
+# Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
+NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),
+          (G, "PageDown"), (G, "PageUp"), (G, "Shift+Right"), (G, "Mod+A")]
+
+
+@pytest.mark.parametrize(("ctx", "spec", "action_id"), CONTRACT)
+def test_contract_binding(window: MainWindow, ctx: str, spec: str, action_id: str) -> None:
+    action = window.registry.binding(ctx, chord(spec))
+    assert action is not None, f"{spec} is not bound in context {ctx}"
+    assert action.id == action_id
+
+
+@pytest.mark.parametrize(("ctx", "spec"), NATIVE)
+def test_native_rows_listed(window: MainWindow, ctx: str, spec: str) -> None:
+    action = window.registry.binding(ctx, chord(spec))
+    assert action is not None and action.native
+
+
+def test_help_overlay_everywhere(window: MainWindow) -> None:
+    assert "help.shortcuts" in window.registry.global_actions
+    assert {c.key for c in window.registry.action("help.shortcuts").chords} == {"Question", "F1"}
+
+
+def test_overlay_lists_every_action(window: MainWindow) -> None:
+    window.overlay.rebuild()
+    from PySide6.QtWidgets import QLabel
+
+    texts = {lbl.text() for lbl in window.overlay.findChildren(QLabel)}
+    for action in window.registry.actions():
+        if action.contexts and action.chords:
+            assert action.title in texts, action.id
+
+
+def test_menus_show_shortcuts(window: MainWindow) -> None:
+    keep = [a for a in window.menus["Cull"].actions() if a.text().startswith("Keep")]
+    assert keep and "\tP" in keep[0].text()
+
+
+def test_clash_is_rejected() -> None:
+    r = ActionRegistry()
+    r.register("a", "A", ["P"], [G], lambda: None)
+    with pytest.raises(ShortcutClashError):
+        r.register("b", "B", ["P"], [G], lambda: None)
+    r.register("c", "C", ["P"], [L], lambda: None)  # same key, other context: fine
+
+
+def _event(key: Qt.Key, text: str, mods: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier) -> QKeyEvent:
+    return QKeyEvent(QEvent.Type.KeyPress, key, mods, text)
+
+
+def test_physical_digits() -> None:
+    shift = Qt.KeyboardModifier.ShiftModifier
+    assert chord_from_event(_event(Qt.Key.Key_3, "3")) == chord("3")
+    assert chord_from_event(_event(Qt.Key.Key_Exclam, "!", shift)) == chord("Shift+1")  # US/DE
+    assert chord_from_event(_event(Qt.Key.Key_Equal, "=", shift)) == chord("Shift+0")  # DE Shift+0
+    assert chord_from_event(_event(Qt.Key.Key_Equal, "=")) == chord("Plus")  # US "=" key
+    assert chord_from_event(_event(Qt.Key.Key_Plus, "+", shift)) == chord("Plus")
+    assert chord_from_event(_event(Qt.Key.Key_Minus, "-")) == chord("Minus")
+    keypad = Qt.KeyboardModifier.KeypadModifier
+    assert chord_from_event(_event(Qt.Key.Key_4, "4", keypad)) == chord("4")
+    assert chord_from_event(_event(Qt.Key.Key_Question, "?", shift)) == chord("Question")

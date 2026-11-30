@@ -46,8 +46,24 @@ def default_workers() -> int:
 class JobScheduler:
     """A priority queue served by worker threads. One pending job per key."""
 
-    def __init__(self, on_result: Callable[[Hashable, Any], None], workers: int | None = None) -> None:
+    def __init__(
+        self,
+        on_result: Callable[[Hashable, Any], None],
+        workers: int | None = None,
+        limits: dict[str, int] | None = None,
+        background: tuple[int, int] | None = None,
+    ) -> None:
+        """``limits`` caps concurrently running jobs per kind (the first element of a tuple key).
+
+        Pure-Python work such as EXIF parsing holds the GIL; capping it keeps the GUI thread
+        responsive (research R6).
+        """
         self._on_result = on_result
+        self._limits = limits or {}
+        self._running_kinds: dict[str, int] = {}
+        # (min_priority, max_running): low-priority background work never uses every worker.
+        self._background = background
+        self._running_background = 0
         self._heap: list[_Job] = []
         self._pending: dict[Hashable, _Job] = {}
         self._running: set[Hashable] = set()
@@ -134,6 +150,35 @@ class JobScheduler:
 
     # -- worker --------------------------------------------------------------------------
 
+    @staticmethod
+    def _kind(key: Hashable) -> str:
+        return str(key[0]) if isinstance(key, tuple) and key else ""
+
+    def _is_background(self, job: _Job) -> bool:
+        return self._background is not None and job.priority >= self._background[0]
+
+    def _pop_allowed(self) -> _Job | None:
+        """Pop the best job whose kind is under its concurrency limit (lock held)."""
+        skipped: list[_Job] = []
+        found: _Job | None = None
+        while self._heap:
+            job = heapq.heappop(self._heap)
+            if job.cancelled:
+                continue
+            limit = self._limits.get(self._kind(job.key))
+            if limit is not None and self._running_kinds.get(self._kind(job.key), 0) >= limit:
+                skipped.append(job)
+                continue
+            if (self._background is not None and self._is_background(job)
+                    and self._running_background >= self._background[1]):
+                skipped.append(job)
+                continue
+            found = job
+            break
+        for job in skipped:
+            heapq.heappush(self._heap, job)
+        return found
+
     def _worker(self) -> None:
         while True:
             with self._cv:
@@ -141,17 +186,29 @@ class JobScheduler:
                     self._cv.wait()
                 if self._stopped:
                     return
-                job = heapq.heappop(self._heap)
+                job = self._pop_allowed()
+                if job is None:
+                    self._cv.wait(0.05)
+                    continue
                 if job.cancelled or self._pending.get(job.key) is not job:
                     continue
                 del self._pending[job.key]
                 self._running.add(job.key)
+                kind = self._kind(job.key)
+                self._running_kinds[kind] = self._running_kinds.get(kind, 0) + 1
+                is_background = self._is_background(job)
+                if is_background:
+                    self._running_background += 1
             try:
                 result: Any = job.fn()
             except Exception as exc:  # noqa: BLE001 - delivered to the callback
                 result = exc
             with self._cv:
                 self._running.discard(job.key)
+                kind = self._kind(job.key)
+                self._running_kinds[kind] = self._running_kinds.get(kind, 1) - 1
+                if is_background:
+                    self._running_background -= 1
                 self._cv.notify_all()
             if not self._stopped:
                 with contextlib.suppress(Exception):  # never kill a worker
