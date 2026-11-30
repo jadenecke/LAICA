@@ -20,7 +20,7 @@ CELL_PAD = 6
 CAPTION_MIN_SIZE = 160
 BAND_RADIUS = 7
 BAND_GAP = 3  # px kept free at a group's ends, so neighbouring groups read as separate
-TITLE_H = 18  # strip at the top of each cell for the group's name (gallery with bands)
+TITLE_H = 19  # extra height per cell for the group's name above the photos (gallery with bands)
 
 PAIR_LABELS = {PairType.JPEG_RAW: "RAW+JPG", PairType.RAW_ONLY: "RAW", PairType.JPEG_ONLY: "JPG"}
 
@@ -33,7 +33,7 @@ class GalleryDelegate(QStyledItemDelegate):
     def __init__(self, thumb_size: int) -> None:
         super().__init__()
         self.thumb_size = thumb_size
-        self._scaled: ByteLRU[tuple[str, int, int], QPixmap] = ByteLRU(96 * 1024 * 1024, _pixmap_bytes)
+        self._scaled: ByteLRU[tuple[str, int, int, int], QPixmap] = ByteLRU(96 * 1024 * 1024, _pixmap_bytes)
         # Drag and drop indicator (feature 003): the target group's band brightens, or an accent
         # line marks "new group here" at one side of a cell (row, -1 left / +1 right).
         self.drop_group: str | None = None
@@ -43,6 +43,8 @@ class GalleryDelegate(QStyledItemDelegate):
         self.group_rows = False  # group gallery: headers instead of bands and pills
         self.band_titles = False  # gallery with bands: a title strip above the thumbnails
         self.current_group: str | None = None  # group of the selected photo (highlighted band)
+        self.image_rects: dict[str, QRect] = {}  # where each photo was painted (viewport coordinates)
+        self.box_ratio = 1.0  # thumbnail box height / width: < 1 for shoots of landscape photos
 
     # -- geometry ------------------------------------------------------------------------
 
@@ -52,9 +54,12 @@ class GalleryDelegate(QStyledItemDelegate):
     def title_height(self) -> int:
         return TITLE_H if self.band_titles and not self.group_rows else 0
 
+    def box_height(self) -> int:
+        return max(1, round(self.thumb_size * self.box_ratio))
+
     def cell_size(self) -> QSize:
         return QSize(self.thumb_size + 2 * CELL_PAD,
-                     self.thumb_size + 2 * CELL_PAD + self.caption_height() + self.title_height())
+                     self.box_height() + 2 * CELL_PAD + self.caption_height() + self.title_height())
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> QSize:  # noqa: N802
         return self.cell_size()
@@ -76,12 +81,14 @@ class GalleryDelegate(QStyledItemDelegate):
         box = self.thumb_size
         if max(display.width(), display.height()) != box and min(source.width(), source.height()) > 0:
             return  # prepared for another size
-        self._scaled.put((key, box, int(source.cacheKey())), QPixmap.fromImage(display))
+        if display.height() > self.box_height():
+            return  # taller than the box (portrait in a landscape box): scaled when painted
+        self._scaled.put((key, box, self.box_height(), int(source.cacheKey())), QPixmap.fromImage(display))
 
     # -- painting ------------------------------------------------------------------------
 
     def _scaled_pixmap(self, it: Item, img: QImage, box: QSize) -> QPixmap:
-        key = (it.base_key, box.width(), int(img.cacheKey()))
+        key = (it.base_key, box.width(), box.height(), int(img.cacheKey()))
         pm = self._scaled.get(key)
         if pm is None:
             pm = QPixmap.fromImage(
@@ -115,7 +122,8 @@ class GalleryDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(theme.SURFACE_HI))
             painter.drawRoundedRect(bg, 6, 6)
 
-        box = QRect(cell.x() + CELL_PAD, cell.y() + CELL_PAD + self.title_height(), self.thumb_size, self.thumb_size)
+        box = QRect(cell.x() + CELL_PAD, cell.y() + CELL_PAD + self.title_height(), self.thumb_size,
+                    self.box_height())
         img = index.data(ThumbRole)
         image_rect = QRect(box)
         if isinstance(img, QImage) and not img.isNull():
@@ -135,6 +143,7 @@ class GalleryDelegate(QStyledItemDelegate):
         else:
             self._paint_placeholder(painter, box, it)
 
+        self.image_rects[it.base_key] = QRect(image_rect)
         self._paint_pair_badge(painter, image_rect, it)
         self.paint_mark(painter, image_rect, it)
         self.paint_rating(painter, image_rect, it)
@@ -260,21 +269,7 @@ class GalleryDelegate(QStyledItemDelegate):
         if day:
             painter.fillRect(QRect(rect.left() + 1, rect.top() + 6, 2, rect.height() - 12), QColor(theme.ACCENT))
         if self.title_height():
-            title = self.title_text(g, prev)
-            if not title:
-                return
-            painter.save()
-            current = g.group_id == self.current_group
-            painter.setFont(theme.resized_font(painter.font(), -1, bold=current))
-            r = QRect(rect.left() + BAND_GAP + 8, rect.top() + 3, rect.width() - 2 * BAND_GAP - 12, TITLE_H)
-            painter.setPen(QColor(theme.TEXT if current else theme.TEXT_DIM))
-            shown = painter.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, r.width())
-            painter.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shown)
-            if key and g.size > 1:
-                w = painter.fontMetrics().horizontalAdvance(shown)
-                self.pill_rects[key] = QRectF(r.left(), r.top(), w, r.height())  # double-click renames
-            painter.restore()
-            return
+            return  # the list paints the names over the bands (paint_band_title)
         name = self.pill_text(g, prev)
         if not day and not name:
             return
@@ -288,6 +283,27 @@ class GalleryDelegate(QStyledItemDelegate):
             self._draw_pill(painter, r, name, theme.TEXT_DIM)
             if key:
                 self.pill_rects[key] = QRectF(r)
+        painter.restore()
+
+    def paint_band_title(self, painter: QPainter, run: QRect, image_top: int | None, g: GroupInfo,
+                         prev: GroupInfo | None, key: str) -> None:
+        """The group's name across ``run`` (its photos in one row), just above the tallest photo."""
+        title = self.title_text(g, prev)
+        if not title:
+            return
+        painter.save()
+        current = g.group_id == self.current_group
+        painter.setFont(theme.resized_font(painter.font(), 0.5, bold=current))
+        fm = painter.fontMetrics()
+        h = fm.height()
+        y = (image_top if image_top is not None else run.top() + CELL_PAD + TITLE_H) - h - 3
+        y = max(run.top() + 2, y)
+        r = QRect(run.left() + BAND_GAP + 8, y, run.width() - 2 * BAND_GAP - 16, h)
+        painter.setPen(QColor(theme.TEXT if current else theme.TEXT_DIM))
+        shown = fm.elidedText(title, Qt.TextElideMode.ElideRight, r.width())
+        painter.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shown)
+        if g.size > 1:
+            self.pill_rects[key] = QRectF(r.left(), r.top(), fm.horizontalAdvance(shown), r.height())
         painter.restore()
 
     def paint_group_header(self, painter: QPainter, rect: QRect, title: str, detail: str,

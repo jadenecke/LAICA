@@ -106,6 +106,11 @@ Decisions are numbered G1–G14 and referenced from the plan, data model and con
 - **Revision (2026-12-01)**: bands slightly stronger (`GROUP_TINT_A/B` ~4–6 % lighter); the name
   pill on the image is replaced by a title strip at the top of the band (cells grow by 18 px while
   bands are shown); the current photo's group is drawn in `GROUP_CURRENT` with a bold title.
+- **Revision 2 (2026-12-01)**: the name is drawn by the list over the finished cells, across all of
+  the group's photos in that row, directly above the tallest photo, in a slightly larger font; the
+  gallery with bands uses free item positions with a `GROUP_HGAP` (20 px) gap at every group
+  boundary; the thumbnail box follows the shoot (landscape-shaped when ≥ 90 % of photos are
+  landscape), so bands carry no empty space above the photos.
 - **Revision (US7)**: the user asked for a row per group as a second mode, the **group gallery**
   (G). It reuses the same virtualised list with free item positions (`QListView` free movement,
   `setPositionForIndex`): each group starts a new row below a painted header; positions are

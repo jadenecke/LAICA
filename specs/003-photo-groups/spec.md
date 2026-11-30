@@ -69,6 +69,9 @@ Terms used in this spec:
   highlight color" → FR-007 refined: bands ~4–6 % lighter than the background, the group's name
   on a thin strip at the top of its band (with the date on a day's first group), and the band of
   the selected photo's group in a bluish highlight with a bold name.
+- Follow-up (2026-12-01): the name must not be cut off at one photo but run across the group's
+  photos; slightly larger font; band only as high as the name needs above the photos (cells follow
+  the photos' shape); a slightly bigger horizontal gap at group boundaries.
 
 ## User Scenarios & Testing *(mandatory)*
 

@@ -377,3 +377,22 @@ def test_band_titles_and_current_group_highlight(qtbot, grouped: MainWindow) -> 
     press(qtbot, grouped, Qt.Key.Key_G, SHIFT_)
     grouped.set_sort_order(SortOrder.FILE_NAME)
     assert d.title_height() == 0
+
+
+def test_gap_at_group_boundaries_and_landscape_cells(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    """Bands: a wider gap between groups than between photos; cells fit landscape shoots."""
+    from laica.ui.gallery_view import GROUP_HGAP
+
+    lst = grouped.gallery.list
+
+    def rect(key: str):  # noqa: ANN202
+        return lst.visualRect(grouped.proxy.index(grouped.proxy.row_of(key), 0))
+
+    assert grouped.gallery.delegate.box_ratio < 0.8  # every sample photo is landscape (3:2)
+    inside = rect("a_0001").left() - rect("a_0000").right()
+    a_last, b_first = rect("a_0004"), rect("b_0000")
+    if a_last.top() == b_first.top():  # same row: the boundary has the extra gap
+        assert b_first.left() - a_last.right() >= inside + GROUP_HGAP
+    lst.viewport().repaint()
+    title = grouped.gallery.delegate.pill_rects["a_0000"]
+    assert title.width() > lst.gridSize().width() * 0.5  # the name is not squeezed into one photo

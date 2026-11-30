@@ -879,9 +879,28 @@ class MainWindow(QMainWindow):
         if self.session is not None and self.session.sort_order is SortOrder.CAPTURE_TIME:
             self._resort(SortOrder.CAPTURE_TIME)
         self.after_metadata_pass()
+        self.gallery.set_box_ratio(self.thumbnail_box_ratio())
         self.metadata_settled = True
         self.update_photo_info()
         self.start_grouping()
+
+    def thumbnail_box_ratio(self) -> float:
+        """Height / width of the thumbnail box: the landscape shape if (almost) every photo is
+        landscape (no empty band above the photos), else square."""
+        aspects = []
+        for it in self.model.items:
+            if not it.full_width or not it.full_height:
+                continue
+            w, h = it.full_width, it.full_height
+            if it.orientation in (5, 6, 7, 8):
+                w, h = h, w
+            aspects.append(h / w)
+        if not aspects:
+            return 1.0
+        landscape = [a for a in aspects if a <= 0.85]
+        if len(landscape) < 0.9 * len(aspects):
+            return 1.0
+        return max(landscape)
 
     # -- photo groups (feature 003, research G3) -----------------------------------------------
 
@@ -1024,6 +1043,9 @@ class MainWindow(QMainWindow):
         self.grouping = grouping
         self.model.set_grouping(grouping, enabled)
         self._sync_band_titles()
+        lst_free = self.gallery.list.group_flow or self.gallery.list.group_rows
+        if lst_free and self.model.keys() == before:
+            self.gallery.list.doItemsLayout()  # same order, other groups: gaps and rows move
         if self.model.keys() != before:
             self.proxy.invalidate()
             self._restore_selection(current, selected)

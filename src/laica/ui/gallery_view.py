@@ -68,6 +68,7 @@ ITEM_MIME = "application/x-laica-items"
 BOUNDARY = 0.25  # outer quarter of a cell at a group boundary: "new group here"
 AUTOSCROLL_MARGIN = 28
 HEADER_H = 34  # group gallery: header line above each group
+GROUP_HGAP = 20  # gallery with bands: extra horizontal space at a group boundary
 GROUP_GAP = 10  # group gallery: space between one group's last row and the next header
 
 
@@ -107,6 +108,7 @@ class GalleryList(QListView):
         self.drop_target: DropTarget | None = None
         # Group gallery (US7): one group per row block, with headers.
         self.group_rows = False
+        self.group_flow = False  # gallery with bands: free layout with a gap at group boundaries
         self.columns = 1
         self.header_text: Callable[[str], tuple[str, str]] = lambda _gid: ("", "")
         self.header_buttons: Callable[[], list[tuple[str, str]]] = lambda: []  # (action, label)
@@ -206,18 +208,61 @@ class GalleryList(QListView):
         current = self.currentIndex()
         self.group_rows = on
         self.delegate.group_rows = on
-        self.setMovement(QListView.Movement.Free if on else QListView.Movement.Static)
-        self.setLayoutMode(QListView.LayoutMode.SinglePass if on else QListView.LayoutMode.Batched)
+        self._apply_layout_mode()
         self.doItemsLayout()
         if current.isValid():
             self.scrollTo(current, QAbstractItemView.ScrollHint.PositionAtCenter)
         self.viewport().update()
         self._visible_timer.start()
 
+    def set_group_flow(self, on: bool) -> None:
+        """Gallery with bands: a gap at every group boundary and names over the bands."""
+        if on == self.group_flow:
+            return
+        self.group_flow = on
+        self._apply_layout_mode()
+        self.doItemsLayout()
+        self.viewport().update()
+        self._visible_timer.start()
+
+    def _apply_layout_mode(self) -> None:
+        free = self.group_rows or self.group_flow
+        self.setMovement(QListView.Movement.Free if free else QListView.Movement.Static)
+        self.setLayoutMode(QListView.LayoutMode.SinglePass if free else QListView.LayoutMode.Batched)
+        if not free:
+            self._row_tops = []
+
     def doItemsLayout(self) -> None:  # noqa: N802
         super().doItemsLayout()
         if self.group_rows:
             self._place_rows()
+        elif self.group_flow:
+            self._place_flow()
+
+    def _place_flow(self) -> None:
+        """Rows as in the grid, plus ``GROUP_HGAP`` at each group boundary (wrapping earlier)."""
+        model = self.model()
+        self._row_tops = []
+        if model is None or model.rowCount() == 0:
+            return
+        grid = self.gridSize()
+        cell = self.delegate.cell_size()
+        gw, gh = max(1, grid.width()), max(1, grid.height())
+        width = max(gw, self.columns * gw)
+        x_off = max(0, (gw - cell.width()) // 2)
+        x, y, last = 0, 0, None
+        for r in range(model.rowCount()):
+            idx = model.index(r, 0)
+            info = idx.data(GroupRole)
+            gid = info.group_id if isinstance(info, GroupInfo) else ""
+            if r and gid != last:
+                x += GROUP_HGAP
+            if x and x + gw > width + 1:
+                x, y = 0, y + gh
+            self.setPositionForIndex(QPoint(x + x_off, y), idx)
+            self._row_tops.append(y)
+            x += gw
+            last = gid
 
     def _place_rows(self) -> None:
         """Every group starts a new row below its header; rows wrap at the current width."""
@@ -255,6 +300,9 @@ class GalleryList(QListView):
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         super().paintEvent(event)
+        if self.group_flow and not self.group_rows:
+            self._paint_titles()
+            return
         if not self.group_rows or not self._headers:
             return
         painter = QPainter(self.viewport())
@@ -269,6 +317,43 @@ class GalleryList(QListView):
             title, detail = self.header_text(h.group_id)
             buttons = self.delegate.paint_group_header(painter, rect, title, detail, self.header_buttons())
             self._button_rects.extend((r, h.group_id, action) for r, action in buttons)
+        painter.end()
+
+    def _paint_titles(self) -> None:
+        """Group names at the top of the bands, across the group's photos in a row (after the
+        cells are painted, so a long name is not covered by the next cell)."""
+        model = self.model()
+        rows = list(self.visible_rows())
+        if model is None or not rows:
+            return
+        grid = self.gridSize().width()
+        painter = QPainter(self.viewport())
+        self.delegate.pill_rects.clear()
+        i = 0
+        while i < len(rows):
+            r = rows[i]
+            idx = model.index(r, 0)
+            info = idx.data(GroupRole)
+            prev = model.index(r - 1, 0).data(GroupRole) if r > 0 else None
+            if not isinstance(info, GroupInfo) or (isinstance(prev, GroupInfo) and prev.group_id == info.group_id):
+                i += 1
+                continue
+            # The run of this group's photos in the same visual row.
+            top = self.visualRect(idx).top()
+            run = [r]
+            while (i + len(run) < len(rows) and self.visualRect(model.index(rows[i + len(run)], 0)).top() == top
+                   and getattr(model.index(rows[i + len(run)], 0).data(GroupRole), "group_id", None) == info.group_id):
+                run.append(rows[i + len(run)])
+            first_rect = self.visualRect(model.index(run[0], 0))
+            last_rect = self.visualRect(model.index(run[-1], 0))
+            left = first_rect.center().x() + 1 - grid // 2
+            right = last_rect.center().x() + 1 - grid // 2 + grid
+            keys = [str(model.index(k, 0).data(KeyRole)) for k in run]
+            image_tops = [self.delegate.image_rects[k].top() for k in keys if k in self.delegate.image_rects]
+            self.delegate.paint_band_title(painter, QRect(left, top, right - left, first_rect.height()),
+                                           min(image_tops) if image_tops else None, info,
+                                           prev if isinstance(prev, GroupInfo) else None, keys[0])
+            i += len(run)
         painter.end()
 
     def _header_at(self, pos: QPoint) -> tuple[GroupHeader | None, str | None]:
@@ -345,7 +430,8 @@ class GalleryList(QListView):
         for row in self.visible_rows():
             rect = self.visualRect(model.index(row, 0))
             left = rect.center().x() + 1 - grid // 2
-            if left <= pos.x() < left + grid and rect.top() <= pos.y() <= rect.bottom():
+            gap = GROUP_HGAP if self.group_flow else 0  # the gap at a boundary belongs to both sides
+            if left - gap <= pos.x() < left + grid + gap and rect.top() <= pos.y() <= rect.bottom():
                 return row
         return None
 
@@ -436,7 +522,7 @@ class GalleryList(QListView):
         model = self.model()
         if model is None or model.rowCount() == 0:
             return range(0)
-        if self.group_rows and self._row_tops:
+        if (self.group_rows or self.group_flow) and self._row_tops:
             gh = self.gridSize().height()
             top = self.verticalOffset()
             start = max(0, bisect.bisect_left(self._row_tops, top - gh))
@@ -571,13 +657,29 @@ class GalleryView(QWidget):
             self.size_changed.emit(size)
         self.list.visible_changed.emit()
 
+    def set_box_ratio(self, ratio: float) -> None:
+        """Thumbnail box height / width (landscape shoots get shorter cells, no empty space)."""
+        ratio = max(0.5, min(1.0, ratio))
+        if abs(ratio - self.delegate.box_ratio) < 0.01:
+            return
+        current = self.list.currentIndex()
+        self.delegate.box_ratio = ratio
+        self.list.apply_size()
+        self.list.doItemsLayout()
+        if current.isValid():
+            self.list.scrollTo(current)
+        self.list.visible_changed.emit()
+
     def set_band_titles(self, on: bool) -> None:
-        """A strip for group names above the thumbnails while bands are shown (cells grow by it)."""
-        if on == self.delegate.band_titles:
+        """Gallery with bands: names above the photos (cells grow by a line) and a gap at every
+        group boundary."""
+        if on == self.delegate.band_titles and on == self.list.group_flow:
             return
         current = self.list.currentIndex()
         self.delegate.band_titles = on
         self.list.apply_size()
+        self.list.group_flow = on
+        self.list._apply_layout_mode()
         self.list.doItemsLayout()
         if current.isValid():
             self.list.scrollTo(current)
