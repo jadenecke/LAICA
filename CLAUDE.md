@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 LAICA is a local, AI/algorithm-assisted photo culling desktop app (Python 3.12, PySide6). The
 governing rules are in `.specify/memory/constitution.md`; feature designs live in `specs/`
-(Spec Kit). Feature 001 (core culling gallery) is implemented.
+(Spec Kit). Feature 001 (core culling gallery) is implemented. Feature 002 (help menu, gesture zoom,
+quality-of-life actions) is planned in `specs/002-help-zoom-qol/`.
 
 ## Environment and commands
 
