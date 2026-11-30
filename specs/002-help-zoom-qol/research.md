@@ -20,11 +20,19 @@ feature.
     name (`Z`, `Esc`, `?`). A single typed character matches only key names exactly (so "Z" does
     not list every action whose title contains a z), longer text matches titles and keys as
     substrings.
-  - The registry's application-wide event filter currently dispatches every key press. It now
-    dispatches only when the key event's target belongs to the main window or one of its modal
-    dialogs (finalize, settings), and never when the focus widget is a text input
-    (`QLineEdit`, `QTextEdit`, `QAbstractSpinBox`). The reference window therefore receives normal
-    typing, and Escape closes it (FR-004).
+  - The registry's application-wide event filter used to dispatch every key press. It is now
+    installed on the native windows (`QWindow`) of the main window and its modal dialogs
+    (finalize, settings) via `ActionRegistry.attach`, and it never acts when the focus widget is a
+    text input (`QLineEdit`, `QTextEdit`, `QPlainTextEdit`, `QAbstractSpinBox`). Key presses reach
+    the native window before the focused widget, so the registry still sees them first. The
+    reference window therefore receives normal typing, and Escape closes it (FR-004).
+  - *Implementation note*: the application-wide filter also caused a rare crash (about 1 in 8
+    full test runs before this feature): PySide builds a Python wrapper for every object whose
+    events pass the filter, including objects that are being destroyed. A second rare crash came
+    from Python's garbage collector running on worker threads while the GUI thread destroyed Qt
+    objects; `ui/gc_guard.py` now runs collection on the GUI thread only, with the usual
+    thresholds. Tests send keys to the native window (`tests/ui/conftest.py::send_key`), as the
+    system does.
   - The "?" / F1 sheet stays as it is (a quick look, any key closes it) and gains a footer line
     "Full list and search: Help ▸ Keyboard Shortcuts (Mod+/)" (FR-008).
 - **Rationale**: Reusing the registry means the reference can never drift from the real bindings

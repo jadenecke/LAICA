@@ -33,7 +33,7 @@ Single project: `src/laica/`, `tests/` at the repository root (plan.md, Project 
 
 **Purpose**: Confirm the baseline before changing shared code.
 
-- [ ] T001 Run `ruff check .`, `mypy src/laica/core` and `pytest` on branch `002-help-zoom-qol` and record the baseline counts (235 passed, 1 skipped expected) in specs/002-help-zoom-qol/checklists/validation.md
+- [X] T001 Run `ruff check .`, `mypy src/laica/core` and `pytest` on branch `002-help-zoom-qol` and record the baseline counts (235 passed, 1 skipped expected) in specs/002-help-zoom-qol/checklists/validation.md
 
 ---
 
@@ -44,13 +44,13 @@ preferences and a single feedback channel.
 
 **⚠️ CRITICAL**: No user story work starts until this phase is complete.
 
-- [ ] T002 [P] Write tests for key dispatch scoping in tests/ui/test_shortcut_scope.py: a key press in a `QLineEdit` inside a separate top-level window must not trigger `cull.keep`; a key press aimed at the main window or its modal finalize dialog still dispatches (research H1)
-- [ ] T003 [P] Write tests for the new chord names in tests/ui/test_shortcut_contract.py::test_physical_digits (extend): `Key_Slash` → "Slash", Mod+Shift+7 with text "/" on a DE layout → "Mod+Slash", `Key_F11` → "F11", `Key_Tab` → "Tab", and `N`, `I`, `F` letters (research H2)
-- [ ] T004 Scope `ActionRegistry.eventFilter` in src/laica/ui/shortcuts.py: dispatch only when the event's target widget's window is the registry's main window or one of its modal dialogs, and never when `QApplication.focusWidget()` is a `QLineEdit`, `QTextEdit`, `QPlainTextEdit` or `QAbstractSpinBox`; give the registry a `main_window` attribute set in src/laica/app.py (research H1)
-- [ ] T005 Add key names "Slash", "F11", "Tab" (already named) and letters N/I/F to the chord normaliser and `_KEY_LABELS` in src/laica/ui/shortcuts.py; match the physical `/` key with Mod held, including layouts where `/` needs Shift (research H2)
-- [ ] T006 [P] Add defaults for the preferences `recent.folders` (`[]`), `startup.reopen_last` (`false`), `loupe.info_panel` (`false`) and `view.chrome_hidden` (`false`) to `SETTING_DEFAULTS` in src/laica/core/session_store.py (data-model.md Preferences)
-- [ ] T007 [P] Create the transient message widget `Toast` (rounded label at the top centre of its parent, fades out after 1.5 s, no focus, ignores mouse) in src/laica/ui/toast.py (research H10)
-- [ ] T008 Add `MainWindow.notify(text, ms=2500)` in src/laica/ui/main_window.py that shows the status-bar message, or a `Toast` over the central stack when the status bar is hidden; route every existing `statusBar().showMessage` call in that file through it (research H10)
+- [X] T002 [P] Write tests for key dispatch scoping in tests/ui/test_shortcut_scope.py: a key press in a `QLineEdit` inside a separate top-level window must not trigger `cull.keep`; a key press aimed at the main window or its modal finalize dialog still dispatches (research H1)
+- [X] T003 [P] Write tests for the new chord names in tests/ui/test_shortcut_contract.py::test_physical_digits (extend): `Key_Slash` → "Slash", Mod+Shift+7 with text "/" on a DE layout → "Mod+Slash", `Key_F11` → "F11", `Key_Tab` → "Tab", and `N`, `I`, `F` letters (research H2)
+- [X] T004 Scope `ActionRegistry.eventFilter` in src/laica/ui/shortcuts.py: dispatch only for key presses on the native windows of the main window and its modal dialogs (`ActionRegistry.attach`, called from src/laica/ui/main_window.py instead of an app-wide filter in src/laica/app.py), and never when `QApplication.focusWidget()` is a `QLineEdit`, `QTextEdit`, `QPlainTextEdit` or `QAbstractSpinBox`; also run garbage collection on the GUI thread only (src/laica/ui/gc_guard.py) to fix a rare crash found here (research H1)
+- [X] T005 Add key names "Slash", "F11", "Tab" (already named) and letters N/I/F to the chord normaliser and `_KEY_LABELS` in src/laica/ui/shortcuts.py; match the physical `/` key with Mod held, including layouts where `/` needs Shift (research H2)
+- [X] T006 [P] Add defaults for the preferences `recent.folders` (`[]`), `startup.reopen_last` (`false`), `loupe.info_panel` (`false`) and `view.chrome_hidden` (`false`) to `SETTING_DEFAULTS` in src/laica/core/session_store.py (data-model.md Preferences)
+- [X] T007 [P] Create the transient message widget `Toast` (rounded label at the top centre of its parent, fades out after 1.5 s, no focus, ignores mouse) in src/laica/ui/toast.py (research H10)
+- [X] T008 Add `MainWindow.notify(text, ms=2500)` in src/laica/ui/main_window.py that shows the status-bar message, or a `Toast` over the central stack when the status bar is hidden; route every existing `statusBar().showMessage` call in that file through it (research H10)
 
 **Checkpoint**: Full test suite still green; typing in a text field in another window no longer
 triggers culling actions.

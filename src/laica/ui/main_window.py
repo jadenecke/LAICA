@@ -64,6 +64,7 @@ from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, G, L, R
+from laica.ui.toast import Toast
 
 EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE = 0, 1, 2
 META_BATCH = 25  # items per metadata job (one process round trip, one GUI delivery)
@@ -190,6 +191,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.gallery.size_slider)
 
         self.overlay = ShortcutOverlay(registry, central)
+        self.toast = Toast(self.stack)
         self.watcher = FolderWatcher()
         self.watcher.changed.connect(self._rescan)
         self.watcher.availability_changed.connect(self._on_availability_changed)
@@ -211,6 +213,7 @@ class MainWindow(QMainWindow):
         for name in ("&File", "&Edit", "&View", "&Cull", "&Help"):
             self.menus[name.replace("&", "")] = self.menuBar().addMenu(name)
         self._register_actions()
+        self.registry.attach(self)
 
         if self.store.read_only:
             self.show_banner(
@@ -382,6 +385,16 @@ class MainWindow(QMainWindow):
         self.banner_slot.addWidget(banner)
         return banner
 
+    def notify(self, text: str, ms: int = 2500) -> None:
+        """Short feedback: in the status bar, or as a toast while the status bar is hidden (H10).
+
+        ``ms == 0`` keeps a status-bar message until it is cleared; a toast always fades.
+        """
+        if self.statusBar().isVisible() or not self.isVisible():
+            self.statusBar().showMessage(text, ms)
+        else:
+            self.toast.show_message(text, ms or 2500)
+
     def set_empty_message(self, text: str) -> None:
         self.empty_label.setText(text)
 
@@ -402,7 +415,7 @@ class MainWindow(QMainWindow):
         self.watcher.stop()
         self._pending_meta.clear()
         self._meta_batches.clear()
-        self.statusBar().showMessage(f"Opening {folder} …")
+        self.notify(f"Opening {folder} …", 0)
         store = self.store
 
         def work() -> FolderSession:
@@ -621,8 +634,8 @@ class MainWindow(QMainWindow):
         self.session.restored_from = match.source_folder
         self.history.record(change)
         self._close_restore_banner()
-        self.statusBar().showMessage(f"Restored marks and ratings for {len(change.item_keys)} photos "
-                                     f"(undo with {self.registry.action('edit.undo').shortcut_label()})", 6000)
+        self.notify(f"Restored marks and ratings for {len(change.item_keys)} photos "
+                    f"(undo with {self.registry.action('edit.undo').shortcut_label()})", 6000)
 
     def restore_decline(self) -> None:
         if self.restore_banner is None or self.session is None:
@@ -907,7 +920,9 @@ class MainWindow(QMainWindow):
     def open_settings(self) -> None:
         from laica.ui.settings_dialog import SettingsDialog
 
-        SettingsDialog(self, self.store).exec()
+        dialog = SettingsDialog(self, self.store)
+        self.registry.attach(dialog)
+        dialog.exec()
         if self.stack.currentIndex() == LOUPE_PAGE:
             self._maybe_develop()
             self.loupe.setFocus()
@@ -968,7 +983,7 @@ class MainWindow(QMainWindow):
     def toggle_auto_advance(self) -> None:
         value = not self.store.get_bool("auto_advance")
         self.store.set_setting("auto_advance", "true" if value else "false")
-        self.statusBar().showMessage(f"Auto-advance {'on' if value else 'off'}", 3000)
+        self.notify(f"Auto-advance {'on' if value else 'off'}", 3000)
 
     def undo(self) -> None:
         if self.history is None:
@@ -976,7 +991,7 @@ class MainWindow(QMainWindow):
         change = self.history.undo()
         if change is not None:
             self._reveal(change)
-            self.statusBar().showMessage(f"Undone: {self._describe(change)}", 3000)
+            self.notify(f"Undone: {self._describe(change)}", 3000)
 
     def redo(self) -> None:
         if self.history is None:
@@ -984,7 +999,7 @@ class MainWindow(QMainWindow):
         change = self.history.redo()
         if change is not None:
             self._reveal(change)
-            self.statusBar().showMessage(f"Redone: {self._describe(change)}", 3000)
+            self.notify(f"Redone: {self._describe(change)}", 3000)
 
     @staticmethod
     def _describe(change: DecisionChange) -> str:
@@ -1030,6 +1045,7 @@ class MainWindow(QMainWindow):
             lambda key: self.model.thumbs.get(key), self.bridge,
         )
         dialog.suppress_result_dialog = not self.show_finalize_results
+        self.registry.attach(dialog)
         self._finalize_dialog = dialog
         try:
             accepted = dialog.exec() == FinalizeDialog.DialogCode.Accepted

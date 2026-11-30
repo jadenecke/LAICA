@@ -16,11 +16,13 @@ from PySide6.QtWidgets import QApplication
 
 from laica.core.models import Item, Mark
 from laica.core.session_store import SessionStore
+from laica.ui import gc_guard
 from laica.ui.loupe_view import QUALITY_FULL, QUALITY_SCREEN
 from laica.ui.main_window import LOUPE_PAGE, MainWindow
 from laica.ui.shortcuts import ActionRegistry
 from laica.ui.theme import warm_fonts
 from tests.perf.watchdog import EventLoopWatchdog
+from tests.ui.conftest import send_key
 
 pytestmark = pytest.mark.perf
 
@@ -50,20 +52,19 @@ def perf_window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     store = SessionStore(tmp_path / "s.sqlite3")
     registry = ActionRegistry()
     w = MainWindow(store, registry)
-    app.installEventFilter(registry)  # type: ignore[union-attr]
+    gc_guard.install(app)  # type: ignore[arg-type]  # as in laica.app.create_app
     qtbot.addWidget(w)
     w.resize(1440, 900)
     w.show()
     qtbot.waitExposed(w)
     warm_fonts(app)  # as in laica.app.create_app  # type: ignore[arg-type]
     yield w
-    app.removeEventFilter(registry)  # type: ignore[union-attr]
     w.shutdown()
     store.close()
 
 
 def _key(qtbot, w: MainWindow, key: Qt.Key) -> None:  # noqa: ANN001
-    qtbot.keyClick(QApplication.focusWidget() or w, key)
+    send_key(qtbot, w, key)
 
 
 def test_p1_p4_open_folder_first_thumbnails(perf_window: MainWindow, big_folder: Path) -> None:

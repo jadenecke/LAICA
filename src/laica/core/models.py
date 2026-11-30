@@ -110,6 +110,11 @@ SETTING_DEFAULTS: dict[str, str] = {
     "thumbnail_size": str(THUMBNAIL_DEFAULT),
     "auto_advance": "true",
     "full_raw_zoom": "false",
+    # Feature 002 (data-model.md, Preferences)
+    "recent.folders": "[]",
+    "startup.reopen_last": "false",
+    "loupe.info_panel": "false",
+    "view.chrome_hidden": "false",
 }
 
 RATING_MIN = 0

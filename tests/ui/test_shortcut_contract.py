@@ -109,3 +109,20 @@ def test_physical_digits() -> None:
     keypad = Qt.KeyboardModifier.KeypadModifier
     assert chord_from_event(_event(Qt.Key.Key_4, "4", keypad)) == chord("4")
     assert chord_from_event(_event(Qt.Key.Key_Question, "?", shift)) == chord("Question")
+
+
+def test_new_key_names() -> None:
+    """T003: keys added by feature 002 (research H2)."""
+    mod = Qt.KeyboardModifier.ControlModifier
+    shift = Qt.KeyboardModifier.ShiftModifier
+    assert chord_from_event(_event(Qt.Key.Key_Slash, "/", mod)) == chord("Mod+Slash")
+    # German layout: "/" is Shift+7; with Mod held Qt may report the 7 key or the slash.
+    assert chord_from_event(_event(Qt.Key.Key_7, "/", mod | shift)) == chord("Mod+Slash")
+    assert chord_from_event(_event(Qt.Key.Key_Slash, "/", mod | shift)) == chord("Mod+Slash")
+    assert chord_from_event(_event(Qt.Key.Key_F11, "")) == chord("F11")
+    assert chord_from_event(_event(Qt.Key.Key_F1, "", shift)) == chord("Shift+F1")
+    assert chord_from_event(_event(Qt.Key.Key_Tab, "\t")) == chord("Tab")
+    assert chord_from_event(_event(Qt.Key.Key_N, "n")) == chord("N")
+    assert chord_from_event(_event(Qt.Key.Key_N, "N", shift)) == chord("Shift+N")
+    assert chord_from_event(_event(Qt.Key.Key_I, "i")) == chord("I")
+    assert chord_from_event(_event(Qt.Key.Key_F, "F", mod | shift)) == chord("Mod+Shift+F")

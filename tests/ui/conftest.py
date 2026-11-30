@@ -7,9 +7,11 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
 
 from laica.core.session_store import SessionStore
+from laica.ui import gc_guard
 from laica.ui.main_window import MainWindow
 from laica.ui.shortcuts import ActionRegistry
 from laica.ui.theme import apply_theme
@@ -31,14 +33,13 @@ def window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     sys.setswitchinterval(0.001)  # as in laica.app.create_app
     apply_theme(app)  # type: ignore[arg-type]
     store = SessionStore(tmp_path / "sessions.sqlite3")
+    gc_guard.install(app)  # as in laica.app.create_app
     registry = ActionRegistry()
     w = MainWindow(store, registry)
-    app.installEventFilter(registry)
     qtbot.addWidget(w)
     w.show()
     qtbot.waitExposed(w)
     yield w
-    app.removeEventFilter(registry)
     w.shutdown()
     w.close()
     store.close()
@@ -54,6 +55,23 @@ def open_and_wait(qtbot, window: MainWindow, folder: Path, timeout: int = 10000)
 
 
 def press(qtbot, window: MainWindow, key: Qt.Key, modifier: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier) -> None:  # noqa: ANN001
-    target = QApplication.focusWidget() or window
-    qtbot.keyClick(target, key, modifier)
+    send_key(qtbot, window, key, modifier)
+
+
+def send_key(qtbot, window: QWidget, key: Qt.Key, modifier: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,  # noqa: ANN001
+             text: str | None = None) -> None:
+    """A key press as the system delivers it: to the native window, then the focused widget.
+
+    The shortcut registry filters the native window, so keys sent straight to a widget (as
+    ``qtbot.keyClick(widget, ...)`` does) would bypass it. ``window`` may be any widget; its
+    top-level window (or the active modal dialog) receives the key.
+    """
+    modal = QApplication.activeModalWidget()
+    top = modal if modal is not None else window.window()
+    handle = top.windowHandle()
+    assert handle is not None
+    if text is None:
+        QTest.keyClick(handle, key, modifier)
+    else:
+        QTest.sendKeyEvent(QTest.KeyAction.Click, handle, key, text, modifier)
     QApplication.processEvents()

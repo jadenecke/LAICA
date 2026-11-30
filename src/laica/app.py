@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 from laica import __version__
 from laica.core.session_store import SessionStore
 from laica.platform.paths import app_data_dir
+from laica.ui import gc_guard
 from laica.ui.main_window import MainWindow
 from laica.ui.shortcuts import ActionRegistry
 from laica.ui.theme import apply_theme, warm_fonts
@@ -27,6 +28,7 @@ def create_app(argv: list[str] | None = None) -> QApplication:
     app.setApplicationVersion(__version__)
     apply_theme(app)
     warm_fonts(app)
+    gc_guard.install(app)
     return app
 
 
@@ -36,8 +38,6 @@ def create_window(store: SessionStore | None = None) -> MainWindow:
     store = store or SessionStore(app_data_dir() / "sessions.sqlite3")
     registry = ActionRegistry()
     window = MainWindow(store, registry)
-    app.installEventFilter(registry)
-    window._registry_filter_owner = app  # type: ignore[attr-defined]
     return window
 
 

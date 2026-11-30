@@ -30,6 +30,7 @@ def _dialog(window: MainWindow, trash: RecordingTrash) -> FinalizeDialog:
                        lambda k: window.model.thumbs.get(k), window.bridge)
     d.suppress_result_dialog = True
     window._finalize_dialog = d
+    window.registry.attach(d)  # as MainWindow.open_finalize does
     d.show()
     QApplication.processEvents()
     return d

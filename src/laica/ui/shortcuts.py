@@ -6,7 +6,10 @@
   FR layouts.
 * "Mod" is Ctrl on Windows/Linux and Cmd on macOS (Qt maps both to ``ControlModifier``).
 
-The registry installs one application-wide event filter. Actions without a callback are
+The registry filters key presses on the native windows it is attached to (the main window and
+its modal dialogs, see ``attach``), and never acts while a text field has focus (research H1). An
+application-wide filter would see every event of every object; besides the cost, PySide then
+builds wrappers for objects that are being destroyed, which can crash. Actions without a callback are
 "native" (handled by the focused Qt widget, e.g. arrow keys in the gallery list) and are only
 listed in the overlay.
 """
@@ -19,12 +22,21 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
+    QLineEdit,
+    QPlainTextEdit,
+    QTextEdit,
+    QWidget,
+)
 
 G, L, F, R = "G", "L", "F", "R"
 ALL_CONTEXTS = (G, L, F, R)
 CONTEXT_TITLES = {G: "Gallery", L: "Large view", F: "Finalize overview", R: "Restore banner"}
 
 IS_MAC = sys.platform == "darwin"
+_TEXT_INPUTS = (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)
 
 
 @dataclass(frozen=True)
@@ -49,7 +61,7 @@ class Chord:
 _KEY_LABELS = {
     "Left": "←", "Right": "→", "Up": "↑", "Down": "↓", "Plus": "+", "Minus": "−",
     "Enter": "Enter", "Space": "Space", "Escape": "Esc", "Delete": "Delete",
-    "PageUp": "PgUp", "PageDown": "PgDn", "Question": "?", "Comma": ",",
+    "PageUp": "PgUp", "PageDown": "PgDn", "Question": "?", "Comma": ",", "Slash": "/",
 }
 
 
@@ -99,10 +111,11 @@ _NAMED = {
     Qt.Key.Key_Space: "Space", Qt.Key.Key_Escape: "Escape", Qt.Key.Key_Delete: "Delete",
     Qt.Key.Key_Backspace: "Backspace", Qt.Key.Key_Plus: "Plus", Qt.Key.Key_Equal: "Plus",
     Qt.Key.Key_Minus: "Minus", Qt.Key.Key_Underscore: "Minus", Qt.Key.Key_Question: "Question",
-    Qt.Key.Key_F1: "F1", Qt.Key.Key_Comma: "Comma", Qt.Key.Key_Tab: "Tab",
+    Qt.Key.Key_F1: "F1", Qt.Key.Key_F11: "F11", Qt.Key.Key_Comma: "Comma", Qt.Key.Key_Tab: "Tab",
+    Qt.Key.Key_Backtab: "Tab", Qt.Key.Key_Slash: "Slash",
 }
 # Keys whose Shift state is part of typing the symbol, not a modifier of the shortcut.
-_SHIFT_INSENSITIVE = {"Plus", "Question"}
+_SHIFT_INSENSITIVE = {"Plus", "Question", "Slash"}
 
 
 def _azerty_layout() -> bool:
@@ -143,8 +156,12 @@ def chord_from_event(event: QKeyEvent) -> Chord | None:
     alt = bool(mods & Qt.KeyboardModifier.AltModifier)
     key = event.key()
     name: str | None = None
-    digit = physical_digit(event)
-    if digit is not None:
+    # "/" is matched by what the key types, so it works where "/" needs Shift (e.g. Shift+7 on
+    # German layouts); this check comes before the digit row (research H2).
+    digit = None if event.text() == "/" else physical_digit(event)
+    if key == Qt.Key.Key_Slash or event.text() == "/":
+        name = "Slash"
+    elif digit is not None:
         name = digit
     elif key in _NAMED:
         name = _NAMED[Qt.Key(key)]
@@ -259,20 +276,24 @@ class ActionRegistry(QObject):
                 return True
         return False
 
+    def attach(self, widget: QWidget) -> None:
+        """Handle key presses of ``widget``'s native window (main window, modal dialogs).
+
+        Key presses reach the native window before the focused widget, so the registry sees
+        them first; other windows (menus, the shortcut reference) are never affected.
+        """
+        widget.winId()  # creates the native window if needed
+        handle = widget.windowHandle()
+        if handle is not None:
+            handle.installEventFilter(self)
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt API)
-        if event.type() == QEvent.Type.KeyPress:
-            assert isinstance(event, QKeyEvent)
-            if self.dispatch(event):
-                event.accept()
-                return True
-        elif event.type() == QEvent.Type.ShortcutOverride:
-            # Claim keys we handle so no QShortcut/widget swallows them first.
-            assert isinstance(event, QKeyEvent)
-            ch = chord_from_event(event)
-            if ch is not None:
-                for ctx in self.context_provider():
-                    a = self.binding(ctx, ch)
-                    if a is not None and not a.native and a.enabled():
-                        event.accept()
-                        return False
+        if event.type() != QEvent.Type.KeyPress:
+            return False
+        if isinstance(QApplication.focusWidget(), _TEXT_INPUTS):
+            return False  # typing in a text field
+        assert isinstance(event, QKeyEvent)
+        if self.dispatch(event):
+            event.accept()
+            return True
         return False
