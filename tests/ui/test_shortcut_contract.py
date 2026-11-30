@@ -50,6 +50,8 @@ CONTRACT = [
     # Feature 002 (specs/002-help-zoom-qol/contracts/keyboard-shortcuts.md)
     *[(ctx, "Mod+Slash", "help.reference") for ctx in (G, L, F, R)],
     *[(ctx, "Shift+F1", "help.quick_start") for ctx in (G, L, F, R)],
+    (G, "N", "nav.next_unmarked"), (L, "N", "nav.next_unmarked"),
+    (G, "Shift+N", "nav.prev_unmarked"), (L, "Shift+N", "nav.prev_unmarked"),
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

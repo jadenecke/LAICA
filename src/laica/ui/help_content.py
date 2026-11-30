@@ -47,7 +47,8 @@ name are shown as one photo.</p>
 
 <h3>2. Move through the photos</h3>
 <p>Arrow keys move the selection. {key:view.larger} / {key:view.smaller} change the thumbnail
-size (or pinch, or turn the wheel with {mod} held).</p>
+size (or pinch, or turn the wheel with {mod} held). {key:nav.next_unmarked} jumps to the next
+photo you have not decided on yet.</p>
 
 <h3>3. Decide</h3>
 <p>{key:cull.keep} keeps, {key:cull.reject} rejects, {key:cull.clear} clears the mark.

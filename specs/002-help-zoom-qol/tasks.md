@@ -124,14 +124,14 @@ with and without a filter (spec US3).
 
 ### Tests for User Story 3
 
-- [ ] T030 [P] [US3] Write tests in tests/unit/test_navigation.py for `find_unmarked(marks, start, direction)`: forward, backward, wrap-around, current item skipped, none left → `None`, empty list
-- [ ] T031 [P] [US3] Write tests in tests/ui/test_qol_actions.py::test_next_unmarked*: gallery selection moves and scrolls; large view changes item with zoom kept; a "kept" filter with nothing unmarked shows "No unmarked photos left" and does not move
+- [X] T030 [P] [US3] Write tests in tests/unit/test_navigation.py for `find_unmarked(marks, start, direction)`: forward, backward, wrap-around, current item skipped, none left → `None`, empty list
+- [X] T031 [P] [US3] Write tests in tests/ui/test_qol_actions.py::test_next_unmarked*: gallery selection moves and scrolls; large view changes item with zoom kept; a "kept" filter with nothing unmarked shows "No unmarked photos left" and does not move
 
 ### Implementation for User Story 3
 
-- [ ] T032 [P] [US3] Implement `find_unmarked` in src/laica/core/navigation.py (research H8)
-- [ ] T033 [US3] Register `nav.next_unmarked` (N) and `nav.prev_unmarked` (Shift+N) for G and L in src/laica/ui/main_window.py, building the mark list from the filter proxy order; add to the Cull menu; message via `notify()` (FR-020, FR-021)
-- [ ] T034 [US3] Add the US3 rows of contracts/keyboard-shortcuts.md to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T030, T031 until green
+- [X] T032 [P] [US3] Implement `find_unmarked` in src/laica/core/navigation.py (research H8)
+- [X] T033 [US3] Register `nav.next_unmarked` (N) and `nav.prev_unmarked` (Shift+N) for G and L in src/laica/ui/main_window.py, building the mark list from the filter proxy order; add to the Cull menu; message via `notify()` (FR-020, FR-021)
+- [X] T034 [US3] Add the US3 rows of contracts/keyboard-shortcuts.md to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T030, T031 until green
 
 **Checkpoint**: US3 works on its own.
 

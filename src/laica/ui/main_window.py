@@ -37,6 +37,7 @@ from laica.core.models import (
     SessionMatch,
     SortOrder,
 )
+from laica.core.navigation import find_unmarked
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
 from laica.imaging.decode_pool import (
@@ -266,6 +267,10 @@ class MainWindow(QMainWindow):
         r.register("cull.clear", "Clear mark", ["U"], [G, L], lambda: self.set_mark(Mark.NONE), group="Cull")
         r.register("cull.auto_advance", "Toggle auto-advance", ["A"], [G, L], self.toggle_auto_advance,
                    group="Cull")
+        r.register("nav.next_unmarked", "Next unmarked photo", ["N"], [G, L],
+                   lambda: self.jump_unmarked(+1), group="Navigate")
+        r.register("nav.prev_unmarked", "Previous unmarked photo", ["Shift+N"], [G, L],
+                   lambda: self.jump_unmarked(-1), group="Navigate")
         # Ratings and filters (US4)
         for n in range(1, 6):
             r.register(f"rate.{n}", f"Rate {n} star{'s' if n > 1 else ''}", [str(n)], [G, L],
@@ -354,6 +359,9 @@ class MainWindow(QMainWindow):
         self.add_menu_action("Filter", "filter.min_0")
         filters.addSeparator()
         self.add_menu_action("Filter", "filter.clear")
+        self.menus["Cull"].addSeparator()
+        self.add_menu_action("Cull", "nav.next_unmarked")
+        self.add_menu_action("Cull", "nav.prev_unmarked")
         self.menus["Cull"].addSeparator()
         self.add_menu_action("Cull", "cull.finalize")
         self.add_menu_action("View", "view.smaller")
@@ -799,6 +807,29 @@ class MainWindow(QMainWindow):
         if key is not None and (key != cur or row != new):
             self._loupe_row = new
             self.show_in_loupe(key)
+
+    def jump_unmarked(self, direction: int) -> None:
+        """Next / previous photo without a mark, within the filter, wrapping (FR-020, FR-021)."""
+        if self.session is None or self.proxy.rowCount() == 0:
+            return
+        in_loupe = self.stack.currentIndex() == LOUPE_PAGE
+        current = self.loupe.key if in_loupe else self.gallery.list.current_key()
+        start = self.proxy.row_of(current) if current else None
+        marks = []
+        for row in range(self.proxy.rowCount()):
+            it = self.model.item(self.proxy.key_at(row) or "")
+            marks.append(it.mark if it is not None else Mark.KEEP)
+        row = find_unmarked(marks, -1 if start is None else start, 1 if direction > 0 else -1)
+        if row is None or row == start:
+            self.notify("No unmarked photos left" + (" in this filter" if self.proxy.active else ""), 3000)
+            return
+        if in_loupe:
+            key = self.proxy.key_at(row)
+            if key is not None:
+                self._loupe_row = row
+                self.show_in_loupe(key)
+        else:
+            self.gallery.list.select_row(row)
 
     def loupe_jump(self, row: int) -> None:
         if self.proxy.rowCount() == 0:
