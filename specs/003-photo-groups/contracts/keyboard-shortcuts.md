@@ -39,7 +39,8 @@ overview, R = restore banner, all = everywhere.
 | `compare.threshold` | Candidates: ≥ n stars / all | Shift+1–5, Shift+0 | C | Rebuilds the candidate list from the group with that threshold (Shift+0: all members) |
 | `compare.zoom_toggle` | Zoom fit ↔ 100 % (all photos) | Z | C | Synchronised, centred on the focused photo's pointer position |
 | `compare.zoom_in` / `compare.zoom_out` | Zoom step | Plus, Minus | C | As the large view's steps, for all photos |
-| `compare.close` | Finish comparison | Escape, Enter | C | Back to the gallery, selection on the focused photo |
+| `compare.finish` | Done: keep the remaining photos | Enter | C | Marks all remaining candidates kept (one undoable step; non-candidates untouched), then back to the gallery on the focused photo |
+| `compare.close` | Leave comparison | Escape | C | Back to the gallery on the focused photo, no further mark |
 
 `edit.undo` / `edit.redo` gain context C. `help.*`, `view.fullscreen`, `view.sidebar`
 (I) and `view.chrome` (Tab) also work in C.

@@ -88,7 +88,7 @@ Layout: `n = len(candidates) - first` capped at 4; `n ≥ 3` → 2×2, `n == 2` 
 | `id` | `str` | Unique per plan; `ExportConfirmation` binds to it |
 | `source` | `Path` | Source folder |
 | `target` | `Path` | Must not be inside `source`; created if missing |
-| `folders` | `tuple[ExportFolder, ...]` | `name` (final, sanitised, unique), `group_ids`, `entries` |
+| `folders` | `tuple[ExportFolder, ...]` | `name` (final, sanitised, unique within the plan), `group_ids`, `entries`, `exists` (`bool`: folder already in the target and reused; contracts/export-layout.md) |
 | `entries` | per photo: `item_key`, files (`ImageFile` with expected size/mtime), final target names | Only items with mark KEEP |
 | `unmarked_count` | `int` | Items with mark NONE (warning, FR-032) |
 | `total_bytes` | `int` | Sum of file sizes |

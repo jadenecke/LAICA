@@ -173,8 +173,9 @@ Decisions are numbered G1–G14 and referenced from the plan, data model and con
   folder). One sub-folder per group with ≥ 2 members, named after the group; groups of one photo
   go to `Singles`. Folder names are sanitised for all three systems (forbidden characters
   `<>:"/\|?*` and control characters replaced by `-`, trailing dots/spaces removed, Windows
-  reserved names like `CON` get a `_` suffix, max 120 characters) and made unique with ` (2)`,
-  ` (3)` …. File name clashes in a sub-folder get ` (2)` before the extension, applied to all
+  reserved names like `CON` get a `_` suffix, max 120 characters) and made unique within one
+  export with ` (2)`, ` (3)` …; a same-name folder already in the target is reused (clarification
+  2026-11-30), so repeated exports collect a group in one folder. File name clashes in a sub-folder get ` (2)` before the extension, applied to all
   files of a photo alike so JPG/RAW/XMP keep matching base names. Details in
   [export-layout.md](contracts/export-layout.md).
 - **Rationale**: Predictable, documented, user-visible (constitution Output Standards).

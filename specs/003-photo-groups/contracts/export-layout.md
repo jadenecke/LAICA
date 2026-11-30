@@ -33,9 +33,12 @@ G11–G13). This text is also shown, shortened, in the overview ("How export wor
   removed; Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`,
   case-insensitive, with or without extension) get `_` appended; empty → `Group`; at most 120
   characters.
-- Unique folders: a name used twice (or existing in the target and not created by this export)
-  gets ` (2)`, ` (3)` … The literal name `Singles` is reserved for singles; a group named
-  "Singles" becomes `Singles (2)`.
+- Unique folders: a name used by two groups of the same export gets ` (2)`, ` (3)` … The literal
+  name `Singles` is reserved for singles; a group named "Singles" becomes `Singles (2)`.
+- Existing folders: a sub-folder already in the target under a final name (e.g. from an earlier
+  export) is reused; photos are added to it, clashing files get the photo-wide ` (n)` suffix below,
+  and the overview marks the row "adds to existing folder". Repeated exports of a shoot therefore
+  collect each group and `Singles` in one folder each.
 - File clash inside a folder: the whole photo gets ` (2)` before each extension
   (`IMG_0412 (2).CR3`, `IMG_0412 (2).JPG`, `IMG_0412 (2).xmp`), so its files keep matching names.
 - The overview shows every final folder name and marks renamed clashes.

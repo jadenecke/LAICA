@@ -39,12 +39,12 @@ Run `.venv/bin/python -m laica /tmp/laica-groups`.
 | Q5 | F2, type "Heron take-off", Enter; reopen the folder | Name shown in the pill and sidebar; kept after reopening |
 | Q6 | Mod+Shift+G, confirm | Manual changes and names gone; undo brings them back |
 | Q7 | Rate 6 photos of the 12-burst with 3★; select one of them; C | 2×2 grid, "1–4 of 6"; PageDown shows 5–6 |
-| Q8 | In the comparison: X twice, Mod+Z once | Grid refills after each X (photos rejected); undo restores one at its place |
+| Q8 | In the comparison: X twice, Mod+Z once, then Enter | Grid refills after each X (photos rejected); undo restores one at its place; Enter marks the remaining photos kept (Esc would leave without marking) |
 | Q9 | Comparison: pinch / Mod+wheel on one tile; swipe | All tiles zoom to the same spot; swipe pans while zoomed, slides at fit |
 | Q10 | Mod+4, then Shift+3, then Mod+3 + Esc | Unrated only; switching to ≥3★ clears unrated; unmarked filter; Esc clears; sidebar chips highlight |
 | Q11 | Mark some photos kept, leave some unmarked; Mod+E | Overview: folders per group + Singles, counts, sizes, unmarked warning; Move disabled until the checkbox is ticked |
 | Q12 | Confirm the export to a folder on the same disk, then one on a USB stick | Kept photos (with RAW and XMP) in the right sub-folders, byte-identical; rejected/unmarked still in the source; gallery shows the rest; summary opens the target |
-| Q13 | Export again into the same target with a renamed photo clash | Nothing overwritten; ` (2)` names shown in the overview and used |
+| Q13 | Export again into the same target with a renamed photo clash | Existing group folders and `Singles` reused ("adds to existing folder"); nothing overwritten; ` (2)` file names shown in the overview and used |
 | Q14 | Turn grouping off (G) | Plain gallery as before; on again restores groups |
 
 ## Performance budgets (tests/perf)

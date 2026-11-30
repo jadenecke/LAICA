@@ -43,6 +43,18 @@ Terms used in this spec:
   rejected, unmarked, unrated and by stars, so those photos are easy to find.
 - Q: Where do groups with only one photo go in the export? → A: All singles go into **one shared
   "Singles" sub-folder**.
+- Q: When leaving the comparison grid, what happens to the remaining photos and the rest of the
+  group? → A: Finishing with **Enter** marks the remaining candidates **kept**; leaving with **Esc**
+  changes nothing. Group photos that were not candidates are never touched.
+- Q: Does a group with several photos but only one kept photo get its own export folder? → A: Yes;
+  the folder rule counts the group's members, not its kept photos. Only groups of exactly one
+  photo go into "Singles".
+- Q: Which photos form the reference set for judging grouping quality (SC-001)? → A: The synthetic
+  sample folder for automated tests, plus 1–2 of the user's real shoots, labelled by the user
+  (grouped by hand in LAICA), as the acceptance check on which thresholds are tuned.
+- Q: When the target already has a sub-folder of the same name (e.g. from an earlier export), add
+  to it or create a numbered one? → A: **Add to the existing folder**; clashing files get a
+  numbered name, nothing is overwritten, and the overview says "adds to existing folder".
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -158,8 +170,11 @@ that removed photos got the expected decision, and that every step can be undone
    photos zoom to the same relative spot, so details (sharpness, eyes) can be compared directly.
 7. **Given** the user selected some photos of a group by hand, **When** they open the comparison,
    **Then** the selection is used as the candidates instead of a star threshold.
-8. **Given** the user finishes the comparison, **When** they leave it, **Then** they are back in
-   the gallery on the same group, with all decisions made in the comparison visible there.
+8. **Given** candidates remain in the comparison, **When** the user finishes it with Enter,
+   **Then** the remaining candidates are marked kept (one undoable step) and the user is back in
+   the gallery on the same group with all decisions visible; **When** the user leaves with Esc
+   instead, **Then** no further mark is set. Group photos that were not candidates keep their
+   decisions in both cases.
 9. Every comparison action is available from the keyboard: slide, choose a grid position, remove,
    keep, rate, zoom, finish.
 
@@ -172,7 +187,7 @@ reversible, undoable, files only leave the folder in Finalize).
 
 When culling is done, the user exports the shoot into one output folder. The **kept** photos are
 **moved** there: inside the output folder there is one sub-folder per group with two or more
-exported photos, named after the group, and one shared "Singles" sub-folder for photos that are
+photos (even if only one of them is kept), named after the group, and one shared "Singles" sub-folder for photos that are
 alone in their group. Each photo is moved with all files of its stack (JPG, RAW, sidecars).
 Before anything is moved, the user sees an overview: target folder, the list of sub-folders with
 their names and photo counts, the total size, and a warning if photos are still unmarked. Names
@@ -206,8 +221,11 @@ target never overwrites a file silently.
 5. **Given** a target folder that already contains a file of the same name, **When** exporting,
    **Then** the existing file is never overwritten silently; the new file gets a unique name (or
    the user chooses otherwise in the overview).
-6. **Given** two groups with the same name, **When** exporting, **Then** their sub-folders get
-   distinct names (e.g. a numbered suffix) and the overview shows this.
+6. **Given** two groups with the same name in one export, **When** exporting, **Then** their
+   sub-folders get distinct names (e.g. a numbered suffix) and the overview shows this.
+   **Given** the target already contains a sub-folder with a group's name (e.g. from an earlier
+   export), **When** exporting, **Then** the group's photos are added to that folder (clashing
+   files renamed, none overwritten) and the overview marks it "adds to existing folder".
 7. **Given** a group name containing characters not allowed in folder names on some systems,
    **When** exporting, **Then** the folder name is made safe on Windows, macOS and Linux, and the
    overview shows the final name.
@@ -368,7 +386,9 @@ folder names.
 - **FR-022**: Zooming one photo in the comparison MUST zoom all shown photos to the same relative
   position and magnification (synchronised zoom).
 - **FR-023**: In the comparison, the user MUST be able to keep, reject and rate the focused photo
-  and finish the comparison, all by keyboard; every action is undoable.
+  and finish the comparison, all by keyboard; every action is undoable. Finishing with Enter MUST
+  mark all remaining candidates kept as one undoable step; leaving with Esc MUST NOT change any
+  mark; photos of the group that were not candidates MUST NOT be changed either way.
 - **FR-024**: Removing a candidate MUST mark it rejected (the same reversible, undoable mark as the
   reject key); no file is touched until Finalize.
 
@@ -383,9 +403,12 @@ folder names.
 - **FR-027**: All files of a stack (JPG, RAW, sidecars) MUST be exported together into the same
   sub-folder.
 - **FR-028**: Export MUST never overwrite an existing file silently; name clashes are resolved by a
-  documented, predictable rule (e.g. numbered suffix) shown in the overview.
+  documented, predictable rule (e.g. numbered suffix) shown in the overview. A sub-folder that
+  already exists in the target under a group's final name MUST be reused (photos added to it), and
+  the overview MUST mark it as existing.
 - **FR-029**: Folder names MUST be made valid on Windows, macOS and Linux (forbidden characters,
-  reserved names, length, trailing dots/spaces); duplicate group names MUST get distinct folders.
+  reserved names, length, trailing dots/spaces); duplicate group names within one export MUST get
+  distinct folders.
 - **FR-030**: Export MUST run in the background with progress and cancel; a cancelled or failed
   export MUST leave no partially written file and MUST report what was exported.
 - **FR-031**: Export MUST move the kept photos (all files of each stack) out of the source folder,
@@ -448,7 +471,9 @@ folder names.
 
 ### Measurable Outcomes
 
-- **SC-001**: On a reference set of shoots with hand-labelled series, at most 2 % of automatically
+- **SC-001**: On the reference set — the synthetic sample folder (automated tests) and 1–2 real
+  shoots labelled by the user (acceptance check, used to tune thresholds; photos never leave the
+  machine or enter the repository) — at most 2 % of automatically
   formed groups contain photos from two different labelled series (wrongly joined), while at
   least 80 % of labelled series end up as a single group or as consecutive groups that one merge
   per extra piece repairs (bias to splitting, FR-004).
