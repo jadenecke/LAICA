@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QStyle
 
 from laica.core.models import Mark
 from laica.ui.main_window import MainWindow
@@ -120,20 +120,28 @@ def test_follows_navigation_and_decisions(qtbot, window: MainWindow, tmp_path: P
     assert window.sidebar.count_labels["Rated"].text() == "1"
 
 
-def test_gallery_is_centred(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
-    open_and_wait(qtbot, window, _folder(tmp_path))
-    window.resize(1100, 700)
+def test_gallery_columns_fill_the_width_at_every_size(qtbot, tmp_path: Path, window: MainWindow) -> None:  # noqa: ANN001
+    folder = tmp_path / "many"
+    folder.mkdir()
+    for i in range(40):
+        write_jpeg(folder / f"I{i:03d}.JPG", 64, 48)
+    open_and_wait(qtbot, window, folder)
+    window.resize(1300, 820)
     window.show()
     qtbot.waitExposed(window)
-    lst = window.gallery.list
-    window.gallery.set_thumb_size(160)
-    lst.doItemsLayout()
-    QApplication.processEvents()
-    grid, cell = lst.gridSize(), lst.delegate.cell_size()
-    columns = (lst.width() - 2 * lst.frameWidth()) // grid.width()
-    assert grid.width() >= cell.width()
-    # The painted thumbnail cells leave the same margin left of the first and right of the last column.
-    first = lst.delegate.content_rect(QRect(0, 0, grid.width(), grid.height()))
-    last = lst.delegate.content_rect(QRect((columns - 1) * grid.width(), 0, grid.width(), grid.height()))
-    used = columns * grid.width()
-    assert abs(first.left() - (used - last.right() - 1)) <= 1
+    lst, delegate = window.gallery.list, window.gallery.delegate
+    for size in range(96, 520, 9):
+        window.gallery.zoom_by(size / window.gallery.thumb_size)  # as a pinch does
+        window.gallery.flush_zoom()
+        qtbot.wait(150)  # Qt's delayed relayout
+        vw, cell = lst.viewport().width(), delegate.cell_size().width()
+        if not lst.verticalScrollBar().isVisible():  # Qt keeps room for the scroll bar
+            vw -= lst.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, lst)
+        rects = [lst.visualRect(lst.model().index(r, 0)) for r in range(lst.model().rowCount())]
+        first_row = [r for r in rects if r.y() == rects[0].y()]
+        expected = max(1, (vw - 1) // cell)
+        assert len(first_row) == expected, f"size {window.gallery.thumb_size}"
+        # Even margins: the space left of the first and right of the last thumbnail match.
+        left, right = first_row[0].left(), vw - 1 - first_row[-1].right()
+        assert abs(left - right) <= expected + 1, f"size {window.gallery.thumb_size}: {left} vs {right}"
+    _ = QRect, QApplication

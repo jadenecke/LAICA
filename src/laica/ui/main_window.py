@@ -1723,6 +1723,8 @@ class MainWindow(QMainWindow):
         self.bridge.closed = True
         self._save_view_timer.stop()
         self._develop_timer.stop()
+        self._exposure_timer.stop()
+        self.gallery.flush_pending_save()
         self.flush_metadata(background=False)
         self._save_view_state()
         self.watcher.shutdown()

@@ -70,18 +70,21 @@ class GalleryList(QListView):
         self.verticalScrollBar().setSingleStep(max(16, self.delegate.cell_size().height() // 4))
 
     def layout_grid(self) -> None:
-        """Spread the columns over the whole width, so the grid sits centred in the window.
+        """Spread the columns evenly over the whole width, so the grid fills it at every size.
 
-        Each grid cell gets an equal share of the width (the delegate centres the thumbnail in
-        it). The width excludes the scroll bar whether or not it is shown, so the column count
-        cannot flip back and forth as the bar appears and disappears.
+        Each grid cell gets an equal share of the viewport's width (the delegate centres the
+        thumbnail in it). The width is the one Qt lays out with: while the scroll bar is hidden,
+        Qt keeps room for it, and it wraps a row once it would reach the last pixel. This runs
+        again whenever the viewport changes size, including when the scroll bar appears or
+        disappears.
         """
         cell = self.delegate.cell_size()
-        width = self.width() - 2 * self.frameWidth()
-        if not self.style().styleHint(QStyle.StyleHint.SH_ScrollBar_Transient, None, self):
+        width = self.viewport().width() - 1
+        if not self.verticalScrollBar().isVisible():
             width -= self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, self)
+        width = max(1, width)
         columns = max(1, width // cell.width())
-        grid = QSize(max(cell.width(), width // columns), cell.height())
+        grid = QSize(max(cell.width(), width // columns) if width >= cell.width() else cell.width(), cell.height())
         if grid != self.gridSize():
             self.setGridSize(grid)
 
@@ -102,6 +105,8 @@ class GalleryList(QListView):
         super().wheelEvent(event)
 
     def viewportEvent(self, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize:
+            self.layout_grid()
         if event.type() == QEvent.Type.NativeGesture:
             assert isinstance(event, QNativeGestureEvent)
             if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
@@ -216,6 +221,12 @@ class GalleryView(QWidget):
         if size != self.thumb_size:
             self.set_thumb_size(size, save=False)
             self._save_timer.start()
+
+    def flush_pending_save(self) -> None:
+        """Save a gesture size that is still waiting for the gesture to pause (at shutdown)."""
+        if self._save_timer.isActive():
+            self._save_timer.stop()
+            self.size_changed.emit(self.thumb_size)
 
     def set_thumb_size(self, size: int, save: bool = True) -> None:
         if save:
