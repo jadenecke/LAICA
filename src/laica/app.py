@@ -12,7 +12,7 @@ from laica.core.session_store import SessionStore
 from laica.platform.paths import app_data_dir
 from laica.ui.main_window import MainWindow
 from laica.ui.shortcuts import ActionRegistry
-from laica.ui.theme import apply_theme
+from laica.ui.theme import apply_theme, warm_fonts
 
 
 def create_app(argv: list[str] | None = None) -> QApplication:
@@ -26,6 +26,7 @@ def create_app(argv: list[str] | None = None) -> QApplication:
     app.setApplicationName("LAICA")
     app.setApplicationVersion(__version__)
     apply_theme(app)
+    warm_fonts(app)
     return app
 
 

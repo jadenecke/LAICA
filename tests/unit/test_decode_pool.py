@@ -1,0 +1,79 @@
+"""Decode process pool (research R6): thumbnails and metadata off the GUI process."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from laica.core.models import PreviewState
+from laica.core.scanner import scan_folder
+from laica.imaging.decode_pool import DecodePool, metadata_task, thumbnail_task
+from laica.imaging.thumbnail_cache import THUMB_EDGE, cache_key
+from tests.helpers.raw_fixtures import ExifInfo, write_jpeg
+
+
+@pytest.fixture(scope="module")
+def pool() -> Iterator[DecodePool]:
+    p = DecodePool(processes=2)
+    yield p
+    p.shutdown()
+
+
+def test_runs_in_another_process(pool: DecodePool) -> None:
+    assert pool.run(os.getpid) != os.getpid()
+    assert pool.active
+
+
+def test_thumbnail_task_decodes_then_hits_cache(pool: DecodePool, photo_dir: Path, tmp_path: Path) -> None:
+    write_jpeg(photo_dir / "A.JPG", 2000, 1200, exif=ExifInfo(orientation=1))
+    (it,) = scan_folder(photo_dir)
+    src = it.preview_source
+    key = cache_key(photo_dir / src.name, src.size_bytes, src.mtime_ns)
+    cache_dir = str(tmp_path / "cache")
+    first = pool.run(thumbnail_task, it, photo_dir, cache_dir, key, 160)
+    assert first.state is PreviewState.READY and first.failure is None
+    assert first.thumb is not None and max(first.thumb.width, first.thumb.height) == THUMB_EDGE
+    assert len(first.thumb.data) == first.thumb.width * first.thumb.height * 4
+    assert first.display is not None and max(first.display.width, first.display.height) == 160
+    assert any((tmp_path / "cache").rglob("*.jpg"))  # cached on disk
+    (photo_dir / "A.JPG").unlink()  # only the disk cache can serve the second request
+    second = pool.run(thumbnail_task, it, photo_dir, cache_dir, key, 160)
+    assert second.state is PreviewState.READY and second.thumb is not None
+    assert list(photo_dir.iterdir()) == []  # nothing was ever written next to the photos
+
+
+def test_thumbnail_task_reports_failures(pool: DecodePool, photo_dir: Path, tmp_path: Path) -> None:
+    (photo_dir / "B.JPG").write_bytes(b"not a jpeg")
+    (it,) = scan_folder(photo_dir)
+    res = pool.run(thumbnail_task, it, photo_dir, str(tmp_path / "c"), "k" * 40, 160)
+    assert res.state is PreviewState.ERROR and res.thumb is None and res.failure is not None
+
+
+def test_metadata_task(pool: DecodePool, photo_dir: Path) -> None:
+    write_jpeg(photo_dir / "C.JPG", 300, 200, exif=ExifInfo(orientation=6))
+    (it,) = scan_folder(photo_dir)
+    meta, fp = pool.run(metadata_task, it, photo_dir)
+    assert meta.orientation == 6
+    assert fp.value
+
+
+def test_falls_back_to_threads_when_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LAICA_NO_PROCESS_POOL", "1")
+    p = DecodePool(processes=1)
+    assert not p.active
+    assert p.run(os.getpid) == os.getpid()
+
+
+def test_packed_pixels_are_qt_rgb32(qapp) -> None:  # noqa: ANN001
+    from PIL import Image
+
+    from laica.imaging.decode_pool import pack_rgb32
+    from laica.ui.qt_util import packed_to_qimage
+
+    img = Image.new("RGB", (3, 2), (10, 20, 30))
+    q = packed_to_qimage(pack_rgb32(img))
+    assert (q.width(), q.height()) == (3, 2)
+    assert q.pixel(2, 1) == 0xFF0A141E

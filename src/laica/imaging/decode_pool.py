@@ -1,0 +1,220 @@
+"""Process pool for gallery decoding and metadata reads (research R6, FR-030).
+
+Decoding mostly releases the GIL, but a cold folder load also runs a lot of pure-Python code
+(EXIF parsing, fingerprints, image bookkeeping). On worker threads that code competes with the
+GUI thread for the interpreter and stalls painting. Here it runs in separate processes; the
+scheduler's worker threads only wait for the result, so priorities and cancellation stay in
+``JobScheduler``.
+
+The pool uses the ``spawn`` start method on every platform (fork is unsafe with Qt threads) and
+is shared by all windows of the process. If the pool cannot start or breaks, work falls back to
+running in the calling thread, so nothing is lost.
+
+The task functions are module-level and import no Qt. `LAICA_NO_PROCESS_POOL=1` disables the pool
+(everything then runs on threads); `LAICA_DECODE_PROCESSES=n` overrides its size.
+"""
+
+from __future__ import annotations
+
+import atexit
+import contextlib
+import logging
+import multiprocessing as mp
+import os
+import sys
+import threading
+from collections.abc import Callable
+from concurrent.futures import CancelledError, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar
+
+from PIL import Image
+
+from laica.core.fingerprint import fingerprint
+from laica.core.metadata import read_metadata
+from laica.core.models import Fingerprint, Item, ItemMetadata, PreviewState
+from laica.imaging.previews import PreviewFailure, load_preview
+from laica.imaging.thumbnail_cache import THUMB_EDGE, ThumbnailCache
+
+T = TypeVar("T")
+log = logging.getLogger(__name__)
+
+
+# --------------------------------------------------------------------------------------------
+# Tasks (run in a worker process, or in the calling thread as a fallback)
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PackedImage:
+    """Pixels in Qt's ``Format_RGB32`` layout (0xffRRGGBB words in native byte order).
+
+    The GUI process wraps these bytes in a ``QImage`` without converting anything, so its own
+    share of the work per thumbnail stays tiny.
+    """
+
+    width: int
+    height: int
+    data: bytes
+
+
+@dataclass
+class ThumbnailResult:
+    state: PreviewState
+    thumb: PackedImage | None  # at most THUMB_EDGE, for the large-view placeholder
+    display: PackedImage | None  # pre-scaled to the gallery cell size
+    failure: PreviewFailure | None
+
+
+_caches: dict[str, ThumbnailCache] = {}
+
+
+def _cache(directory: str) -> ThumbnailCache:
+    cache = _caches.get(directory)
+    if cache is None:
+        # Disk cache only: the GUI process keeps the in-memory copies.
+        cache = _caches[directory] = ThumbnailCache(Path(directory), memory_bytes=0)
+    return cache
+
+
+_RGB32_RAW = "BGRA" if sys.byteorder == "little" else "ARGB"
+
+
+def pack_rgb32(img: Image.Image) -> PackedImage:
+    data = img.convert("RGBA").tobytes("raw", _RGB32_RAW)  # alpha 0xff, as RGB32 requires
+    return PackedImage(img.width, img.height, data)
+
+
+def _display_copy(img: Image.Image, box: int) -> PackedImage:
+    small = img.copy()
+    small.thumbnail((box, box), Image.Resampling.BILINEAR, reducing_gap=2.0)
+    return pack_rgb32(small)
+
+
+def thumbnail_task(item: Item, folder: Path, cache_dir: str, key: str, box: int) -> ThumbnailResult:
+    """Disk-cache lookup, otherwise decode and cache; plus a display-size copy."""
+    cache = _cache(cache_dir)
+    img = cache.get(key)
+    if img is None:
+        res = load_preview(item, folder, THUMB_EDGE)
+        if isinstance(res, PreviewFailure):
+            return ThumbnailResult(res.state, None, None, res)
+        img = res.image
+        cache.put(key, img)
+    return ThumbnailResult(PreviewState.READY, pack_rgb32(img), _display_copy(img, box), None)
+
+
+def metadata_task(item: Item, folder: Path) -> tuple[ItemMetadata, Fingerprint]:
+    """Metadata plus the photo fingerprint (FR-017a)."""
+    meta = read_metadata(item, folder)
+    return meta, fingerprint(meta, item)
+
+
+def metadata_batch_task(
+    items: list[Item], folder: Path
+) -> list[tuple[str, tuple[ItemMetadata, Fingerprint]]]:
+    """``metadata_task`` for several items in one round trip (fewer, larger messages)."""
+    return [(it.base_key, metadata_task(it, folder)) for it in items]
+
+
+def _init_worker() -> None:
+    # Background work: the GUI process must win any contention for CPU time.
+    if hasattr(os, "nice"):
+        with contextlib.suppress(OSError):
+            os.nice(5)
+
+
+def _noop() -> None:
+    return None
+
+
+# --------------------------------------------------------------------------------------------
+# Pool
+# --------------------------------------------------------------------------------------------
+
+
+def default_processes() -> int:
+    """Half the cores: thumbnails stay fast and the GUI and the OS keep cores to themselves."""
+    return max(2, (os.cpu_count() or 4) // 2)
+
+
+class DecodePool:
+    """A lazily started spawn-based process pool with an in-thread fallback."""
+
+    def __init__(self, processes: int | None = None) -> None:
+        self.processes = processes or int(os.environ.get("LAICA_DECODE_PROCESSES", "0")) or default_processes()
+        self._lock = threading.Lock()
+        self._executor: ProcessPoolExecutor | None = None
+        self._disabled = os.environ.get("LAICA_NO_PROCESS_POOL") == "1"
+
+    @property
+    def active(self) -> bool:
+        return not self._disabled
+
+    def _get(self) -> ProcessPoolExecutor | None:
+        with self._lock:
+            if self._disabled:
+                return None
+            if self._executor is None:
+                try:
+                    self._executor = ProcessPoolExecutor(
+                        max_workers=self.processes,
+                        mp_context=mp.get_context("spawn"),
+                        initializer=_init_worker,
+                    )
+                except (OSError, ValueError, NotImplementedError) as exc:
+                    log.warning("Decode process pool unavailable, decoding in threads: %s", exc)
+                    self._disabled = True
+                    return None
+            return self._executor
+
+    def warm(self) -> None:
+        """Start the worker processes now, so the first folder load does not wait for them."""
+        executor = self._get()
+        if executor is None:
+            return
+        with contextlib.suppress(Exception):
+            for _ in range(self.processes):
+                executor.submit(_noop)
+
+    def run(self, fn: Callable[..., T], *args: Any) -> T:
+        """Run ``fn(*args)`` in a worker process and wait (call from a worker thread only)."""
+        executor = self._get()
+        if executor is None:
+            return fn(*args)
+        try:
+            future = executor.submit(fn, *args)
+        except (BrokenProcessPool, RuntimeError):  # broken, or shut down meanwhile
+            return fn(*args)
+        try:
+            return future.result()
+        except BrokenProcessPool:
+            # A worker process died: keep working in threads from now on.
+            log.warning("Decode process pool broke, decoding in threads from now on")
+            with self._lock:
+                self._disabled = True
+            return fn(*args)
+        except CancelledError as exc:  # pool shut down while waiting
+            raise RuntimeError("decode pool shut down") from exc
+
+    def shutdown(self) -> None:
+        with self._lock:
+            executor, self._executor = self._executor, None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+
+_shared: DecodePool | None = None
+_shared_lock = threading.Lock()
+
+
+def shared_pool() -> DecodePool:
+    """The process-wide pool; shut down at interpreter exit."""
+    global _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = DecodePool()
+            atexit.register(_shared.shutdown)
+        return _shared

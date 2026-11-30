@@ -118,6 +118,21 @@ restoring a moved folder); R3, R5, R6, R8 and R13 were updated for them.
   into the core layer.
 - **Revisit trigger**: If the perf benchmarks (quickstart P1, P2, P6) miss budget because of GIL
   contention, move decoding to a process pool that shares memory.
+- **Update (implementation, P4)**: The revisit trigger fired for P4 (GUI stall during a cold load
+  of 1,000 files): pure-Python work on the worker threads (EXIF parsing, fingerprints, image
+  bookkeeping) competed with the GUI thread for the GIL. Now:
+  - The prioritised thread scheduler stays, and still decodes large-view images (few, large,
+    GIL-free decodes, where sending pixels between processes would cost more than it saves).
+  - Gallery thumbnails and metadata run in a `spawn`-based process pool
+    (`imaging/decode_pool.py`) with half the CPU cores (at least 2), at lower OS priority. The
+    scheduler threads only wait for results, so priorities and cancellation are unchanged.
+    Thumbnails come back as pixels already in Qt's RGB32 layout; metadata comes back in batches
+    of 25 items.
+  - If the pool cannot start or a worker dies, work continues on the threads (logged).
+  - The scheduler keeps one heap per concurrency-limited lane, so choosing the next job no longer
+    scans thousands of queued thumbnails under the lock.
+  - Metadata and off-screen thumbnails start 100 ms after a folder is shown, so they don't compete
+    with the gallery's first layout and paint.
 
 ## R7. Thumbnail cache
 
@@ -173,12 +188,19 @@ restoring a moved folder); R3, R5, R6, R8 and R13 were updated for them.
 
 ## R10. Watching the folder for changes
 
-- **Decision**: `QFileSystemWatcher` on the open folder. Change events are debounced to 500 ms
-  and trigger a rescan that compares against the current item list.
-- **Rationale**: It is built into Qt and works on all three platforms. Only one directory is
-  watched, since subfolders are out of scope, so platform watcher limits do not matter.
-- **Alternatives considered**: `watchdog` is more capable, but it is an extra dependency with no
-  benefit for watching a single directory.
+- **Decision**: A background thread checks the open folder once a second with `os.stat`
+  (modification time, inode, device; plus the entry names while the timestamp is younger than
+  3 s, for file systems with coarse timestamps such as FAT). Changes are debounced to 500 ms and
+  trigger a rescan that compares against the current item list. An unreadable folder is reported
+  as unavailable and reported back once it is readable again.
+- **Rationale**: Only one directory is watched, since subfolders are out of scope. Polling works
+  the same on all three platforms, also on network shares where native change notification is
+  unreliable, and a hanging drive only blocks the polling thread. A change shows up within about
+  1.5 s.
+- **Alternatives considered**: `QFileSystemWatcher` was the first choice, but adding a large
+  directory takes ~20 ms inside a C++ call that keeps the GIL, which stalled the GUI thread even
+  from another thread (found while fixing P4). `watchdog` is an extra dependency with no benefit for
+  a single directory.
 
 ## R11. Testing strategy
 

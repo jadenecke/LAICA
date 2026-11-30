@@ -19,6 +19,7 @@ from laica.core.session_store import SessionStore
 from laica.ui.loupe_view import QUALITY_FULL, QUALITY_SCREEN
 from laica.ui.main_window import LOUPE_PAGE, MainWindow
 from laica.ui.shortcuts import ActionRegistry
+from laica.ui.theme import warm_fonts
 from tests.perf.watchdog import EventLoopWatchdog
 
 pytestmark = pytest.mark.perf
@@ -54,6 +55,7 @@ def perf_window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     w.resize(1440, 900)
     w.show()
     qtbot.waitExposed(w)
+    warm_fonts(app)  # as in laica.app.create_app  # type: ignore[arg-type]
     yield w
     app.removeEventFilter(registry)  # type: ignore[union-attr]
     w.shutdown()

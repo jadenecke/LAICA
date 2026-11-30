@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPalette
 from PySide6.QtWidgets import QApplication
 
 BG = "#151618"
@@ -47,6 +47,19 @@ QLabel#dim {{ color: {TEXT_DIM}; }}
 QFrame#banner {{ background: {SURFACE_HI}; border-bottom: 1px solid {BORDER}; }}
 QToolTip {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {BORDER}; }}
 """
+
+
+def warm_fonts(app: QApplication) -> None:
+    """Resolve the application font once, at start-up.
+
+    The first text measurement can make Qt build its font-alias table (100–250 ms when the
+    platform's default family is missing, e.g. "Sans Serif" on minimal setups). Doing it here keeps
+    that cost out of the first folder load (FR-030).
+    """
+    QFontMetrics(app.font()).horizontalAdvance("LAICA 0123456789")
+    bold = QFont(app.font())
+    bold.setBold(True)
+    QFontMetrics(bold).horizontalAdvance("LAICA 0123456789")
 
 
 def apply_theme(app: QApplication) -> None:

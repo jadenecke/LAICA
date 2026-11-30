@@ -1,7 +1,8 @@
 """Prioritised, cancellable background work (research R6).
 
-Decoding releases the GIL, so a pool of plain threads gives real parallelism. Jobs are kept in a
-priority heap: the large view's current item first, then its neighbours, visible thumbnails,
+Large-view decoding runs on these threads (it releases the GIL); gallery thumbnails and metadata
+are handed on to the process pool in ``decode_pool``, so the threads only wait. Jobs are kept in
+a priority order: the large view's current item first, then its neighbours, visible thumbnails,
 metadata and finally off-screen thumbnails. Results are delivered through a callback; the UI
 wraps it in a queued Qt signal.
 """
@@ -44,7 +45,16 @@ def default_workers() -> int:
 
 
 class JobScheduler:
-    """A priority queue served by worker threads. One pending job per key."""
+    """A priority queue served by worker threads. One pending job per key.
+
+    Jobs live in *lanes*: one per concurrency-limited kind, one for background work and one for
+    everything else. Each lane is a heap, so choosing the next job only compares the lane heads
+    (cheap even with thousands of queued thumbnails), and idle workers sleep until a job is
+    submitted or one finishes; they never poll.
+    """
+
+    _MAIN = "main"
+    _BACKGROUND = "background"
 
     def __init__(
         self,
@@ -55,22 +65,21 @@ class JobScheduler:
     ) -> None:
         """``limits`` caps concurrently running jobs per kind (the first element of a tuple key).
 
-        Pure-Python work such as EXIF parsing holds the GIL; capping it keeps the GUI thread
-        responsive (research R6).
+        ``background`` is ``(min_priority, max_running)``: low-priority work never uses every
+        worker, so a newly visible thumbnail or the large view always finds a free one.
         """
         self._on_result = on_result
-        self._limits = limits or {}
-        self._running_kinds: dict[str, int] = {}
-        # (min_priority, max_running): low-priority background work never uses every worker.
+        self._caps: dict[str, int] = {f"kind:{k}": v for k, v in (limits or {}).items()}
         self._background = background
-        self._running_background = 0
-        self._heap: list[_Job] = []
+        if background is not None:
+            self._caps[self._BACKGROUND] = background[1]
+        self._lanes: dict[str, list[_Job]] = {}
+        self._lane_running: dict[str, int] = {}
         self._pending: dict[Hashable, _Job] = {}
         self._running: set[Hashable] = set()
         self._cv = threading.Condition()
         self._seq = itertools.count()
         self._stopped = False
-        self._idle_callbacks: list[Callable[[], None]] = []
         self._threads = [
             threading.Thread(target=self._worker, name=f"laica-worker-{i}", daemon=True)
             for i in range(workers or default_workers())
@@ -79,6 +88,20 @@ class JobScheduler:
             t.start()
 
     # -- submission ----------------------------------------------------------------------
+
+    def _lane(self, key: Hashable, priority: int) -> str:
+        kind = f"kind:{self._kind(key)}"
+        if kind in self._caps:
+            return kind
+        if self._background is not None and priority >= self._background[0]:
+            return self._BACKGROUND
+        return self._MAIN
+
+    def _push(self, job: _Job) -> None:
+        """Queue ``job`` (lock held)."""
+        self._pending[job.key] = job
+        heapq.heappush(self._lanes.setdefault(self._lane(job.key, job.priority), []), job)
+        self._cv.notify()
 
     def submit(self, key: Hashable, priority: int, fn: Callable[[], Any]) -> None:
         with self._cv:
@@ -89,10 +112,7 @@ class JobScheduler:
                 if existing.priority <= priority:
                     return
                 existing.cancelled = True
-            job = _Job(int(priority), next(self._seq), key, fn)
-            self._pending[key] = job
-            heapq.heappush(self._heap, job)
-            self._cv.notify()
+            self._push(_Job(int(priority), next(self._seq), key, fn))
 
     def reprioritise(self, key: Hashable, priority: int) -> None:
         with self._cv:
@@ -100,10 +120,7 @@ class JobScheduler:
             if job is None or job.priority == priority:
                 return
             job.cancelled = True
-            new = _Job(int(priority), next(self._seq), key, job.fn)
-            self._pending[key] = new
-            heapq.heappush(self._heap, new)
-            self._cv.notify()
+            self._push(_Job(int(priority), next(self._seq), key, job.fn))
 
     def cancel(self, key: Hashable) -> None:
         with self._cv:
@@ -133,6 +150,7 @@ class JobScheduler:
             for job in self._pending.values():
                 job.cancelled = True
             self._pending.clear()
+            self._lanes.clear()
             self._cv.notify_all()
 
     def wait_idle(self, timeout: float = 10.0) -> bool:
@@ -154,62 +172,45 @@ class JobScheduler:
     def _kind(key: Hashable) -> str:
         return str(key[0]) if isinstance(key, tuple) and key else ""
 
-    def _is_background(self, job: _Job) -> bool:
-        return self._background is not None and job.priority >= self._background[0]
-
-    def _pop_allowed(self) -> _Job | None:
-        """Pop the best job whose kind is under its concurrency limit (lock held)."""
-        skipped: list[_Job] = []
-        found: _Job | None = None
-        while self._heap:
-            job = heapq.heappop(self._heap)
-            if job.cancelled:
+    def _pop_allowed(self) -> tuple[_Job, str] | None:
+        """Pop the best job from a lane that is under its cap (lock held)."""
+        best: _Job | None = None
+        best_lane = ""
+        for lane, heap in self._lanes.items():
+            while heap and (heap[0].cancelled or self._pending.get(heap[0].key) is not heap[0]):
+                heapq.heappop(heap)  # cancelled or superseded
+            if not heap:
                 continue
-            limit = self._limits.get(self._kind(job.key))
-            if limit is not None and self._running_kinds.get(self._kind(job.key), 0) >= limit:
-                skipped.append(job)
+            cap = self._caps.get(lane)
+            if cap is not None and self._lane_running.get(lane, 0) >= cap:
                 continue
-            if (self._background is not None and self._is_background(job)
-                    and self._running_background >= self._background[1]):
-                skipped.append(job)
-                continue
-            found = job
-            break
-        for job in skipped:
-            heapq.heappush(self._heap, job)
-        return found
+            if best is None or heap[0] < best:
+                best, best_lane = heap[0], lane
+        if best is None:
+            return None
+        heapq.heappop(self._lanes[best_lane])
+        return best, best_lane
 
     def _worker(self) -> None:
         while True:
             with self._cv:
-                while not self._stopped and not self._heap:
+                picked = None
+                while not self._stopped and (picked := self._pop_allowed()) is None:
                     self._cv.wait()
-                if self._stopped:
+                if self._stopped or picked is None:
                     return
-                job = self._pop_allowed()
-                if job is None:
-                    self._cv.wait(0.05)
-                    continue
-                if job.cancelled or self._pending.get(job.key) is not job:
-                    continue
+                job, lane = picked
                 del self._pending[job.key]
                 self._running.add(job.key)
-                kind = self._kind(job.key)
-                self._running_kinds[kind] = self._running_kinds.get(kind, 0) + 1
-                is_background = self._is_background(job)
-                if is_background:
-                    self._running_background += 1
+                self._lane_running[lane] = self._lane_running.get(lane, 0) + 1
             try:
                 result: Any = job.fn()
             except Exception as exc:  # noqa: BLE001 - delivered to the callback
                 result = exc
             with self._cv:
                 self._running.discard(job.key)
-                kind = self._kind(job.key)
-                self._running_kinds[kind] = self._running_kinds.get(kind, 1) - 1
-                if is_background:
-                    self._running_background -= 1
-                self._cv.notify_all()
+                self._lane_running[lane] -= 1
+                self._cv.notify_all()  # a cap freed up; wait_idle may be waiting too
             if not self._stopped:
                 with contextlib.suppress(Exception):  # never kill a worker
                     self._on_result(job.key, result)

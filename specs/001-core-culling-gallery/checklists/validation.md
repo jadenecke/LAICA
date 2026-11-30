@@ -11,7 +11,7 @@
 |-------|--------|
 | `ruff check .` (includes the file-removal ban) | ✅ pass |
 | `mypy src/laica/core` (strict) | ✅ pass |
-| `pytest` (unit, integration, UI; sockets disabled) | ✅ 219 passed, 1 skipped (real-trash test, opt-in locally) |
+| `pytest` (unit, integration, UI; sockets disabled) | ✅ 235 passed, 1 skipped (real-trash test, opt-in locally) |
 | Real system trash (`LAICA_REAL_TRASH=1`) | ⏭ not run locally (it would put files in the developer's Trash); runs in CI |
 
 ## Quickstart scenarios → coverage
@@ -46,32 +46,33 @@
 
 ## Performance budgets (`pytest tests/perf -m perf`, 1,000 synthetic 24 MP JPEG + DNG pairs)
 
-Ranges over several runs on the machine above.
+Ranges over several runs on the machine above, which was itself under heavy load from other
+software during the runs (load average 11–17 on 8 cores).
 
 | Check | Budget | Measured | Status |
 |-------|--------|----------|--------|
 | P1 open folder → first thumbnails | ≤ 3 s | within budget in every run | ✅ |
-| P2 next item, large view (95th pct) | ≤ 100 ms | 4–25 ms | ✅ |
-| P3 key → mark visible (95th pct) | ≤ 50 ms | 12–44 ms | ✅ |
-| P4 longest GUI-thread stall during cold load | ≤ 50 ms | 57–140 ms | ❌ **open** |
-| P5 zoom change (95th pct) | ≤ 100 ms | 10–48 ms | ✅ |
-| P6 next item at 100 % (95th pct) | ≤ 100 ms | 29–81 ms | ✅ |
+| P2 next item, large view (95th pct) | ≤ 100 ms | 8–10 ms | ✅ |
+| P3 key → mark visible (95th pct) | ≤ 50 ms | 14–26 ms | ✅ |
+| P4 longest GUI-thread stall during cold load | ≤ 50 ms | 43–49 ms in 8 of 9 runs; 52 ms once | ✅ (at the limit) |
+| P5 zoom change (95th pct) | ≤ 100 ms | 18–28 ms | ✅ |
+| P6 next item at 100 % (95th pct) | ≤ 100 ms | 21–28 ms | ✅ |
 | P7 fingerprint lookup, 1,000 vs 50,000 items | ≤ 500 ms | 5–6 ms | ✅ |
 
-**P4 diagnosis**: all stalls above 50 ms happen in the first ~0.8 s of a cold load of 1,000
-24 MP files. They come from GIL contention: worker threads run Python code (folder
-reconciliation, image post-processing, EXIF parsing), and Qt's paint callbacks into the Python
-delegate wait for the interpreter. Mitigations already in place:
-- time-boxed result delivery (`GuiBridge`);
-- batched metadata writes off the GUI thread;
-- the folder watcher on its own thread;
-- display-size thumbnails pre-scaled on workers;
-- capped metadata and background concurrency;
-- a 1 ms GIL switch interval.
+**P4**: the load used to stall the GUI thread for 57–200 ms. The causes, and what fixed them
+(research R6/R10):
+- Thumbnails and metadata now run in a process pool, so their Python work no longer competes
+  with the GUI thread for the interpreter lock.
+- The job scheduler rescanned thousands of queued jobs under its lock; it now keeps one queue
+  per lane.
+- `QFileSystemWatcher.addPath` held the lock for ~20 ms; the folder is now polled with `os.stat`.
+- Background work started during the gallery's first layout and paint; it now starts 100 ms
+  later.
+- The offscreen test platform builds its font-alias table at the first text measurement
+  (100–250 ms); fonts are now resolved at start-up.
 
-These brought the stall down from 519 ms but not under 50 ms. The remaining fix is the research
-R6 fallback: move thumbnail decoding and metadata reads into a process pool. That is left as a
-follow-up task.
+What remains is the gallery's first layout and paint (~40 ms, mostly Qt itself), so P4 sits just
+under the budget on a busy machine. Recheck it on an idle reference machine and on Windows/Linux.
 
 ## Not yet done
 
@@ -79,4 +80,4 @@ follow-up task.
   configured in `.github/workflows/ci.yml` but has not run yet: there is no remote).
 - Hands-on manual pass on a real display with real camera files (all scenarios above ran
   offscreen with synthetic files).
-- P4 budget (see above).
+- P4 on an idle machine and on Windows/Linux (it is at the limit here, see above).

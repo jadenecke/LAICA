@@ -24,7 +24,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   own CR3/RAF readers), fingerprint (moved-folder matching), zoom, session_store (SQLite WAL in
   the per-user data dir), history (undo/redo) and finalize.
 - `imaging/`: previews (embedded RAW preview or paired JPEG, Pillow draft decoding), thumbnail
-  cache, prefetch (prioritised `JobScheduler`), raw_develop (opt-in full RAW in a subprocess).
+  cache, prefetch (prioritised `JobScheduler`), decode_pool (spawn process pool for gallery
+  thumbnails and metadata; `LAICA_NO_PROCESS_POOL=1` disables it, `LAICA_DECODE_PROCESSES=n` sizes
+  it), raw_develop (opt-in full RAW in a subprocess).
 - `platform/`: per-user paths and the trash backend.
 - `ui/`: main window, gallery model/delegate/view, loupe (large view), finalize dialog, restore
   banner, settings, and the context-routed shortcut registry (`shortcuts.py`).
@@ -38,5 +40,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   context). `tests/ui/test_shortcut_contract.py` mirrors `contracts/keyboard-shortcuts.md`.
 - Worker results reach the GUI through `GuiBridge` (time-boxed draining). Never block the GUI
   thread with I/O or decoding.
+- Per-item Python work during a folder load (parsing, decoding, image conversion) belongs in
+  `decode_pool` tasks, not on threads: it competes with the GUI thread for the GIL (perf P4).
+  PySide C++ calls keep the GIL too, so a slow Qt call on a thread still stalls the GUI.
 - Tests generate synthetic RAW fixtures (`tests/helpers/raw_fixtures.py`); there are no binary
   fixtures in the repo.

@@ -7,7 +7,6 @@ from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
 from PySide6.QtCore import QModelIndex, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QImage, QResizeEvent
 from PySide6.QtWidgets import (
@@ -24,9 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from laica.core.fingerprint import fingerprint
 from laica.core.history import DecisionHistory, mark_change, rating_change
-from laica.core.metadata import read_metadata
 from laica.core.models import (
     DecisionChange,
     DevelopState,
@@ -42,10 +39,16 @@ from laica.core.models import (
 )
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
+from laica.imaging.decode_pool import (
+    ThumbnailResult,
+    metadata_batch_task,
+    shared_pool,
+    thumbnail_task,
+)
 from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, JobScheduler, PreviewScheduler, Priority
 from laica.imaging.previews import PreviewImage, load_preview
 from laica.imaging.raw_develop import DevelopResult, RawDeveloper
-from laica.imaging.thumbnail_cache import THUMB_EDGE, ByteLRU, ThumbnailCache, cache_key
+from laica.imaging.thumbnail_cache import DEFAULT_MEMORY_BYTES, THUMB_EDGE, ByteLRU, cache_key
 from laica.platform.paths import app_cache_dir
 from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel, sort_items
@@ -57,12 +60,14 @@ from laica.ui.loupe_view import (
     QUALITY_THUMB,
     LoupeView,
 )
-from laica.ui.qt_util import GuiBridge, pil_to_qimage, run_in_thread
+from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_thread
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, G, L, R
 
 EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE = 0, 1, 2
+META_BATCH = 25  # items per metadata job (one process round trip, one GUI delivery)
+FIRST_PAINT_GRACE_MS = 100  # background work waits for the gallery's first paint
 
 
 class InfoBanner(QFrame):
@@ -112,13 +117,20 @@ class MainWindow(QMainWindow):
         self.show_finalize_results = True
         self._generation = 0
         self._pending_meta: set[str] = set()
+        self._meta_batches: dict[str, list[str]] = {}  # first item key → batch item keys
         self.bridge = GuiBridge()
         # Pure-Python EXIF parsing and off-screen thumbnails hold the GIL part of the time; capping
         # them keeps painting and input responsive (research R6, FR-030).
         self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2},
                                  background=(Priority.OFFSCREEN, 2))
         self.previews = PreviewScheduler(self.jobs, self._load_preview_job)
-        self.thumb_cache = ThumbnailCache(app_cache_dir())
+        # 512 px thumbnails: on disk (written by the decode processes) and in memory here.
+        self.thumb_cache_dir = str(app_cache_dir())
+        self.thumb_memory: ByteLRU[str, QImage] = ByteLRU(DEFAULT_MEMORY_BYTES, lambda q: q.sizeInBytes())
+        # Thumbnails and metadata are decoded in worker processes (research R6): the
+        # scheduler's threads only wait for them, so the GUI thread keeps the interpreter.
+        self.decode_pool = shared_pool()
+        self.decode_pool.warm()
         self._result_handlers: dict[str, Callable[[Hashable, Any], None]] = {
             "preview": self._on_preview_result,
             "meta": self._on_metadata_result,
@@ -389,6 +401,7 @@ class MainWindow(QMainWindow):
         self.jobs.clear()
         self.watcher.stop()
         self._pending_meta.clear()
+        self._meta_batches.clear()
         self.statusBar().showMessage(f"Opening {folder} …")
         store = self.store
 
@@ -439,9 +452,19 @@ class MainWindow(QMainWindow):
             self.gallery.list.select_row(row if row is not None else 0)
             self.gallery.list.setFocus()
         self.update_counts()
+        # The gallery's first layout and paint is the heaviest GUI moment of a load. Metadata and
+        # off-screen thumbnails start right after it, so they don't compete with it (FR-030);
+        # visible thumbnails are requested by the paint itself.
+        self.metadata_settled = False
+        gen = self._generation
+        QTimer.singleShot(FIRST_PAINT_GRACE_MS, lambda: self._start_background_work(gen, session))
+        self.after_session_loaded()
+
+    def _start_background_work(self, gen: int, session: FolderSession) -> None:
+        if gen != self._generation or self.session is not session or self._shut_down:
+            return
         self._start_metadata_pass(session.items)
         self._queue_offscreen_thumbnails()
-        self.after_session_loaded()
 
     def after_session_loaded(self) -> None:
         """Hook for later stories (e.g. moved-folder restore)."""
@@ -461,22 +484,24 @@ class MainWindow(QMainWindow):
         self.metadata_settled = False
         folder = self.session.folder_path
         gen = self._generation
-        for it in items:
-            if it.missing or self.metadata_complete(it):
-                continue
-            self._pending_meta.add(it.base_key)
-            self.jobs.submit(("meta", it.base_key), Priority.METADATA,
-                             lambda it=it: (gen, self.compute_metadata(it, folder)))
+        todo = [it for it in items if not it.missing and not self.metadata_complete(it)]
+        # Batches: one process round trip and one GUI delivery per META_BATCH items keeps the
+        # GUI process's own share of the work small (research R6, FR-030).
+        for start in range(0, len(todo), META_BATCH):
+            batch = todo[start:start + META_BATCH]
+            self._pending_meta.update(it.base_key for it in batch)
+            self._meta_batches[batch[0].base_key] = [it.base_key for it in batch]
+            self.jobs.submit(("meta", batch[0].base_key), Priority.METADATA,
+                             lambda batch=batch: (gen, self.compute_metadata(batch, folder)))
         if not self._pending_meta:
             self._on_metadata_pass_done()
 
     def metadata_complete(self, it: Item) -> bool:
         return it.capture_time is not None and it.fingerprint is not None
 
-    def compute_metadata(self, it: Item, folder: Path) -> object:
-        """Runs on a worker thread: metadata plus the photo fingerprint (FR-017a)."""
-        meta = read_metadata(it, folder)
-        return meta, fingerprint(meta, it)
+    def compute_metadata(self, items: list[Item], folder: Path) -> object:
+        """Runs on a worker thread: metadata plus the photo fingerprint (FR-017a), per item."""
+        return self.decode_pool.run(metadata_batch_task, items, folder)
 
     def apply_metadata(self, it: Item, result: object) -> None:
         assert self.session is not None
@@ -493,19 +518,26 @@ class MainWindow(QMainWindow):
             self._meta_flush.start()
 
     def _on_metadata_result(self, key: Hashable, result: Any) -> None:
-        assert isinstance(key, tuple)
-        item_key = key[1]
         if isinstance(result, Exception) or self.session is None:
-            self._pending_meta.discard(item_key)
+            # The whole batch failed; its items keep their fallback order.
+            assert isinstance(key, tuple)
+            self._pending_meta.difference_update(self._meta_batches.pop(key[1], [key[1]]))
+            if not self._pending_meta and self.session is not None:
+                self._on_metadata_pass_done()
             return
         gen, payload = result
         if gen != self._generation:
             return
-        it = self.model.item(item_key)
-        if it is not None and not isinstance(payload, Exception):
-            self.apply_metadata(it, payload)
-            self.model.refresh([item_key])
-        self._pending_meta.discard(item_key)
+        assert isinstance(key, tuple)
+        self._meta_batches.pop(key[1], None)
+        refreshed = []
+        for item_key, item_result in payload:
+            it = self.model.item(item_key)
+            if it is not None:
+                self.apply_metadata(it, item_result)
+                refreshed.append(item_key)
+            self._pending_meta.discard(item_key)
+        self.model.refresh(refreshed)
         if not self._pending_meta:
             self._on_metadata_pass_done()
 
@@ -568,6 +600,7 @@ class MainWindow(QMainWindow):
         banner.fresh_requested.connect(self.restore_decline)
         banner.dismissed.connect(self.restore_dismiss)
         self.banner_slot.addWidget(banner)
+        banner.show()  # the layout would only show it on a later pass; Mod+R must work at once
         self.restore_banner = banner
 
     def _banner_shown(self) -> bool:
@@ -1069,12 +1102,11 @@ class MainWindow(QMainWindow):
     def _on_visible_changed(self) -> None:
         self.previews.set_visible(self.gallery.list.visible_keys(), THUMB_EDGE)
 
-    def _thumb_display(self, img: Image.Image) -> QImage:
+    def _thumb_display(self, img: QImage) -> QImage:
         """Display-size copy of a thumbnail, scaled on the worker thread."""
         box = self.gallery.thumb_size
-        small = img.copy()
-        small.thumbnail((box, box), Image.Resampling.BILINEAR, reducing_gap=2.0)
-        return pil_to_qimage(small)
+        return img.scaled(box, box, Qt.AspectRatioMode.KeepAspectRatio,
+                          Qt.TransformationMode.SmoothTransformation)
 
     def _load_preview_job(self, key: str, max_edge: int | None) -> tuple[Any, ...]:
         """Runs on a worker thread."""
@@ -1087,14 +1119,17 @@ class MainWindow(QMainWindow):
         if max_edge == THUMB_EDGE and not it.missing:
             src = it.preview_source
             ck = cache_key(folder / src.name, src.size_bytes, src.mtime_ns)
-            cached = self.thumb_cache.get(ck)
+            cached = self.thumb_memory.get(ck)
             if cached is not None:
-                return gen, PreviewState.READY, pil_to_qimage(cached), None, self._thumb_display(cached)
-            res = load_preview(it, folder, THUMB_EDGE)
-            if isinstance(res, PreviewImage):
-                self.thumb_cache.put(ck, res.image)
-                return gen, PreviewState.READY, pil_to_qimage(res.image), res, self._thumb_display(res.image)
-            return gen, res.state, None, res, None
+                return gen, PreviewState.READY, cached, None, self._thumb_display(cached)
+            tr: ThumbnailResult = self.decode_pool.run(
+                thumbnail_task, it, folder, self.thumb_cache_dir, ck, self.gallery.thumb_size,
+            )
+            if tr.thumb is None or tr.display is None:
+                return gen, tr.state, None, tr.failure, None
+            qimg = packed_to_qimage(tr.thumb)
+            self.thumb_memory.put(ck, qimg)
+            return gen, PreviewState.READY, qimg, None, packed_to_qimage(tr.display)
         res = load_preview(it, folder, max_edge)
         if isinstance(res, PreviewImage):
             return gen, PreviewState.READY, pil_to_qimage(res.image), res

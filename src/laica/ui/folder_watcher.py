@@ -1,105 +1,142 @@
 """Watch the open folder for changes (research R10).
 
-A ``QFileSystemWatcher`` on the single open directory, debounced to 500 ms. When the folder
-disappears (e.g. a card or network drive disconnects), the watcher polls until it is back.
+A plain background thread checks the open directory once a second with ``os.stat`` and reports
+changes, debounced to 500 ms. When the folder disappears (e.g. a card or network drive
+disconnects), it is reported as unavailable and reported back once it is readable again.
 
-The watcher itself lives on a small background ``QThread``: on macOS, adding a large directory
-can take tens of milliseconds, which would otherwise stall the GUI thread (FR-030).
+Why polling instead of ``QFileSystemWatcher``: adding a large directory to Qt's watcher takes
+tens of milliseconds inside a C++ call that keeps Python's interpreter lock, which stalls the
+GUI thread even when it is done on another thread (FR-030). ``os.stat`` releases the lock, also
+works on network shares where native change notification is unreliable, and a hanging drive only
+blocks this thread.
+
+Only the directory itself is watched (subfolders are out of scope). A directory's modification
+time changes when entries are added, removed or renamed. File systems with coarse timestamps
+(FAT: 2 s) could hide a second change within the same tick, so while the timestamp is recent the
+entry names are compared too.
 """
 
 from __future__ import annotations
 
+import os
+import threading
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 DEBOUNCE_MS = 500
-POLL_MS = 3000
+POLL_S = 1.0
+_FRESH_NS = 3_000_000_000  # compare entry names while the directory mtime is younger than this
+
+_Signature = tuple[tuple[int, int, int], frozenset[str] | None]
 
 
-class _WatchWorker(QObject):
-    changed = Signal(str)
+def _signature(folder: Path) -> _Signature | None:
+    """(mtime, inode, device) plus the entry names while the mtime is recent; None if unreadable."""
+    try:
+        st = os.stat(folder)
+        names = frozenset(os.listdir(folder)) if time.time_ns() - st.st_mtime_ns < _FRESH_NS else None
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_ino, st.st_dev), names
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._watcher: QFileSystemWatcher | None = None
 
-    @Slot(str)
-    def watch(self, path: str) -> None:
-        if self._watcher is None:
-            self._watcher = QFileSystemWatcher(self)
-            self._watcher.directoryChanged.connect(self.changed)
-        old = self._watcher.directories()
-        if old:
-            self._watcher.removePaths(old)
-        if path:
-            self._watcher.addPath(path)
+def _differs(old: _Signature, new: _Signature) -> bool:
+    if old[0] != new[0]:
+        return True
+    return old[1] is not None and new[1] is not None and old[1] != new[1]
 
 
 class FolderWatcher(QObject):
     changed = Signal()
     availability_changed = Signal(bool)
-    _request = Signal(str)
+    _observed = Signal(str)  # "changed" | "gone" | "back", emitted from the polling thread
 
-    def __init__(self) -> None:
+    def __init__(self, poll_s: float = POLL_S, debounce_ms: int = DEBOUNCE_MS) -> None:
         super().__init__()
-        self._thread = QThread()
-        self._thread.setObjectName("laica-folder-watcher")
-        self._worker = _WatchWorker()
-        self._worker.moveToThread(self._thread)
-        self._request.connect(self._worker.watch)
-        self._worker.changed.connect(self._on_dir_changed)
-        self._thread.start()
-        self._debounce = QTimer(self)
-        self._debounce.setSingleShot(True)
-        self._debounce.setInterval(DEBOUNCE_MS)
-        self._debounce.timeout.connect(self.changed)
-        self._poll = QTimer(self)
-        self._poll.setInterval(POLL_MS)
-        self._poll.timeout.connect(self._check_back)
+        self._poll_s = poll_s
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stopped = False
+        self._watched: tuple[int, Path] | None = None  # (generation, folder)
+        self._generation = 0
         self.folder: Path | None = None
         self.available = True
+        self._debounce = QTimer(self)
+        self._debounce.setSingleShot(True)
+        self._debounce.setInterval(debounce_ms)
+        self._debounce.timeout.connect(self.changed)
+        self._observed.connect(self._on_observed, Qt.ConnectionType.QueuedConnection)
+        self._thread = threading.Thread(target=self._run, name="laica-folder-watcher", daemon=True)
+        self._thread.start()
+
+    # -- GUI thread ----------------------------------------------------------------------
 
     def watch(self, folder: Path) -> None:
         self._debounce.stop()
-        self._poll.stop()
         self.folder = Path(folder)
         self.available = True
-        self._request.emit(str(self.folder))
+        with self._lock:
+            self._generation += 1
+            self._watched = (self._generation, self.folder)
+        self._wake.set()
 
     def stop(self) -> None:
         self._debounce.stop()
-        self._poll.stop()
         self.folder = None
-        if self._thread.isRunning():
-            self._request.emit("")
+        with self._lock:
+            self._generation += 1
+            self._watched = None
 
     def shutdown(self) -> None:
         self.stop()
-        self._thread.quit()
-        self._thread.wait(2000)
+        with self._lock:
+            self._stopped = True
+        self._wake.set()
+        self._thread.join(2.0)
 
-    def _on_dir_changed(self, _path: str) -> None:
+    def mark_unavailable(self) -> None:
+        """Called when a rescan failed; reported back once the folder is readable again."""
+        self._set_available(False)
+
+    def _on_observed(self, what: str) -> None:
         if self.folder is None:
             return
-        if not self.folder.is_dir():
+        if what == "gone":
             self._set_available(False)
-            self._poll.start()
-        self._debounce.start()
-
-    def _check_back(self) -> None:
-        if self.folder is not None and self.folder.is_dir():
-            self._poll.stop()
-            self._request.emit(str(self.folder))
+        elif what == "back":
             self._set_available(True)
-            self._debounce.start()
+        self._debounce.start()
 
     def _set_available(self, available: bool) -> None:
         if available != self.available:
             self.available = available
             self.availability_changed.emit(available)
 
-    def mark_unavailable(self) -> None:
-        """Called when a rescan failed; start polling until the folder is back."""
-        self._set_available(False)
-        self._poll.start()
+    # -- polling thread ------------------------------------------------------------------
+
+    def _run(self) -> None:
+        generation = -1
+        last: _Signature | None = None
+        while True:
+            self._wake.wait(self._poll_s)
+            self._wake.clear()
+            with self._lock:
+                if self._stopped:
+                    return
+                watched = self._watched
+            if watched is None:
+                generation = -1
+                continue
+            gen, folder = watched
+            current = _signature(folder)
+            if gen != generation:  # newly watched: this is the baseline
+                generation, last = gen, current
+                continue
+            present = current is not None
+            if present != self.available:  # self.available is a plain bool set on the GUI thread
+                self._observed.emit("back" if present else "gone")
+            elif current is not None and (last is None or _differs(last, current)):
+                self._observed.emit("changed")
+            last = current

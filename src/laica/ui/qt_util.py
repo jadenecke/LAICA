@@ -12,6 +12,8 @@ from PIL import Image
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QImage
 
+from laica.imaging.decode_pool import PackedImage
+
 
 def pil_to_qimage(img: Image.Image) -> QImage:
     """Convert an RGB PIL image to a QImage that owns its data (safe off the GUI thread)."""
@@ -21,6 +23,12 @@ def pil_to_qimage(img: Image.Image) -> QImage:
     qimg = QImage(data, img.width, img.height, img.width * 3, QImage.Format.Format_RGB888)
     # Qt's native 32-bit format: painting and QPixmap conversion need no further conversion.
     return qimg.convertToFormat(QImage.Format.Format_RGB32)
+
+
+def packed_to_qimage(packed: PackedImage) -> QImage:
+    """Wrap pixels already in ``Format_RGB32`` layout; the copy makes the QImage own its data."""
+    w, h = packed.width, packed.height
+    return QImage(packed.data, w, h, w * 4, QImage.Format.Format_RGB32).copy()
 
 
 class GuiBridge(QObject):
