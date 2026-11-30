@@ -47,6 +47,9 @@ CONTRACT = [
     (G, "Mod+R", "restore.apply"), (L, "Mod+R", "restore.apply"),
     (G, "Mod+Shift+R", "restore.fresh"), (L, "Mod+Shift+R", "restore.fresh"),
     (R, "Escape", "restore.dismiss"),
+    # Feature 002 (specs/002-help-zoom-qol/contracts/keyboard-shortcuts.md)
+    *[(ctx, "Mod+Slash", "help.reference") for ctx in (G, L, F, R)],
+    *[(ctx, "Shift+F1", "help.quick_start") for ctx in (G, L, F, R)],
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

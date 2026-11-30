@@ -53,6 +53,7 @@ from laica.platform.paths import app_cache_dir
 from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel, sort_items
 from laica.ui.gallery_view import GalleryView
+from laica.ui.help_dialogs import AboutDialog, QuickStartDialog
 from laica.ui.loupe_view import (
     QUALITY_DEVELOPED,
     QUALITY_FULL,
@@ -63,6 +64,7 @@ from laica.ui.loupe_view import (
 from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_thread
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
+from laica.ui.shortcut_reference import ShortcutReference
 from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, G, L, R
 from laica.ui.toast import Toast
 
@@ -155,10 +157,6 @@ class MainWindow(QMainWindow):
         self.empty_label.setStyleSheet("font-size: 15px;")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setWordWrap(True)
-        self.set_empty_message(
-            "Open a folder to start culling\n\n"
-            f"{'⌘' if self._is_mac() else 'Ctrl+'}O  ·  or drop a folder here"
-        )
         self.stack.addWidget(self.empty_label)
 
         self.model = GalleryModel()
@@ -214,6 +212,9 @@ class MainWindow(QMainWindow):
             self.menus[name.replace("&", "")] = self.menuBar().addMenu(name)
         self._register_actions()
         self.registry.attach(self)
+        self.set_empty_message(self.welcome_text())
+        self._shortcut_reference: ShortcutReference | None = None
+        self.stack.currentChanged.connect(lambda _i: self._refresh_reference())
 
         if self.store.read_only:
             self.show_banner(
@@ -225,8 +226,13 @@ class MainWindow(QMainWindow):
 
     def _register_actions(self) -> None:
         r = self.registry
-        r.register("help.shortcuts", "Show keyboard shortcuts", ["Question", "F1"], ALL_CONTEXTS,
+        r.register("help.shortcuts", "Show shortcut sheet", ["Question", "F1"], ALL_CONTEXTS,
                    self.overlay.toggle, group="Help", global_=True)
+        r.register("help.reference", "Keyboard Shortcuts", ["Mod+Slash"], ALL_CONTEXTS,
+                   self.open_shortcut_reference, group="Help", global_=True)
+        r.register("help.quick_start", "Quick Start", ["Shift+F1"], ALL_CONTEXTS,
+                   self.open_quick_start, group="Help", global_=True)
+        r.register("help.about", "About LAICA", [], [], self.open_about, group="Help")
         r.register("file.open", "Open folder…", ["Mod+O"], [G, L], self.choose_folder, group="File")
         # Native gallery navigation (handled by the list view itself; listed for the overview).
         r.register("nav.next_prev", "Next / previous item", ["Right", "Left"], [G], group="Navigate")
@@ -347,7 +353,11 @@ class MainWindow(QMainWindow):
         self.menus["View"].addSeparator()
         self.add_menu_action("View", "view.sort_time")
         self.add_menu_action("View", "view.sort_name")
+        self.add_menu_action("Help", "help.reference")
         self.add_menu_action("Help", "help.shortcuts")
+        self.add_menu_action("Help", "help.quick_start")
+        self.menus["Help"].addSeparator()
+        self.add_menu_action("Help", "help.about").setMenuRole(QAction.MenuRole.AboutRole)
 
     def add_menu_action(self, menu: str, action_id: str) -> QAction:
         action = self.registry.action(action_id)
@@ -394,6 +404,43 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(text, ms)
         else:
             self.toast.show_message(text, ms or 2500)
+
+    def welcome_text(self) -> str:
+        """Empty window: how to start and where help is (FR-009)."""
+        label = lambda aid: self.registry.action(aid).shortcut_label()  # noqa: E731
+        return (
+            "Open a folder to start culling\n\n"
+            f"{label('file.open')}  ·  or drop a folder here\n\n"
+            f"Keyboard shortcuts: {label('help.shortcuts')}  ·  "
+            f"Help ▸ Keyboard Shortcuts ({label('help.reference')})"
+        )
+
+    # -- help (US1) ----------------------------------------------------------------------
+
+    @property
+    def shortcut_reference(self) -> ShortcutReference:
+        if self._shortcut_reference is None:
+            self._shortcut_reference = ShortcutReference(self.registry, self.active_contexts, self)
+        return self._shortcut_reference
+
+    def open_shortcut_reference(self) -> None:
+        self.shortcut_reference.open()
+
+    def _refresh_reference(self) -> None:
+        if self._shortcut_reference is not None:
+            self._shortcut_reference.refresh()
+
+    def open_quick_start(self) -> QuickStartDialog:
+        dialog = QuickStartDialog(self.registry, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+        return dialog
+
+    def open_about(self) -> AboutDialog:
+        dialog = AboutDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+        return dialog
 
     def set_empty_message(self, text: str) -> None:
         self.empty_label.setText(text)

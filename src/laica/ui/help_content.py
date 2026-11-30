@@ -1,0 +1,126 @@
+"""Text of the Quick Start guide and the About screen (research H3).
+
+Keys in the guide are written as ``{key:<action id>}`` and filled in from the action registry, so
+the guide always shows the keys that really work. Everything here is bundled; nothing is fetched.
+"""
+
+from __future__ import annotations
+
+import html
+import importlib.metadata
+import platform
+import re
+
+from laica.ui.shortcuts import ActionRegistry
+
+LOCAL_ONLY = "LAICA works entirely on this computer. No photos, metadata or usage data leave it."
+
+# (component, licence). Package metadata does not carry reliable licence fields, so this table is
+# maintained by hand; versions are read at runtime.
+LICENCES: list[tuple[str, str]] = [
+    ("Python", "PSF-2.0"),
+    ("Qt / PySide6", "LGPL-3.0"),
+    ("rawpy", "MIT"),
+    ("LibRaw", "LGPL-2.1 or CDDL-1.0"),
+    ("Pillow", "MIT-CMU"),
+    ("ExifRead", "BSD-3-Clause"),
+    ("Send2Trash", "BSD-3-Clause"),
+    ("platformdirs", "MIT"),
+]
+_DISTRIBUTIONS = {
+    "Qt / PySide6": "PySide6",
+    "rawpy": "rawpy",
+    "Pillow": "Pillow",
+    "ExifRead": "ExifRead",
+    "Send2Trash": "Send2Trash",
+    "platformdirs": "platformdirs",
+}
+
+QUICK_START_TEMPLATE = """
+<h2>Quick start</h2>
+<p>LAICA helps you go through a shoot quickly. Nothing is deleted until you confirm the
+overview at the end, and every decision can be undone.</p>
+
+<h3>1. Open a folder</h3>
+<p>{key:file.open} opens a folder (or drop one on the window). A JPG and a RAW with the same
+name are shown as one photo.</p>
+
+<h3>2. Move through the photos</h3>
+<p>Arrow keys move the selection. {key:view.larger} / {key:view.smaller} change the thumbnail
+size (or pinch, or turn the wheel with {mod} held).</p>
+
+<h3>3. Decide</h3>
+<p>{key:cull.keep} keeps, {key:cull.reject} rejects, {key:cull.clear} clears the mark.
+{key:rate.1} … {key:rate.5} set a star rating, {key:rate.0} clears it. Rejecting changes no
+file. {key:edit.undo} undoes any decision.</p>
+
+<h3>4. Look closer</h3>
+<p>{key:loupe.toggle} opens the large view. Turn the mouse wheel or pinch on the trackpad to
+zoom where the pointer is (up to 200 %); swipe with two fingers or drag to move around.
+{key:zoom.toggle} switches between fit and 100 %. {key:loupe.leave} goes back to the
+gallery.</p>
+
+<h3>5. Finish</h3>
+<p>{key:cull.finalize} opens the overview of everything that will go to the trash. You can
+take photos or single files out of it before confirming.</p>
+
+<p>All shortcuts: {key:help.reference} (searchable) or {key:help.shortcuts} (quick sheet).</p>
+"""
+
+_PLACEHOLDER = re.compile(r"\{key:([a-z0-9_.]+)\}")
+
+
+def placeholder_ids(template: str) -> set[str]:
+    return set(_PLACEHOLDER.findall(template))
+
+
+def render_quick_start(registry: ActionRegistry) -> str:
+    from laica.ui.shortcuts import IS_MAC
+
+    def key(match: re.Match[str]) -> str:
+        label = registry.action(match.group(1)).shortcut_label()
+        return f"<b>{html.escape(label)}</b>"
+
+    text = QUICK_START_TEMPLATE.replace("{mod}", "⌘" if IS_MAC else "Ctrl")
+    return _PLACEHOLDER.sub(key, text)
+
+
+def component_versions() -> dict[str, str]:
+    versions = {"Python": platform.python_version()}
+    for name, dist in _DISTRIBUTIONS.items():
+        try:
+            versions[name] = importlib.metadata.version(dist)
+        except importlib.metadata.PackageNotFoundError:
+            versions[name] = "—"
+    try:
+        import rawpy
+
+        versions["LibRaw"] = str(rawpy.libraw_version) if not isinstance(rawpy.libraw_version, tuple) \
+            else ".".join(str(v) for v in rawpy.libraw_version)
+    except Exception:  # noqa: BLE001
+        versions["LibRaw"] = "—"
+    return versions
+
+
+def laica_version() -> str:
+    try:
+        return importlib.metadata.version("laica")
+    except importlib.metadata.PackageNotFoundError:
+        from laica import __version__
+
+        return __version__
+
+
+def about_html() -> str:
+    versions = component_versions()
+    rows = "".join(
+        f"<tr><td>{html.escape(name)}</td><td>&nbsp;{html.escape(versions.get(name, '—'))}&nbsp;</td>"
+        f"<td>{html.escape(licence)}</td></tr>"
+        for name, licence in LICENCES
+    )
+    return (
+        f"<h2>LAICA</h2><p>Version {html.escape(laica_version())}</p>"
+        f"<p>{html.escape(LOCAL_ONLY)}</p>"
+        "<p><b>Bundled components</b></p>"
+        f"<table cellspacing='2'>{rows}</table>"
+    )

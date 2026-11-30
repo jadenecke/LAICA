@@ -26,6 +26,14 @@ class ShortcutOverlay(QWidget):
         outer.addWidget(self._scroll)
         self.hide()
 
+    def _reference_hint(self) -> str:
+        """Points to the full, searchable list (FR-008)."""
+        try:
+            label = self.registry.action("help.reference").shortcut_label()
+        except KeyError:
+            return ""
+        return f"  ·  Full list and search: Help ▸ Keyboard Shortcuts ({label})"
+
     def rebuild(self) -> None:
         content = QWidget()
         content.setStyleSheet("background: transparent;")
@@ -35,7 +43,7 @@ class ShortcutOverlay(QWidget):
         title = QLabel("Keyboard shortcuts")
         title.setStyleSheet("font-size: 20px; font-weight: 600;")
         grid.addWidget(title, 0, 0, 1, 4)
-        hint = QLabel("Press any key to close")
+        hint = QLabel("Press any key to close" + self._reference_hint())
         hint.setObjectName("dim")
         grid.addWidget(hint, 1, 0, 1, 4)
         col_rows = [3, 3]
