@@ -15,7 +15,7 @@ everywhere (global).
 | `help.about` | About LAICA | — (menu only) | — | Opens About. On macOS it sits in the application menu |
 | `nav.next_unmarked` | Next unmarked photo | N | G, L | Next item with no mark in the current order and filter; wraps; message if none |
 | `nav.prev_unmarked` | Previous unmarked photo | Shift+N | G, L | As above, backwards |
-| `loupe.info` | Photo info on / off | I | L | Toggles the information panel; remembered |
+| `view.sidebar` | Sidebar (photo info, progress) on / off | I | G, L | Toggles the information sidebar; remembered, shown by default. (Replaced `loupe.info`, the large view's overlay panel, after feature 002.) |
 | `view.fullscreen` | Full screen on / off | F; also Ctrl+Cmd+F (macOS) or F11 (Windows, Linux) | G, L | Restores the previous window state when leaving |
 | `view.chrome` | Hide / show menu and status bar | Tab | G, L | Status bar, and the menu bar on Windows/Linux; remembered |
 | `file.open_recent` | Open recent folder… | Mod+Shift+O | G, L | Pops up the recent-folders menu; arrows + Enter choose |

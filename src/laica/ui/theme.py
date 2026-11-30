@@ -46,6 +46,13 @@ QCheckBox {{ spacing: 8px; }}
 QLabel#dim {{ color: {TEXT_DIM}; }}
 QFrame#banner {{ background: {SURFACE_HI}; border-bottom: 1px solid {BORDER}; }}
 QToolTip {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {BORDER}; }}
+QScrollArea#sidebar {{ background: {SURFACE}; border: none; border-left: 1px solid {BORDER}; }}
+QWidget#sidebarBody {{ background: {SURFACE}; }}
+QLabel#sidebarHeading {{ color: {TEXT_DIM}; font-size: 11px; font-weight: 600; letter-spacing: 1px; }}
+QLabel#sidebarTitle {{ font-size: 15px; font-weight: 600; }}
+QFrame#sidebarRule {{ background: {BORDER}; border: none; }}
+QProgressBar {{ background: {BORDER}; border: none; border-radius: 2px; }}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
 """
 
 

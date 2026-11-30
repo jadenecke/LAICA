@@ -18,7 +18,15 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QNativeGestureEvent, QResizeEvent, QWheelEvent
-from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QListView, QSlider, QWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QLabel,
+    QListView,
+    QSlider,
+    QStyle,
+    QWidget,
+)
 
 from laica.core.models import THUMBNAIL_MAX, THUMBNAIL_MIN, THUMBNAIL_STEP, clamp_thumbnail_size
 from laica.ui.gallery_delegate import GalleryDelegate
@@ -58,11 +66,28 @@ class GalleryList(QListView):
         self.apply_size()
 
     def apply_size(self) -> None:
-        self.setGridSize(self.delegate.cell_size())
+        self.layout_grid()
         self.verticalScrollBar().setSingleStep(max(16, self.delegate.cell_size().height() // 4))
+
+    def layout_grid(self) -> None:
+        """Spread the columns over the whole width, so the grid sits centred in the window.
+
+        Each grid cell gets an equal share of the width (the delegate centres the thumbnail in
+        it). The width excludes the scroll bar whether or not it is shown, so the column count
+        cannot flip back and forth as the bar appears and disappears.
+        """
+        cell = self.delegate.cell_size()
+        width = self.width() - 2 * self.frameWidth()
+        if not self.style().styleHint(QStyle.StyleHint.SH_ScrollBar_Transient, None, self):
+            width -= self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, self)
+        columns = max(1, width // cell.width())
+        grid = QSize(max(cell.width(), width // columns), cell.height())
+        if grid != self.gridSize():
+            self.setGridSize(grid)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self.layout_grid()
         self._visible_timer.start()
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802

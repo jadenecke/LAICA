@@ -65,7 +65,8 @@ def test_filters_combine_and_clear(qtbot, window: MainWindow, sample_folder: Pat
     assert window.proxy.visible_keys() == keys[:2]
     press(qtbot, window, Qt.Key.Key_3, SHIFT)  # and at least 3 stars
     assert window.proxy.visible_keys() == [keys[0]]
-    assert "Rejected" in window.filter_label.text() and "3" in window.filter_label.text()
+    text = window.sidebar.filter_label.text()
+    assert "Rejected" in text and "3" in text and not window.sidebar.filter_box.isHidden()
     press(qtbot, window, Qt.Key.Key_1, MOD)  # kept only (rating filter stays)
     assert window.proxy.visible_keys() == [keys[2]]
     press(qtbot, window, Qt.Key.Key_0, SHIFT)  # clear rating filter
@@ -74,7 +75,7 @@ def test_filters_combine_and_clear(qtbot, window: MainWindow, sample_folder: Pat
     window.gallery.list.setFocus()
     press(qtbot, window, Qt.Key.Key_Escape)
     assert window.proxy.rowCount() == total
-    assert window.filter_label.text() == ""
+    assert window.sidebar.filter_box.isHidden()
 
 
 def test_select_all_respects_filter(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001

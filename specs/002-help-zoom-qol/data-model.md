@@ -50,7 +50,9 @@ Read on demand for the information panel; not stored.
 - Display formatting is a pure function `format_exposure(info) -> dict[str, str]` with "—" for
   `None` (spec US4 scenario 3).
 
-## InfoPanelContent (UI view model, `ui/loupe_view.py`)
+## InfoPanelContent (UI view model, `ui/sidebar.py`)
+
+Shown in the sidebar's Photo section for the large view's photo, or the gallery's current one.
 
 | Field | Source |
 |-------|--------|
@@ -80,7 +82,7 @@ JSON list, most recent first.
 |-----|------|---------|---------|
 | `recent.folders` | JSON | `[]` | See above |
 | `startup.reopen_last` | bool | `false` | Reopen the most recent folder at start (FR-025) |
-| `loupe.info_panel` | bool | `false` | Info panel shown in the large view (FR-023) |
+| `view.sidebar` | bool | `true` | Information sidebar shown (replaced `loupe.info_panel`, the large view's overlay panel) |
 | `view.chrome_hidden` | bool | `false` | Menu bar (Windows/Linux) and status bar hidden (FR-027) |
 
 Full screen is not persisted (a start in full screen is surprising and on macOS opens a new

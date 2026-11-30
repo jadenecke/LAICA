@@ -196,7 +196,12 @@ def test_hide_chrome_with_tab(qtbot, window: MainWindow, sample_folder: Path) ->
     assert QApplication.focusWidget() is lst  # Tab did not move focus
     assert window.store.get_bool("view.chrome_hidden")
     press(qtbot, window, Qt.Key.Key_X)
+    assert not window.toast.isVisible()  # the sidebar shows the counts
+    press(qtbot, window, Qt.Key.Key_I)  # hide the sidebar too: decisions are confirmed by a toast
+    press(qtbot, window, Qt.Key.Key_Right)
+    press(qtbot, window, Qt.Key.Key_X)
     assert window.toast.isVisible() and "Rejected" in window.toast.text()
+    press(qtbot, window, Qt.Key.Key_I)
     # Remembered for the next window.
     from laica.ui.shortcuts import ActionRegistry
 

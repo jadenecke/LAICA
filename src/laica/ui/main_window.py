@@ -1,4 +1,4 @@
-"""Main window: menus, gallery / large-view stack, banner slot, status bar, folder loading."""
+"""Main window: menus, gallery / large-view stack, info sidebar, banner slot, status bar, folder loading."""
 
 from __future__ import annotations
 
@@ -68,14 +68,15 @@ from laica.ui.loupe_view import (
     QUALITY_FULL,
     QUALITY_SCREEN,
     QUALITY_THUMB,
-    InfoPanelContent,
     LoupeView,
+    zoom_percent,
 )
 from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_thread
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcut_reference import ShortcutReference
 from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, G, L, R
+from laica.ui.sidebar import InfoPanelContent, Sidebar
 from laica.ui.toast import Toast
 
 EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE = 0, 1, 2
@@ -83,6 +84,7 @@ META_BATCH = 25  # items per metadata job (one process round trip, one GUI deliv
 FIRST_PAINT_GRACE_MS = 100  # background work waits for the gallery's first paint
 EXPOSURE_CACHE_SIZE = 2000
 DEVELOP_DELAY_MS = 300  # full RAW processing starts this long after the last zoom change
+EXPOSURE_DELAY_MS = 150  # gallery: exposure data for the sidebar once navigation pauses
 
 
 class InfoBanner(QFrame):
@@ -151,7 +153,7 @@ class MainWindow(QMainWindow):
             "meta": self._on_metadata_result,
             "info": self._on_exposure_result,
         }
-        # Exposure data for the information panel: read on demand, kept in memory (H7).
+        # Exposure data for the sidebar: read on demand, kept in memory (H7).
         self.exposure_cache: OrderedDict[str, ExposureInfo] = OrderedDict()
         self.exposure_requests = 0
 
@@ -164,8 +166,12 @@ class MainWindow(QMainWindow):
         self.banner_slot.setContentsMargins(0, 0, 0, 0)
         self.banner_slot.setSpacing(0)
         layout.addLayout(self.banner_slot)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        layout.addLayout(body, 1)
         self.stack = QStackedWidget(central)
-        layout.addWidget(self.stack, 1)
+        body.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
         self.empty_label = QLabel(self.stack)
@@ -200,16 +206,15 @@ class MainWindow(QMainWindow):
         self._raw_dev: RawDeveloper | None = None
         self._loupe_row = 0
 
-        # -- status bar ----------------------------------------------------------------------
-        self.info_label = QLabel("")
-        self.info_label.setObjectName("dim")
-        self.counts_label = QLabel("")
-        self.filter_label = QLabel("")
-        self.statusBar().addWidget(self.info_label, 1)
-        self.statusBar().addPermanentWidget(self.filter_label)
-        self.statusBar().addPermanentWidget(self.counts_label)
-        self.statusBar().addPermanentWidget(self.gallery.size_label)
-        self.statusBar().addPermanentWidget(self.gallery.size_slider)
+        # -- information sidebar (the status bar only carries short messages) ----------------
+        self.sidebar = Sidebar(self.gallery.size_slider)
+        body.addWidget(self.sidebar)
+        self.stack.currentChanged.connect(lambda _page: self.update_sidebar_view())
+        # In the gallery, exposure data for the selected photo is read once navigation pauses.
+        self._exposure_timer = QTimer(self)
+        self._exposure_timer.setSingleShot(True)
+        self._exposure_timer.setInterval(EXPOSURE_DELAY_MS)
+        self._exposure_timer.timeout.connect(self._request_selected_exposure)
 
         self.overlay = ShortcutOverlay(registry, central)
         self.toast = Toast(self.stack)
@@ -238,6 +243,7 @@ class MainWindow(QMainWindow):
         self.set_empty_message(self.welcome_text())
         self._was_maximized = False
         self.set_chrome_hidden(self.store.get_bool("view.chrome_hidden"))
+        self.set_sidebar_visible(self.sidebar_on)
         self._shortcut_reference: ShortcutReference | None = None
         self.stack.currentChanged.connect(lambda _i: self._refresh_reference())
 
@@ -339,7 +345,6 @@ class MainWindow(QMainWindow):
         r.register("loupe.toggle", "Large view on / off", ["Enter", "Space"], [G, L], self.toggle_loupe,
                    group="Large view")
         r.register("loupe.leave", "Back to gallery", ["Escape"], [L], self.close_loupe, group="Large view")
-        r.register("loupe.info", "Photo info on / off", ["I"], [L], self.toggle_info_panel, group="Large view")
         r.register("loupe.next", "Next item (zoom is kept)", ["Right"], [L], lambda: self.loupe_step(+1),
                    group="Large view")
         r.register("loupe.prev", "Previous item", ["Left"], [L], lambda: self.loupe_step(-1), group="Large view")
@@ -358,6 +363,8 @@ class MainWindow(QMainWindow):
                    self.toggle_fullscreen, group="View")
         r.register("view.chrome", "Hide / show menu and status bar" if not IS_MAC else "Hide / show status bar",
                    ["Tab"], [G, L], self.toggle_chrome, group="View")
+        r.register("view.sidebar", "Sidebar (photo info, progress) on / off", ["I"], [G, L], self.toggle_sidebar,
+                   group="View")
 
         self.add_menu_action("File", "file.open")
         self.recent_menu = self.menus["File"].addMenu("Open Recent")
@@ -368,7 +375,7 @@ class MainWindow(QMainWindow):
         self.add_menu_action("File", "file.copy_path")
         self.add_menu_action("View", "loupe.toggle")
         self.add_menu_action("View", "zoom.toggle")
-        self.add_menu_action("View", "loupe.info")
+        self.add_menu_action("View", "view.sidebar")
         self.menus["View"].addSeparator()
         self.add_menu_action("Edit", "edit.undo")
         self.add_menu_action("Edit", "edit.redo")
@@ -653,6 +660,9 @@ class MainWindow(QMainWindow):
                 refreshed.append(item_key)
             self._pending_meta.discard(item_key)
         self.model.refresh(refreshed)
+        shown = self.shown_item()
+        if shown is not None and shown.base_key in refreshed:
+            self.update_photo_info()
         if not self._pending_meta:
             self._on_metadata_pass_done()
 
@@ -686,6 +696,7 @@ class MainWindow(QMainWindow):
             self._resort(SortOrder.CAPTURE_TIME)
         self.after_metadata_pass()
         self.metadata_settled = True
+        self.update_photo_info()
 
     def after_metadata_pass(self) -> None:
         self._maybe_offer_restore()
@@ -833,6 +844,8 @@ class MainWindow(QMainWindow):
             row = min(self._loupe_row, self.proxy.rowCount() - 1)
         if row is not None and row >= 0:
             self.gallery.list.select_row(row)
+        self.update_sidebar_view()
+        self.update_photo_info()
         self.gallery.list.setFocus()
 
     def loupe_step(self, delta: int) -> None:
@@ -896,8 +909,8 @@ class MainWindow(QMainWindow):
         self._last_zoomed = self.loupe.zoomed
         self._prefetch_viewer()
         self._maybe_develop()
-        self.update_info_for(it)
-        self.update_info_panel()
+        self.update_sidebar_view()
+        self.update_photo_info()
 
     def _best_loupe_image(self, key: str) -> tuple[QImage | None, int, bool | None]:
         if self.loupe.zoomed and key in self.full_cache:
@@ -1012,8 +1025,8 @@ class MainWindow(QMainWindow):
             self.store.set_setting("view.chrome_hidden", "true" if hidden else "false")
 
     def _decision_feedback(self, text: str) -> None:
-        """While the status bar (with the counts) is hidden, confirm decisions with a toast."""
-        if self.chrome_hidden and self.session is not None:
+        """While the sidebar (with the counts) is hidden, confirm decisions with a toast."""
+        if self.sidebar.isHidden() and self.session is not None:
             c = self.model.counts()
             self.notify(f"{text}    ✓ {c[Mark.KEEP]}  ✕ {c[Mark.REJECT]}  ○ {c[Mark.NONE]}", 1500)
 
@@ -1116,24 +1129,60 @@ class MainWindow(QMainWindow):
 
         run_in_thread(self.bridge, folder.is_dir, done)
 
-    # -- information panel (US4) ----------------------------------------------------------
+    # -- information sidebar --------------------------------------------------------------
 
     @property
-    def info_panel_on(self) -> bool:
-        return self.store.get_bool("loupe.info_panel")
+    def sidebar_on(self) -> bool:
+        return self.store.get_bool("view.sidebar")
 
-    def toggle_info_panel(self) -> None:
-        self.store.set_setting("loupe.info_panel", "false" if self.info_panel_on else "true")
-        self.update_info_panel()
+    def toggle_sidebar(self) -> None:
+        self.set_sidebar_visible(self.sidebar.isHidden())
 
-    def update_info_panel(self) -> None:
-        """Rebuild the panel for the shown photo; ask for exposure data it does not have yet."""
-        key = self.loupe.key
-        it = self.model.item(key) if key else None
-        if it is None or not self.info_panel_on or self.stack.currentIndex() != LOUPE_PAGE:
-            self.loupe.set_info(None)
+    def set_sidebar_visible(self, visible: bool) -> None:
+        self.sidebar.setVisible(visible)
+        if visible != self.sidebar_on and not self.store.read_only:
+            self.store.set_setting("view.sidebar", "true" if visible else "false")
+        if visible:
+            self.update_sidebar()
+
+    def update_sidebar(self) -> None:
+        self.update_counts()
+        self.update_filter_label()
+        self.update_sidebar_view()
+        self.update_photo_info()
+
+    def shown_item(self) -> Item | None:
+        """The photo the sidebar describes: the large view's photo, or the gallery's current one."""
+        page = self.stack.currentIndex()
+        key = self.loupe.key if page == LOUPE_PAGE else self.gallery.list.current_key() if page == GALLERY_PAGE else None
+        return self.model.item(key) if key else None
+
+    def update_sidebar_view(self) -> None:
+        page = self.stack.currentIndex()
+        if page == LOUPE_PAGE:
+            level = "Fit" if self.loupe.state.scale is None else zoom_percent(self.loupe.state.scale)
+            self.sidebar.set_view(f"Large view · {level}", gallery=False)
+        elif page == GALLERY_PAGE:
+            self.sidebar.set_view(f"Gallery · {self.proxy.rowCount()} shown", gallery=True)
+        else:
+            self.sidebar.set_view("", gallery=True)
+
+    def update_photo_info(self) -> None:
+        """Rebuild the photo section; ask for exposure data it does not have yet.
+
+        Exposure data is never read during a folder load (perf P4): in the gallery it is requested
+        once the metadata pass has settled and navigation has paused.
+        """
+        it = self.shown_item()
+        if it is None:
+            self.sidebar.set_photo(None)
             return
-        self._request_exposure([key, *self._neighbour_keys(1)])  # type: ignore[list-item]
+        if self.sidebar.isHidden():
+            return
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self._request_exposure([it.base_key, *self._neighbour_keys(1)])
+        elif self.metadata_settled and it.base_key not in self.exposure_cache:
+            self._exposure_timer.start()
         exposure = self.exposure_cache.get(it.base_key)
         loading = "…"
         f = format_exposure(exposure) if exposure is not None else dict.fromkeys(
@@ -1145,7 +1194,7 @@ class MainWindow(QMainWindow):
         position = f"{row + 1} of {self.proxy.rowCount()}" if row is not None else "—"
         mark = {Mark.KEEP: "Keep", Mark.REJECT: "Reject"}.get(it.mark, "—")
         rating = "★" * it.rating + "☆" * (5 - it.rating) if it.rating else "—"
-        self.loupe.set_info(InfoPanelContent((
+        self.sidebar.set_photo(InfoPanelContent((
             ("File", " + ".join(fl.name for fl in it.image_files)),
             ("Captured", when),
             ("Camera", f["camera"]),
@@ -1159,6 +1208,13 @@ class MainWindow(QMainWindow):
             ("Mark", mark),
             ("Rating", rating),
         )))
+
+    def _request_selected_exposure(self) -> None:
+        if self._shut_down or not self.metadata_settled or self.stack.currentIndex() != GALLERY_PAGE:
+            return
+        key = self.gallery.list.current_key()
+        if key is not None:
+            self._request_exposure([key])
 
     def _request_exposure(self, keys: list[str]) -> None:
         if self.session is None:
@@ -1186,8 +1242,9 @@ class MainWindow(QMainWindow):
         self.exposure_cache.move_to_end(item_key)
         while len(self.exposure_cache) > EXPOSURE_CACHE_SIZE:
             self.exposure_cache.popitem(last=False)
-        if item_key == self.loupe.key:
-            self.update_info_panel()
+        it = self.shown_item()
+        if it is not None and it.base_key == item_key:
+            self.update_photo_info()
 
     # -- zoom ----------------------------------------------------------------------------
 
@@ -1200,6 +1257,7 @@ class MainWindow(QMainWindow):
     def _on_loupe_zoom_changed(self) -> None:
         """Keys, wheel and gestures: switch sources when entering or leaving zoom at once; full
         RAW processing only once zooming pauses."""
+        self.update_sidebar_view()
         if self.loupe.zoomed != self._last_zoomed:
             self._last_zoomed = self.loupe.zoomed
             self._after_zoom()
@@ -1304,7 +1362,8 @@ class MainWindow(QMainWindow):
             if row is not None:
                 self._loupe_row = row
             self._prefetch_viewer()
-            self.update_info_panel()
+            self.update_sidebar_view()
+            self.update_photo_info()
             return
         row = self.proxy.row_of(current) if current else None
         if row is None and self.proxy.rowCount():
@@ -1314,6 +1373,7 @@ class MainWindow(QMainWindow):
         self._on_visible_changed()
 
     def update_filter_label(self) -> None:
+        """The active filter, in the sidebar (FR-019)."""
         parts = []
         names = {Mark.KEEP: "Kept", Mark.REJECT: "Rejected", Mark.NONE: "Unmarked"}
         if self.proxy.mark_filter is not None:
@@ -1321,9 +1381,10 @@ class MainWindow(QMainWindow):
         if self.proxy.min_rating:
             parts.append(f"≥ {self.proxy.min_rating}★")
         if parts:
-            self.filter_label.setText(f"Filter: {' · '.join(parts)}  ({self.proxy.rowCount()} shown, Esc clears)")
+            self.sidebar.set_filter(f"{' · '.join(parts)}\n{self.proxy.rowCount()} shown · Esc clears")
         else:
-            self.filter_label.setText("")
+            self.sidebar.set_filter(None)
+        self.update_sidebar_view()
 
     def toggle_auto_advance(self) -> None:
         value = not self.store.get_bool("auto_advance")
@@ -1374,8 +1435,8 @@ class MainWindow(QMainWindow):
         self.on_decisions_changed(change)
 
     def on_decisions_changed(self, change: DecisionChange) -> None:
+        self.update_photo_info()
         if self.stack.currentIndex() == LOUPE_PAGE:
-            self.update_info_panel()
             self.loupe.update()
 
     # -- finalize (US5) ------------------------------------------------------------------
@@ -1594,39 +1655,24 @@ class MainWindow(QMainWindow):
 
     def _on_current_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
         self._save_view_timer.start()
-        self.update_info()
+        if self.stack.currentIndex() != LOUPE_PAGE:
+            self.update_photo_info()
 
     def current_item(self) -> Item | None:
         key = self.gallery.list.current_key()
         return self.model.item(key) if key else None
 
-    def update_info(self) -> None:
-        self.update_info_for(self.current_item())
-
-    def update_info_for(self, it: Item | None) -> None:
-        if it is None:
-            self.info_label.setText("")
-            return
-        when = it.capture_time.strftime("%Y-%m-%d %H:%M:%S") if it.capture_time else ""
-        if it.capture_time_is_fallback and when:
-            when += " (file date)"
-        names = " + ".join(f.name for f in it.image_files)
-        self.info_label.setText(f"{names}   {when}")
-
     def update_counts(self) -> None:
-        """Kept / rejected / unmarked counts (FR-020)."""
+        """Folder, kept / rejected / unmarked / rated counts and progress (FR-020), in the sidebar."""
         if self.session is None:
-            self.counts_label.setText("")
+            self.sidebar.set_folder(None)
+            self.sidebar.set_counts(0, 0, 0, 0)
             return
+        folder = self.session.folder_path
+        self.sidebar.set_folder(folder.name, str(folder), len(self.model.items))
         c = self.model.counts()
-        self.counts_label.setText(
-            f"<span style='color:#3ecf8e'>✓ {c[Mark.KEEP]}</span>&nbsp;&nbsp;"
-            f"<span style='color:#ff5c5c'>✕ {c[Mark.REJECT]}</span>&nbsp;&nbsp;"
-            f"○ {c[Mark.NONE]}"
-        )
-        self.counts_label.setToolTip(
-            f"Kept {c[Mark.KEEP]} · Rejected {c[Mark.REJECT]} · Unmarked {c[Mark.NONE]}"
-        )
+        rated = sum(1 for it in self.model.items if it.rating)
+        self.sidebar.set_counts(c[Mark.KEEP], c[Mark.REJECT], c[Mark.NONE], rated)
 
     def _save_view_state(self) -> None:
         if self.session is None or self._shut_down:

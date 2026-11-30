@@ -41,6 +41,13 @@ class GalleryDelegate(QStyledItemDelegate):
     def set_thumb_size(self, size: int) -> None:
         self.thumb_size = size
 
+    def content_rect(self, cell: QRect) -> QRect:
+        """The thumbnail's cell, centred in a grid cell that may be wider (centred gallery)."""
+        w = self.cell_size().width()
+        if cell.width() <= w:
+            return QRect(cell)
+        return QRect(cell.x() + (cell.width() - w) // 2, cell.y(), w, cell.height())
+
     def seed(self, key: str, source: QImage, display: QImage) -> None:
         """Use a display-size image prepared on a worker thread (keeps painting cheap)."""
         if display.isNull():
@@ -68,7 +75,7 @@ class GalleryDelegate(QStyledItemDelegate):
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        cell = option.rect  # type: ignore[attr-defined]
+        cell = self.content_rect(option.rect)  # type: ignore[attr-defined]
         selected = bool(option.state & QStyle.StateFlag.State_Selected)  # type: ignore[attr-defined]
         current = bool(option.state & QStyle.StateFlag.State_HasFocus)  # type: ignore[attr-defined]
 

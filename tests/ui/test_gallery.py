@@ -65,7 +65,9 @@ def test_slider_resizes(qtbot, window: MainWindow, sample_folder: Path) -> None:
     open_and_wait(qtbot, window, sample_folder)
     window.gallery.size_slider.setValue(320)
     assert window.gallery.thumb_size == 320
-    assert window.gallery.list.gridSize().width() == window.gallery.delegate.cell_size().width()
+    # Columns are spread over the width (centred grid): each grid cell is at least one thumbnail cell.
+    grid, cell = window.gallery.list.gridSize(), window.gallery.delegate.cell_size()
+    assert grid.height() == cell.height() and cell.width() <= grid.width() < 2 * cell.width()
 
 
 def test_navigation_keys(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001

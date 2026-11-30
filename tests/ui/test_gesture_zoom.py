@@ -29,7 +29,7 @@ def _folder(tmp_path: Path, n: int = 3) -> Path:
 @pytest.fixture
 def loupe(qtbot, window: MainWindow, tmp_path: Path) -> LoupeView:  # noqa: ANN001
     open_and_wait(qtbot, window, _folder(tmp_path))
-    window.resize(1200, 800)
+    window.resize(1200 + window.sidebar.width(), 800)  # large view ≈ 1200 px wide beside the sidebar
     window.gallery.list.select_row(0)
     window.open_loupe()
     qtbot.waitUntil(lambda: window.loupe.image is not None, timeout=5000)

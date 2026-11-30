@@ -99,8 +99,9 @@ SETTING_DEFAULTS: dict[str, str] = {
     # Feature 002 (data-model.md, Preferences)
     "recent.folders": "[]",
     "startup.reopen_last": "false",
-    "loupe.info_panel": "false",
     "view.chrome_hidden": "false",
+    # Information sidebar
+    "view.sidebar": "true",
 }
 
 RATING_MIN = 0

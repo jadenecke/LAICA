@@ -52,7 +52,7 @@ CONTRACT = [
     *[(ctx, "Shift+F1", "help.quick_start") for ctx in (G, L, F, R)],
     (G, "N", "nav.next_unmarked"), (L, "N", "nav.next_unmarked"),
     (G, "Shift+N", "nav.prev_unmarked"), (L, "Shift+N", "nav.prev_unmarked"),
-    (L, "I", "loupe.info"),
+    (G, "I", "view.sidebar"), (L, "I", "view.sidebar"),
     (G, "Mod+Shift+O", "file.open_recent"), (L, "Mod+Shift+O", "file.open_recent"),
     (G, "F", "view.fullscreen"), (L, "F", "view.fullscreen"),
     (G, "Tab", "view.chrome"), (L, "Tab", "view.chrome"),

@@ -33,6 +33,10 @@ python -m laica                      # then Ctrl/⌘+O, or drop a folder on the 
 python -m laica /path/to/shoot
 ```
 
+The sidebar on the right shows the folder, your progress (kept, rejected, unmarked, rated), the
+active filter, and the selected photo's file, capture time, camera, lens and exposure. Press `I`
+to hide or show it.
+
 Press `?` for a quick sheet of all keyboard shortcuts, or **Help ▸ Keyboard Shortcuts**
 (Ctrl/⌘+/) for a searchable list that can stay open while you work. **Help ▸ Quick Start**
 (Shift+F1) walks through a culling pass. The most important keys:
@@ -44,7 +48,7 @@ Press `?` for a quick sheet of all keyboard shortcuts, or **Help ▸ Keyboard Sh
 | Next / previous unmarked photo | N / Shift+N |
 | Large view on / off | Enter or Space (Esc to leave) |
 | Zoom fit ↔ 100 %, zoom steps (fit, 50, 75, 100, 200 %) | Z, + / − (in the large view) |
-| Photo info (camera, lens, exposure) | I (in the large view) |
+| Sidebar on / off (folder, progress, filter, photo info) | I |
 | Undo / Redo | Ctrl/⌘+Z, Ctrl/⌘+Shift+Z |
 | Filter by mark / minimum rating | Ctrl/⌘+0…3, Shift+1…5 (Esc clears) |
 | Full screen / hide menu and status bar | F (also F11, or Ctrl+⌘+F on macOS) / Tab |

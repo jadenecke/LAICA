@@ -58,8 +58,9 @@ file. {key:edit.undo} undoes any decision.</p>
 <h3>4. Look closer</h3>
 <p>{key:loupe.toggle} opens the large view. Turn the mouse wheel or pinch on the trackpad to
 zoom where the pointer is (up to 200 %); swipe with two fingers or drag to move around.
-{key:zoom.toggle} switches between fit and 100 %. {key:loupe.info} shows the camera, lens and
-exposure. {key:loupe.leave} goes back to the gallery.</p>
+{key:zoom.toggle} switches between fit and 100 %. The sidebar on the right shows the camera,
+lens and exposure of the selected photo and your progress; {key:view.sidebar} hides or shows it.
+{key:loupe.leave} goes back to the gallery.</p>
 
 <h3>5. Finish</h3>
 <p>{key:cull.finalize} opens the overview of everything that will go to the trash. You can

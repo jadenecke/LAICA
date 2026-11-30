@@ -34,6 +34,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 - `core/zoom.py`: the large view's zoom is a float (`ViewerState.scale`, `None` = fit, max 200 %);
   keys step through `ZOOM_STOPS`. `core/navigation.py` (next unmarked), `core/recent.py`.
 - `platform/reveal.py`: show a file in Finder / Explorer / the freedesktop file manager.
+- `ui/sidebar.py`: the information sidebar (folder, progress, filter, photo info, view, thumbnail
+  size). The status bar only carries short `notify()` messages.
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.
@@ -52,8 +54,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 - Garbage collection runs on the GUI thread only (`ui/gc_guard.py`, installed in `create_app`);
   collecting on worker threads crashed PySide now and then.
 - User feedback goes through `MainWindow.notify()` (status bar, or a toast while it is hidden).
-- Exposure data for the info panel is read on demand (`decode_pool.exposure_task`), never during
-  a folder load (perf P4).
+- Exposure data for the sidebar is read on demand (`decode_pool.exposure_task`), never during
+  a folder load (in the gallery only after `metadata_settled`, debounced) (perf P4).
 - Worker results reach the GUI through `GuiBridge` (time-boxed draining). Never block the GUI
   thread with I/O or decoding.
 - Per-item Python work during a folder load (parsing, decoding, image conversion) belongs in
