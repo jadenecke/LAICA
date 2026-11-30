@@ -33,8 +33,8 @@ from typing import Any, TypeVar
 from PIL import Image
 
 from laica.core.fingerprint import fingerprint
-from laica.core.metadata import read_metadata
-from laica.core.models import Fingerprint, Item, ItemMetadata, PreviewState
+from laica.core.metadata import read_exposure, read_metadata
+from laica.core.models import ExposureInfo, Fingerprint, Item, ItemMetadata, PreviewState
 from laica.imaging.previews import PreviewFailure, load_preview
 from laica.imaging.thumbnail_cache import THUMB_EDGE, ThumbnailCache
 
@@ -117,6 +117,11 @@ def metadata_batch_task(
 ) -> list[tuple[str, tuple[ItemMetadata, Fingerprint]]]:
     """``metadata_task`` for several items in one round trip (fewer, larger messages)."""
     return [(it.base_key, metadata_task(it, folder)) for it in items]
+
+
+def exposure_task(item: Item, folder: Path) -> ExposureInfo:
+    """Lens and exposure data for the large view's information panel (feature 002 US4)."""
+    return read_exposure(item, folder)
 
 
 def _init_worker() -> None:

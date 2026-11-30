@@ -37,6 +37,7 @@ Read on demand for the information panel; not stored.
 
 | Field | Type | Source tag (research H7) |
 |-------|------|--------------------------|
+| `camera` | `str \| None` | Make 0x010F + Model 0x0110 (feature 001 does not store them, so they are read here too) |
 | `lens` | `str \| None` | LensModel 0xA434, fallback maker-note lens name |
 | `focal_length_mm` | `float \| None` | FocalLength 0x920A |
 | `f_number` | `float \| None` | FNumber 0x829D |
@@ -55,7 +56,7 @@ Read on demand for the information panel; not stored.
 |-------|--------|
 | File name | primary file name of the item (`IMG_0001.CR3 + JPG` for pairs) |
 | Capture time | `ItemMetadata.capture_time` (marked "file time" when `is_fallback`) |
-| Camera | `ItemMetadata.make` + `model` |
+| Camera | `ExposureInfo.camera` |
 | Lens, focal length, aperture, shutter, ISO, exposure bias | `ExposureInfo` (shows "…" while loading) |
 | Position | "n of m" in the current filtered, sorted order |
 | Mark, rating | current decision |

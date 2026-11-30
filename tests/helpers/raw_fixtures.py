@@ -118,6 +118,17 @@ class ExifInfo:
     model: str = "Synthetic One"
     serial: str | None = "SN123456"
     orientation: int = 1
+    # Exposure data (feature 002 US4); None = tag not written. Rationals are (num, den).
+    lens: str | None = None
+    focal_length: tuple[int, int] | None = None
+    f_number: tuple[int, int] | None = None
+    exposure_time: tuple[int, int] | None = None
+    iso: int | None = None
+    exposure_bias: tuple[int, int] | None = None
+
+
+EXPOSURE = ExifInfo(lens="LAICA 50mm F1.8", focal_length=(50, 1), f_number=(28, 10),
+                    exposure_time=(1, 250), iso=400, exposure_bias=(2, 3))
 
 
 def _exif_ifd_entries(info: ExifInfo) -> list[_Entry]:
@@ -130,6 +141,18 @@ def _exif_ifd_entries(info: ExifInfo) -> list[_Entry]:
     if info.serial is not None:
         entries.append(_Entry(42033, ASCII, info.serial))  # BodySerialNumber
     entries.append(_Entry(36864, UNDEFINED, b"0231"))  # ExifVersion
+    if info.lens is not None:
+        entries.append(_Entry(0xA434, ASCII, info.lens))  # LensModel
+    if info.focal_length is not None:
+        entries.append(_Entry(0x920A, RATIONAL, (info.focal_length,)))
+    if info.f_number is not None:
+        entries.append(_Entry(0x829D, RATIONAL, (info.f_number,)))
+    if info.exposure_time is not None:
+        entries.append(_Entry(0x829A, RATIONAL, (info.exposure_time,)))
+    if info.iso is not None:
+        entries.append(_Entry(0x8827, SHORT, (info.iso,)))
+    if info.exposure_bias is not None:
+        entries.append(_Entry(0x9204, SRATIONAL, (info.exposure_bias,)))
     return entries
 
 
@@ -153,6 +176,16 @@ def jpeg_bytes(width: int, height: int, color: tuple[int, int, int] = (90, 140, 
             sub[37521] = exif.subsec
         if exif.serial is not None:
             sub[42033] = exif.serial
+        from PIL.TiffImagePlugin import IFDRational
+
+        if exif.lens is not None:
+            sub[0xA434] = exif.lens
+        for tag, value in ((0x920A, exif.focal_length), (0x829D, exif.f_number),
+                           (0x829A, exif.exposure_time), (0x9204, exif.exposure_bias)):
+            if value is not None:
+                sub[tag] = IFDRational(*value)
+        if exif.iso is not None:
+            sub[0x8827] = exif.iso
         kwargs["exif"] = ex.tobytes()
     rgb.save(out, "JPEG", **kwargs)
     return out.getvalue()

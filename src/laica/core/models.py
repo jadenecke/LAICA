@@ -289,6 +289,22 @@ class ItemMetadata:
 
 
 @dataclass(frozen=True)
+class ExposureInfo:
+    """Exposure data for the large view's information panel (feature 002 US4, data-model.md).
+
+    Read on demand for the shown photo, never during folder load, and not stored.
+    """
+
+    camera: str | None = None  # make + model (model alone if it already names the make)
+    lens: str | None = None
+    focal_length_mm: float | None = None
+    f_number: float | None = None
+    exposure_time_s: float | None = None
+    iso: int | None = None
+    exposure_bias_ev: float | None = None
+
+
+@dataclass(frozen=True)
 class Fingerprint:
     value: str
     is_fallback: bool

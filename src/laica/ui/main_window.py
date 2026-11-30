@@ -24,9 +24,11 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core.history import DecisionHistory, mark_change, rating_change
+from laica.core.metadata import format_exposure
 from laica.core.models import (
     DecisionChange,
     DevelopState,
+    ExposureInfo,
     Fingerprint,
     FolderSession,
     Item,
@@ -42,6 +44,7 @@ from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
 from laica.imaging.decode_pool import (
     ThumbnailResult,
+    exposure_task,
     metadata_batch_task,
     shared_pool,
     thumbnail_task,
@@ -60,6 +63,7 @@ from laica.ui.loupe_view import (
     QUALITY_FULL,
     QUALITY_SCREEN,
     QUALITY_THUMB,
+    InfoPanelContent,
     LoupeView,
 )
 from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_thread
@@ -72,6 +76,7 @@ from laica.ui.toast import Toast
 EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE = 0, 1, 2
 META_BATCH = 25  # items per metadata job (one process round trip, one GUI delivery)
 FIRST_PAINT_GRACE_MS = 100  # background work waits for the gallery's first paint
+EXPOSURE_CACHE_SIZE = 2000
 DEVELOP_DELAY_MS = 300  # full RAW processing starts this long after the last zoom change
 
 
@@ -139,7 +144,11 @@ class MainWindow(QMainWindow):
         self._result_handlers: dict[str, Callable[[Hashable, Any], None]] = {
             "preview": self._on_preview_result,
             "meta": self._on_metadata_result,
+            "info": self._on_exposure_result,
         }
+        # Exposure data for the information panel: read on demand, kept in memory (H7).
+        self.exposure_cache: OrderedDict[str, ExposureInfo] = OrderedDict()
+        self.exposure_requests = 0
 
         # -- layout ------------------------------------------------------------------------
         central = QWidget(self)
@@ -317,6 +326,7 @@ class MainWindow(QMainWindow):
         r.register("loupe.toggle", "Large view on / off", ["Enter", "Space"], [G, L], self.toggle_loupe,
                    group="Large view")
         r.register("loupe.leave", "Back to gallery", ["Escape"], [L], self.close_loupe, group="Large view")
+        r.register("loupe.info", "Photo info on / off", ["I"], [L], self.toggle_info_panel, group="Large view")
         r.register("loupe.next", "Next item (zoom is kept)", ["Right"], [L], lambda: self.loupe_step(+1),
                    group="Large view")
         r.register("loupe.prev", "Previous item", ["Left"], [L], lambda: self.loupe_step(-1), group="Large view")
@@ -335,6 +345,7 @@ class MainWindow(QMainWindow):
         self.add_menu_action("File", "file.open")
         self.add_menu_action("View", "loupe.toggle")
         self.add_menu_action("View", "zoom.toggle")
+        self.add_menu_action("View", "loupe.info")
         self.menus["View"].addSeparator()
         self.add_menu_action("Edit", "edit.undo")
         self.add_menu_action("Edit", "edit.redo")
@@ -508,6 +519,7 @@ class MainWindow(QMainWindow):
         self._close_restore_banner()
         self.setWindowTitle(f"{session.folder_path.name} — LAICA")
         self.model.thumbs.clear()
+        self.exposure_cache.clear()
         self.screen_cache.clear()
         self.full_cache.clear()
         self._cancel_develop()
@@ -857,6 +869,7 @@ class MainWindow(QMainWindow):
         self._prefetch_viewer()
         self._maybe_develop()
         self.update_info_for(it)
+        self.update_info_panel()
 
     def _best_loupe_image(self, key: str) -> tuple[QImage | None, int, bool | None]:
         if self.loupe.zoomed and key in self.full_cache:
@@ -941,6 +954,79 @@ class MainWindow(QMainWindow):
         self.screen_cache.put(key, (img, is_full))
         if key == self.loupe.key:
             self.loupe.offer_image(key, img, QUALITY_SCREEN)
+
+    # -- information panel (US4) ----------------------------------------------------------
+
+    @property
+    def info_panel_on(self) -> bool:
+        return self.store.get_bool("loupe.info_panel")
+
+    def toggle_info_panel(self) -> None:
+        self.store.set_setting("loupe.info_panel", "false" if self.info_panel_on else "true")
+        self.update_info_panel()
+
+    def update_info_panel(self) -> None:
+        """Rebuild the panel for the shown photo; ask for exposure data it does not have yet."""
+        key = self.loupe.key
+        it = self.model.item(key) if key else None
+        if it is None or not self.info_panel_on or self.stack.currentIndex() != LOUPE_PAGE:
+            self.loupe.set_info(None)
+            return
+        self._request_exposure([key, *self._neighbour_keys(1)])  # type: ignore[list-item]
+        exposure = self.exposure_cache.get(it.base_key)
+        loading = "…"
+        f = format_exposure(exposure) if exposure is not None else dict.fromkeys(
+            ("camera", "lens", "focal_length", "aperture", "shutter", "iso", "bias"), loading)
+        when = it.capture_time.strftime("%Y-%m-%d %H:%M:%S") if it.capture_time else "—"
+        if it.capture_time_is_fallback and it.capture_time:
+            when += " (file time)"
+        row = self.proxy.row_of(it.base_key)
+        position = f"{row + 1} of {self.proxy.rowCount()}" if row is not None else "—"
+        mark = {Mark.KEEP: "Keep", Mark.REJECT: "Reject"}.get(it.mark, "—")
+        rating = "★" * it.rating + "☆" * (5 - it.rating) if it.rating else "—"
+        self.loupe.set_info(InfoPanelContent((
+            ("File", " + ".join(fl.name for fl in it.image_files)),
+            ("Captured", when),
+            ("Camera", f["camera"]),
+            ("Lens", f["lens"]),
+            ("Focal length", f["focal_length"]),
+            ("Aperture", f["aperture"]),
+            ("Shutter", f["shutter"]),
+            ("ISO", f["iso"]),
+            ("Exposure", f["bias"]),
+            ("Position", position),
+            ("Mark", mark),
+            ("Rating", rating),
+        )))
+
+    def _request_exposure(self, keys: list[str]) -> None:
+        if self.session is None:
+            return
+        folder, gen = self.session.folder_path, self._generation
+        for i, key in enumerate(keys):
+            it = self.model.item(key)
+            if it is None or it.missing or key in self.exposure_cache:
+                continue
+            self.exposure_requests += 1
+            prio = Priority.VIEWER_CURRENT if i == 0 else Priority.VIEWER_NEIGHBOUR
+            self.jobs.submit(("info", key), prio,
+                             lambda it=it: (gen, self.decode_pool.run(exposure_task, it, folder)))
+
+    def _on_exposure_result(self, key: Hashable, result: Any) -> None:
+        assert isinstance(key, tuple)
+        item_key = str(key[1])
+        if isinstance(result, Exception):
+            info = ExposureInfo()
+        else:
+            gen, info = result
+            if gen != self._generation:
+                return
+        self.exposure_cache[item_key] = info
+        self.exposure_cache.move_to_end(item_key)
+        while len(self.exposure_cache) > EXPOSURE_CACHE_SIZE:
+            self.exposure_cache.popitem(last=False)
+        if item_key == self.loupe.key:
+            self.update_info_panel()
 
     # -- zoom ----------------------------------------------------------------------------
 
@@ -1054,6 +1140,7 @@ class MainWindow(QMainWindow):
             if row is not None:
                 self._loupe_row = row
             self._prefetch_viewer()
+            self.update_info_panel()
             return
         row = self.proxy.row_of(current) if current else None
         if row is None and self.proxy.rowCount():
@@ -1124,6 +1211,7 @@ class MainWindow(QMainWindow):
 
     def on_decisions_changed(self, change: DecisionChange) -> None:
         if self.stack.currentIndex() == LOUPE_PAGE:
+            self.update_info_panel()
             self.loupe.update()
 
     # -- finalize (US5) ------------------------------------------------------------------

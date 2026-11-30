@@ -11,7 +11,7 @@ research H5). While zooming, frames are painted with fast scaling and one smooth
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -62,6 +62,16 @@ def zoom_percent(scale: float) -> str:
     return f"{scale * 100:.0f}%"
 
 
+@dataclass(frozen=True)
+class InfoPanelContent:
+    """What the information panel shows (feature 002 US4, data-model.md InfoPanelContent)."""
+
+    rows: tuple[tuple[str, str], ...]
+
+    def value(self, label: str) -> str:
+        return next(v for k, v in self.rows if k == label)
+
+
 class LoupeView(QWidget):
     zoom_changed = Signal()  # scale or position changed by the user (not by switching photos)
 
@@ -76,6 +86,7 @@ class LoupeView(QWidget):
         self.state = ViewerState()
         self.full_preview_known = False  # a full-size preview was loaded for this item
         self.message: str | None = None
+        self.info: InfoPanelContent | None = None  # information panel (None = hidden)
         self._drag_from: QPointF | None = None
         self._spinner_phase = 0
         self._spinner = QTimer(self)
@@ -125,6 +136,11 @@ class LoupeView(QWidget):
         self._update_spinner()
         self.update()
         return True
+
+    def set_info(self, info: InfoPanelContent | None) -> None:
+        if info != self.info:
+            self.info = info
+            self.update()
 
     def set_message(self, text: str | None) -> None:
         self.message = text
@@ -363,7 +379,9 @@ class LoupeView(QWidget):
         # Name and zoom, bottom-left.
         level = "Fit" if self.state.scale is None else zoom_percent(self.state.scale)
         label = f"{it.display_name}   {level}"
-        self._note(p, QPointF(14, self.height() - 44), label, theme.TEXT)
+        name_rect = self._note(p, QPointF(14, self.height() - 44), label, theme.TEXT)
+        if self.info is not None:
+            self._paint_info(p, name_rect.top() - 8)
         if self.zoom_label_visible:  # large percentage while zooming (FR-015)
             p.save()
             p.setFont(theme.resized_font(p.font(), 4))
@@ -398,6 +416,32 @@ class LoupeView(QWidget):
                 p.setBrush(QColor(255, 255, 255, 60))
                 p.drawRect(QRectF(mini.x() + max(0, vx) * mini.width(), mini.y() + max(0, vy) * mini.height(),
                                   min(1, vw / rect.width()) * mini.width(), min(1, vh / rect.height()) * mini.height()))
+
+    def _paint_info(self, p: QPainter, bottom: float) -> None:
+        """The information panel, bottom-left above the name, clear of the photo's centre."""
+        assert self.info is not None
+        p.save()
+        p.setFont(theme.resized_font(p.font(), 0))
+        fm = p.fontMetrics()
+        line = fm.height() + 3
+        label_w = max(fm.horizontalAdvance(k) for k, _ in self.info.rows) + 14
+        value_w = max(fm.horizontalAdvance(v) for _, v in self.info.rows)
+        w = min(label_w + value_w + 34, max(160.0, self.width() * 0.4))
+        h = line * len(self.info.rows) + 16
+        box = QRectF(14, bottom - h, w, h)
+        path = QPainterPath()
+        path.addRoundedRect(box, 8, 8)
+        p.fillPath(path, QColor(0, 0, 0, 160))
+        y = box.top() + 8
+        for k, v in self.info.rows:
+            p.setPen(QColor(theme.TEXT_DIM))
+            p.drawText(QRectF(box.left() + 12, y, label_w, line), Qt.AlignmentFlag.AlignVCenter, k)
+            p.setPen(QColor(theme.TEXT))
+            p.drawText(QRectF(box.left() + 12 + label_w, y, box.width() - label_w - 24, line),
+                       Qt.AlignmentFlag.AlignVCenter,
+                       fm.elidedText(v, Qt.TextElideMode.ElideRight, int(box.width() - label_w - 24)))
+            y += line
+        p.restore()
 
     # -- spinner -------------------------------------------------------------------------
 

@@ -147,18 +147,18 @@ photos, restart (spec US4).
 
 ### Tests for User Story 4
 
-- [ ] T035 [P] [US4] Extend tests/helpers/raw_fixtures.py so synthetic JPEG, DNG, CR3 and RAF fixtures can carry LensModel, FocalLength, FNumber, ExposureTime, ISO and ExposureBiasValue
-- [ ] T036 [P] [US4] Write tests in tests/unit/test_exposure.py: `read_exposure` returns every field for JPEG, DNG, CR3 and RAF fixtures and `None` fields for files without them, never raises on a corrupt file (data-model.md ExposureInfo.lens, ExposureInfo.focal_length_mm, ExposureInfo.f_number, ExposureInfo.exposure_time_s, ExposureInfo.iso, ExposureInfo.exposure_bias_ev); `format_exposure` gives `1/250 s`, `0.6 s`, `2.5"`, `f/2.8`, `50 mm`, `ISO 400`, `+0.7 EV` and "—" for missing values
-- [ ] T037 [P] [US4] Write tests in tests/ui/test_info_panel.py: I toggles the panel; it shows the item's values (with "…" until exposure data arrives), "n of m" within the filter, mark and rating; it follows → / ←; the state survives a new window on the same store (FR-023); no exposure read happens during folder load
+- [X] T035 [P] [US4] Extend tests/helpers/raw_fixtures.py so synthetic JPEG, DNG, CR3 and RAF fixtures can carry LensModel, FocalLength, FNumber, ExposureTime, ISO and ExposureBiasValue
+- [X] T036 [P] [US4] Write tests in tests/unit/test_exposure.py: `read_exposure` returns every field for JPEG, DNG, CR3 and RAF fixtures and `None` fields for files without them, never raises on a corrupt file (data-model.md ExposureInfo.lens, ExposureInfo.focal_length_mm, ExposureInfo.f_number, ExposureInfo.exposure_time_s, ExposureInfo.iso, ExposureInfo.exposure_bias_ev); `format_exposure` gives `1/250 s`, `0.6 s`, `2.5"`, `f/2.8`, `50 mm`, `ISO 400`, `+0.7 EV` and "—" for missing values
+- [X] T037 [P] [US4] Write tests in tests/ui/test_info_panel.py: I toggles the panel; it shows the item's values (with "…" until exposure data arrives), "n of m" within the filter, mark and rating; it follows → / ←; the state survives a new window on the same store (FR-023); no exposure read happens during folder load
 
 ### Implementation for User Story 4
 
-- [ ] T038 [P] [US4] Add `ExposureInfo` to src/laica/core/models.py (data-model.md ExposureInfo.lens, ExposureInfo.focal_length_mm, ExposureInfo.f_number, ExposureInfo.exposure_time_s, ExposureInfo.iso, ExposureInfo.exposure_bias_ev)
-- [ ] T039 [US4] Implement `read_exposure(item, folder)` and `format_exposure(info)` in src/laica/core/metadata.py reusing the existing exifread, CR3 CMT-box and RAF readers (research H7)
-- [ ] T040 [US4] Add `exposure_task(item, folder)` to src/laica/imaging/decode_pool.py
-- [ ] T041 [US4] Request exposure data in src/laica/ui/main_window.py: an `info` job kind on the `JobScheduler` for the shown item and its ±1 neighbours (only while the panel is on), results in an in-memory LRU of 2,000 entries, delivered through `GuiBridge` (research H7)
-- [ ] T042 [US4] Paint the info panel in src/laica/ui/loupe_view.py (bottom-left, semi-transparent, not over the centre) from an `InfoPanelContent` view model (data-model.md InfoPanelContent); register `loupe.info` (I, L) in src/laica/ui/main_window.py, add it to the View menu, persist `loupe.info_panel` (data-model.md Preferences)
-- [ ] T043 [US4] Add the US4 row to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T036, T037 until green
+- [X] T038 [P] [US4] Add `ExposureInfo` to src/laica/core/models.py (data-model.md ExposureInfo.lens, ExposureInfo.focal_length_mm, ExposureInfo.f_number, ExposureInfo.exposure_time_s, ExposureInfo.iso, ExposureInfo.exposure_bias_ev)
+- [X] T039 [US4] Implement `read_exposure(item, folder)` and `format_exposure(info)` in src/laica/core/metadata.py reusing the existing exifread, CR3 CMT-box and RAF readers (research H7)
+- [X] T040 [US4] Add `exposure_task(item, folder)` to src/laica/imaging/decode_pool.py
+- [X] T041 [US4] Request exposure data in src/laica/ui/main_window.py: an `info` job kind on the `JobScheduler` for the shown item and its ±1 neighbours (only while the panel is on), results in an in-memory LRU of 2,000 entries, delivered through `GuiBridge` (research H7)
+- [X] T042 [US4] Paint the info panel in src/laica/ui/loupe_view.py (bottom-left, semi-transparent, not over the centre) from an `InfoPanelContent` view model (data-model.md InfoPanelContent); register `loupe.info` (I, L) in src/laica/ui/main_window.py, add it to the View menu, persist `loupe.info_panel` (data-model.md Preferences)
+- [X] T043 [US4] Add the US4 row to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T036, T037 until green
 
 **Checkpoint**: US4 works on its own; P4 perf budget unchanged (no load-time reads).
 
