@@ -103,6 +103,12 @@ Decisions are numbered G1–G14 and referenced from the plan, data model and con
   no band. The first photo of a group shows a small, dim name pill in its top-right corner; the
   first photo of a day shows the date in that pill and a 2 px accent mark on its left edge. The
   gallery's order becomes: groups by first capture time, members by capture time.
+- **Revision (US7)**: the user asked for a row per group as a second mode, the **group gallery**
+  (G). It reuses the same virtualised list with free item positions (`QListView` free movement,
+  `setPositionForIndex`): each group starts a new row below a painted header; positions are
+  recomputed on every layout (width, thumbnail size, filter). Placing 1,000 photos takes ~2 ms;
+  selection, keyboard navigation, thumbnails and every action keep working. The banded gallery
+  stays for fixing groups.
 - **Rationale**: "Only slightly visually differentiated" (spec) and keeps thumbnail space and
   scrolling performance unchanged; a shoot with many singles stays a calm grid.
 - **Alternatives considered**: Each group on its own row(s) with headers (clear, but wastes most

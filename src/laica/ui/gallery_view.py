@@ -7,10 +7,16 @@ when the gesture pauses.
 Feature 003 (FR-013, research G8): selected photos can be dragged onto another group (joins it) or
 onto the boundary between two groups (a new group there). Folders dragged in from the file manager
 still open (the list ignores them, so the main window gets them).
+
+Group gallery (feature 003 US7): the same list, with every group starting on its own row below a
+header (name, counts and buttons). Items are placed explicitly (free movement), so selection,
+keyboard navigation, thumbnails and all actions work as in the gallery; columns still follow the
+width and the thumbnail size.
 """
 
 from __future__ import annotations
 
+import bisect
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +27,7 @@ from PySide6.QtCore import (
     QMimeData,
     QModelIndex,
     QPoint,
+    QRect,
     QSize,
     Qt,
     QTimer,
@@ -34,6 +41,8 @@ from PySide6.QtGui import (
     QDropEvent,
     QMouseEvent,
     QNativeGestureEvent,
+    QPainter,
+    QPaintEvent,
     QResizeEvent,
     QWheelEvent,
 )
@@ -58,6 +67,17 @@ SAVE_DELAY_MS = 300
 ITEM_MIME = "application/x-laica-items"
 BOUNDARY = 0.25  # outer quarter of a cell at a group boundary: "new group here"
 AUTOSCROLL_MARGIN = 28
+HEADER_H = 34  # group gallery: header line above each group
+GROUP_GAP = 10  # group gallery: space between one group's last row and the next header
+
+
+@dataclass(frozen=True)
+class GroupHeader:
+    """A group's header in the group gallery (content coordinates)."""
+
+    rect: QRect
+    group_id: str
+    first_row: int
 
 
 @dataclass(frozen=True)
@@ -75,6 +95,7 @@ class GalleryList(QListView):
     zoom_requested = Signal(float)  # thumbnail size factor from a pinch or Mod+wheel
     group_drop_requested = Signal(list, object)  # item keys, DropTarget
     rename_requested = Signal(str)  # double-click on a group's name pill (feature 003 US5)
+    header_action = Signal(str, str)  # group gallery: (group id, "compare" | "reject_rest" | "reject_all")
     open_requested = Signal(str)  # double-click elsewhere on a photo: large view
 
     def __init__(self, delegate: GalleryDelegate) -> None:
@@ -84,6 +105,14 @@ class GalleryList(QListView):
         self.can_drag_groups: Callable[[], bool] = lambda: False
         self.group_of_key: Callable[[str], str | None] = lambda _k: None
         self.drop_target: DropTarget | None = None
+        # Group gallery (US7): one group per row block, with headers.
+        self.group_rows = False
+        self.columns = 1
+        self.header_text: Callable[[str], tuple[str, str]] = lambda _gid: ("", "")
+        self.header_buttons: Callable[[], list[tuple[str, str]]] = lambda: []  # (action, label)
+        self._row_tops: list[int] = []
+        self._headers: list[GroupHeader] = []
+        self._button_rects: list[tuple[QRect, str, str]] = []  # (viewport rect, group id, action)
         self.setItemDelegate(delegate)
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setResizeMode(QListView.ResizeMode.Adjust)
@@ -127,6 +156,7 @@ class GalleryList(QListView):
             width -= self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, self)
         width = max(1, width)
         columns = max(1, width // cell.width())
+        self.columns = columns
         grid = QSize(max(cell.width(), width // columns) if width >= cell.width() else cell.width(), cell.height())
         if grid != self.gridSize():
             self.setGridSize(grid)
@@ -157,6 +187,101 @@ class GalleryList(QListView):
             event.accept()
             return True
         return super().viewportEvent(event)
+
+    # -- group gallery (US7) ------------------------------------------------------------------
+
+    def set_group_rows(self, on: bool) -> None:
+        """Switch between the gallery (one flowing grid) and the group gallery (a row per group)."""
+        if on == self.group_rows:
+            return
+        current = self.currentIndex()
+        self.group_rows = on
+        self.delegate.group_rows = on
+        self.setMovement(QListView.Movement.Free if on else QListView.Movement.Static)
+        self.setLayoutMode(QListView.LayoutMode.SinglePass if on else QListView.LayoutMode.Batched)
+        self.doItemsLayout()
+        if current.isValid():
+            self.scrollTo(current, QAbstractItemView.ScrollHint.PositionAtCenter)
+        self.viewport().update()
+        self._visible_timer.start()
+
+    def doItemsLayout(self) -> None:  # noqa: N802
+        super().doItemsLayout()
+        if self.group_rows:
+            self._place_rows()
+
+    def _place_rows(self) -> None:
+        """Every group starts a new row below its header; rows wrap at the current width."""
+        model = self.model()
+        self._row_tops = []
+        self._headers = []
+        if model is None or model.rowCount() == 0:
+            return
+        grid = self.gridSize()
+        cell = self.delegate.cell_size()
+        gw, gh = max(1, grid.width()), max(1, grid.height())
+        cols = max(1, self.columns)
+        x_off = max(0, (gw - cell.width()) // 2)
+        y, col, last = 0, 0, None
+        for r in range(model.rowCount()):
+            idx = model.index(r, 0)
+            info = idx.data(GroupRole)
+            gid = info.group_id if isinstance(info, GroupInfo) else ""  # "": not grouped yet, one block
+            if gid != last:
+                if r:
+                    y += gh + GROUP_GAP
+                if gid:
+                    self._headers.append(GroupHeader(QRect(0, y, cols * gw, HEADER_H), gid, r))
+                    y += HEADER_H
+                col, last = 0, gid
+            elif col == cols:
+                col = 0
+                y += gh
+            self.setPositionForIndex(QPoint(col * gw + x_off, y), idx)
+            self._row_tops.append(y)
+            col += 1
+
+    def header_rects(self) -> list[GroupHeader]:
+        return list(self._headers)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if not self.group_rows or not self._headers:
+            return
+        painter = QPainter(self.viewport())
+        dy, dx = -self.verticalOffset(), -self.horizontalOffset()
+        self._button_rects = []
+        top, bottom = -dy, -dy + self.viewport().height()
+        i = max(0, bisect.bisect_right([h.rect.top() for h in self._headers], top) - 1)
+        for h in self._headers[i:]:
+            if h.rect.top() > bottom:
+                break
+            rect = h.rect.translated(dx, dy)
+            title, detail = self.header_text(h.group_id)
+            buttons = self.delegate.paint_group_header(painter, rect, title, detail, self.header_buttons())
+            self._button_rects.extend((r, h.group_id, action) for r, action in buttons)
+        painter.end()
+
+    def _header_at(self, pos: QPoint) -> tuple[GroupHeader | None, str | None]:
+        for r, gid, action in self._button_rects:
+            if r.contains(pos):
+                return next((h for h in self._headers if h.group_id == gid), None), action
+        content = pos + QPoint(self.horizontalOffset(), self.verticalOffset())
+        for h in self._headers:
+            if h.rect.contains(content):
+                return h, None
+        return None, None
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.group_rows and event.button() == Qt.MouseButton.LeftButton:
+            header, action = self._header_at(event.position().toPoint())
+            if header is not None:
+                self.select_row(header.first_row)
+                if action is not None:
+                    self.header_action.emit(header.group_id, action)
+                event.accept()
+                return
+        super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:
@@ -302,6 +427,12 @@ class GalleryList(QListView):
         model = self.model()
         if model is None or model.rowCount() == 0:
             return range(0)
+        if self.group_rows and self._row_tops:
+            gh = self.gridSize().height()
+            top = self.verticalOffset()
+            start = max(0, bisect.bisect_left(self._row_tops, top - gh))
+            end = bisect.bisect_right(self._row_tops, top + self.viewport().height())
+            return range(start, min(model.rowCount(), end))
         first = self.indexAt(QPoint(4, 4))
         start = first.row() if first.isValid() else 0
         end = min(model.rowCount(), start + self._per_page() + self._columns())

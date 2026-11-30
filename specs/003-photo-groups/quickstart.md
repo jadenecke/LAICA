@@ -45,7 +45,10 @@ Run `.venv/bin/python -m laica /tmp/laica-groups`.
 | Q11 | Mark some photos kept, leave some unmarked; Mod+E | Overview: folders per group + Singles, counts, sizes, unmarked warning; Move disabled until the checkbox is ticked |
 | Q12 | Confirm the export to a folder on the same disk, then one on a USB stick | Kept photos (with RAW and XMP) in the right sub-folders, byte-identical; rejected/unmarked still in the source; gallery shows the rest; summary opens the target |
 | Q13 | Export again into the same target with a renamed photo clash | Existing group folders and `Singles` reused ("adds to existing folder"); nothing overwritten; ` (2)` file names shown in the overview and used |
-| Q14 | Turn grouping off (G) | Plain gallery as before; on again restores groups |
+| Q14 | Turn the bands off (Shift+G) | Plain gallery as before; on again restores the bands |
+| Q15 | G; zoom with pinch / − / +; resize the window | Every group on its own row(s) under a header; columns follow size and width |
+| Q16 | In the group gallery: P on the best frame, Shift+X; then Mod+Shift+X on another group; header buttons | Unmarked frames rejected and the next group selected; the whole group rejected; buttons do the same; Mod+Z undoes each in one step |
+| Q17 | Watch the bottom-left panel in gallery, group gallery, large view, comparison; press H | Keys for each mode; H hides / shows it |
 
 ## Performance budgets (tests/perf)
 

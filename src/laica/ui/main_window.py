@@ -70,6 +70,7 @@ from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel
 from laica.ui.gallery_view import DropTarget, GalleryView
 from laica.ui.help_dialogs import AboutDialog, QuickStartDialog
+from laica.ui.key_hints import KeyHints
 from laica.ui.loupe_view import (
     QUALITY_DEVELOPED,
     QUALITY_FULL,
@@ -224,7 +225,11 @@ class MainWindow(QMainWindow):
         self.gallery.size_changed.connect(lambda s: self.store.set_setting("thumbnail_size", str(s)))
         self.gallery.list.visible_changed.connect(self._on_visible_changed)
         self.gallery.list.selectionModel().currentChanged.connect(self._on_current_changed)
-        self.gallery.list.can_drag_groups = lambda: self.groups_visible and not self.store.read_only
+        self.gallery.list.can_drag_groups = lambda: (self.groups_visible and not self.store.read_only
+                                                     and not self.gallery.list.group_rows)
+        self.gallery.list.header_text = self._group_header_text
+        self.gallery.list.header_buttons = self._group_header_buttons
+        self.gallery.list.header_action.connect(self.on_group_header_action)
         self.gallery.list.group_of_key = lambda k: self._group_id(k)
         self.gallery.list.group_drop_requested.connect(self.on_group_drop)
         self.gallery.list.rename_requested.connect(lambda _key: self.start_rename())
@@ -267,6 +272,8 @@ class MainWindow(QMainWindow):
 
         self.overlay = ShortcutOverlay(registry, central)
         self.toast = Toast(self.stack)
+        self.key_hints = KeyHints(registry, self.stack)
+        self.stack.currentChanged.connect(lambda _page: self.update_key_hints())
         self.watcher = FolderWatcher()
         self.watcher.changed.connect(self._rescan)
         self.watcher.availability_changed.connect(self._on_availability_changed)
@@ -298,6 +305,10 @@ class MainWindow(QMainWindow):
         self._was_maximized = False
         self.set_chrome_hidden(self.store.get_bool("view.chrome_hidden"))
         self.set_sidebar_visible(self.sidebar_on)
+        if self.store.get_bool("view.group_gallery"):
+            self.model.group_rows = True
+            self.gallery.list.set_group_rows(True)
+        self.update_key_hints()
         self._shortcut_reference: ShortcutReference | None = None
         self.stack.currentChanged.connect(lambda _i: self._refresh_reference())
 
@@ -433,7 +444,15 @@ class MainWindow(QMainWindow):
         r.register("view.sidebar", "Sidebar (photo info, progress) on / off", ["I"], [G, L, C], self.toggle_sidebar,
                    group="View")
         # Photo groups (feature 003, contracts/keyboard-shortcuts.md)
-        r.register("view.groups", "Show groups on / off", ["G"], [G, L], self.toggle_groups, group="View")
+        r.register("view.group_gallery", "Group gallery (a row per group) on / off", ["G"], [G, L],
+                   self.toggle_group_gallery, group="View")
+        r.register("view.groups", "Group bands in the gallery on / off", ["Shift+G"], [G, L], self.toggle_groups,
+                   group="View")
+        r.register("view.key_hints", "Key hints on / off", ["H"], [G, L, C], self.toggle_key_hints, group="View")
+        r.register("group.reject_rest", "Reject the group's unmarked photos", ["Shift+X"], [G, L],
+                   lambda: self.reject_group(unmarked_only=True), group="Group")
+        r.register("group.reject_all", "Reject the whole group", ["Mod+Shift+X"], [G, L],
+                   lambda: self.reject_group(unmarked_only=False), group="Group")
         r.register("group.next", "Next group", ["Alt+Down"], [G, L], lambda: self.group_step(+1),
                    group="Group")
         r.register("group.prev", "Previous group", ["Alt+Up"], [G, L], lambda: self.group_step(-1),
@@ -497,7 +516,9 @@ class MainWindow(QMainWindow):
         self.add_menu_action("View", "loupe.toggle")
         self.add_menu_action("View", "zoom.toggle")
         self.add_menu_action("View", "view.sidebar")
+        self.add_menu_action("View", "view.group_gallery")
         self.add_menu_action("View", "view.groups")
+        self.add_menu_action("View", "view.key_hints")
         self.menus["View"].addSeparator()
         self.add_menu_action("Group", "group.next")
         self.add_menu_action("Group", "group.prev")
@@ -505,6 +526,8 @@ class MainWindow(QMainWindow):
         for aid in ("group.merge_next", "group.merge_prev", "group.split", "group.move_next", "group.move_prev"):
             self.add_menu_action("Group", aid)
         self.menus["Group"].addSeparator()
+        self.add_menu_action("Group", "group.reject_rest")
+        self.add_menu_action("Group", "group.reject_all")
         self.add_menu_action("Group", "group.rename")
         self.add_menu_action("Group", "compare.open")
         self.menus["Group"].addSeparator()
@@ -1158,6 +1181,104 @@ class MainWindow(QMainWindow):
                 descs.setdefault(it.base_key, None)
         self.apply_grouping_change(regroup_all(self.grouping, descs))
         self.notify("Folder regrouped", 2000)
+
+    # -- group gallery, rejecting groups, key hints (US7) --------------------------------------
+
+    def toggle_group_gallery(self) -> None:
+        self.set_group_gallery(not self.gallery.list.group_rows)
+
+    def set_group_gallery(self, on: bool) -> None:
+        """Gallery (fix the groups) ↔ group gallery (a row per group: pick the best of each)."""
+        if on and (self.session is None or self.grouping is None):
+            self.notify("Groups are not ready yet", 2500)
+            return
+        if on and self.model.sort_order is not SortOrder.CAPTURE_TIME:
+            self.notify("The group gallery needs the capture-time order (View ▸ Sort by capture time)", 3500)
+            return
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.close_loupe()
+        if not self.store.read_only:
+            self.store.set_setting("view.group_gallery", "true" if on else "false")
+        self.model.group_rows = on
+        self.show_grouping(self.grouping)
+        self.gallery.list.set_group_rows(on)
+        self.update_sidebar_view()
+        self.update_key_hints()
+        self.notify("Group gallery: pick the best photo of each group" if on else "Gallery: fix the groups", 2500)
+
+    def _group_header_text(self, group_id: str) -> tuple[str, str]:
+        g = self.grouping.by_id(group_id) if self.grouping is not None else None
+        if g is None:
+            return ("Not grouped yet", "")
+        items = [it for k in g.members if (it := self.model.item(k)) is not None]
+        kept = sum(1 for it in items if it.mark is Mark.KEEP)
+        rejected = sum(1 for it in items if it.mark is Mark.REJECT)
+        unmarked = len(items) - kept - rejected
+        n = len(items)
+        detail = f"{n} photo{'s' if n != 1 else ''}   ✓ {kept}   ✕ {rejected}   ○ {unmarked}"
+        return self.grouping.display_name(g), detail  # type: ignore[union-attr]
+
+    def _group_header_buttons(self) -> list[tuple[str, str]]:
+        label = lambda aid: self.registry.action(aid).chords[0].label()  # noqa: E731
+        return [("compare", f"Compare  {label('compare.open')}"),
+                ("reject_rest", f"Reject unmarked  {label('group.reject_rest')}"),
+                ("reject_all", f"Reject group  {label('group.reject_all')}")]
+
+    def on_group_header_action(self, group_id: str, action: str) -> None:
+        if action == "compare":
+            self.open_compare()
+        elif action in ("reject_rest", "reject_all"):
+            self.reject_group(unmarked_only=action == "reject_rest", group_id=group_id)
+        self.focus_main_view()
+
+    def reject_group(self, unmarked_only: bool, group_id: str | None = None) -> None:
+        """Reject the group's unmarked photos (Shift+X) or all of them (Mod+Shift+X); undoable."""
+        if self.session is None or self.history is None or self.grouping is None:
+            return
+        g = self.grouping.by_id(group_id) if group_id else self.current_group()
+        if g is None:
+            self.notify("No group here", 2000)
+            return
+        items = [it for k in g.members if (it := self.model.item(k)) is not None]
+        keys = [it.base_key for it in items
+                if (it.mark is Mark.NONE if unmarked_only else it.mark is not Mark.REJECT)]
+        if not keys:
+            self.notify("No unmarked photo left in this group" if unmarked_only else "The group is already rejected",
+                        2500)
+            return
+        lst = self.gallery.list
+        current = lst.current_key()
+        base_row = self.proxy.row_of(current) if current else None
+        self.history.apply(mark_change(self.session, keys, Mark.REJECT))
+        undo = self.registry.action("edit.undo").shortcut_label()
+        n = len(keys)
+        self.notify(f"Rejected {n} photo{'s' if n != 1 else ''} of “{self.grouping.display_name(g)}” ({undo} undoes)",
+                    3500)
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.loupe.update()
+            return
+        self.after_decision(keys, base_row, advance=False)
+        if lst.group_rows and self.store.get_bool("auto_advance"):
+            self.group_step(+1)  # done with this group: on to the next one
+
+    @property
+    def key_hints_on(self) -> bool:
+        return self.store.get_bool("view.key_hints")
+
+    def toggle_key_hints(self) -> None:
+        if not self.store.read_only:
+            self.store.set_setting("view.key_hints", "false" if self.key_hints_on else "true")
+        self.update_key_hints()
+
+    def update_key_hints(self) -> None:
+        page = self.stack.currentIndex()
+        situation = {LOUPE_PAGE: "loupe", COMPARE_PAGE: "compare"}.get(page, "")
+        if page == GALLERY_PAGE:
+            situation = "groups" if self.gallery.list.group_rows else "gallery"
+        if not self.key_hints_on or not situation:
+            self.key_hints.hide()
+            return
+        self.key_hints.show_for(situation)
 
     def _group_id(self, key: str) -> str | None:
         info = self.model.group_info(key)
@@ -1823,7 +1944,12 @@ class MainWindow(QMainWindow):
             level = "Fit" if self.loupe.state.scale is None else zoom_percent(self.loupe.state.scale)
             self.sidebar.set_view(f"Large view · {level}", gallery=False)
         elif page == GALLERY_PAGE:
-            self.sidebar.set_view(f"Gallery · {self.proxy.rowCount()} shown", gallery=True)
+            if self.gallery.list.group_rows:
+                n = len(self.gallery.list.header_rects())
+                self.sidebar.set_view(f"Group gallery · {n} group{'s' if n != 1 else ''} · "
+                                      f"{self.proxy.rowCount()} photos", gallery=True)
+            else:
+                self.sidebar.set_view(f"Gallery · {self.proxy.rowCount()} shown", gallery=True)
         elif page == COMPARE_PAGE:
             self.sidebar.set_view(f"Comparison · {self.compare.counter_text()}", gallery=False)
         else:
@@ -2157,6 +2283,8 @@ class MainWindow(QMainWindow):
         self.on_decisions_changed(change)
 
     def on_decisions_changed(self, change: DecisionChange) -> None:
+        if self.gallery.list.group_rows:
+            self.gallery.list.viewport().update()  # header counts
         if self.stack.currentIndex() == COMPARE_PAGE:
             self._sync_compare(change)
         self.update_photo_info()

@@ -63,7 +63,11 @@ CONTRACT = [
     # Feature 003 (specs/003-photo-groups/contracts/keyboard-shortcuts.md)
     *[(ctx, "Alt+Down", "group.next") for ctx in (G, L)],
     *[(ctx, "Alt+Up", "group.prev") for ctx in (G, L)],
-    *[(ctx, "G", "view.groups") for ctx in (G, L)],
+    *[(ctx, "Shift+G", "view.groups") for ctx in (G, L)],
+    *[(ctx, "G", "view.group_gallery") for ctx in (G, L)],
+    *[(ctx, "Shift+X", "group.reject_rest") for ctx in (G, L)],
+    *[(ctx, "Mod+Shift+X", "group.reject_all") for ctx in (G, L)],
+    *[(ctx, "H", "view.key_hints") for ctx in (G, L, C)],
     (G, "M", "group.merge_next"), (G, "Shift+M", "group.merge_prev"), (G, "S", "group.split"),
     (G, "Alt+Right", "group.move_next"), (G, "Alt+Left", "group.move_prev"),
     (G, "Mod+Shift+G", "group.regroup"),

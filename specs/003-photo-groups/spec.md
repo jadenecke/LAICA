@@ -56,6 +56,15 @@ Terms used in this spec:
   to it or create a numbered one? → A: **Add to the existing folder**; clashing files get a
   numbered name, nothing is overwritten, and the overview says "adds to existing folder".
 
+### Revision 2026-11-30 (after the first implementation)
+
+- User request: "make the groups such that each group has its own row … do the group mode similar
+  to the gallery mode with the zooming and regridding based on space, so the workflow would be:
+  overall gallery mode: fix groups, group gallery: select best photo from each group. Allow to
+  reject whole group, and add a hotkey / button to mark all unmarked images in the group as
+  rejected. Also add a small info window at the bottom left which shows relevant hotkeys to the
+  current situation." → User Story 7, FR-042–FR-047.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - See my shoot as series instead of a flat list (Priority: P1)
@@ -268,6 +277,42 @@ filter, and Esc restores the full gallery.
 
 ---
 
+### User Story 7 - Pick the best photo of each group in the group gallery (Priority: P2)
+
+The work has two modes. In the **gallery** the user fixes the groups (merge, split, move, drag).
+In the **group gallery** every group starts on its own row below a small header (name, counts,
+buttons); a group wraps onto more rows when it does not fit, and the thumbnail size and the
+columns follow the window as in the gallery. Here the user picks the best photo(s) of each group:
+keep them, then reject the group's remaining unmarked photos with one key (or button) and move on
+to the next group; a whole group can be rejected at once. A small panel in the bottom-left corner
+shows the keys that matter in the current mode.
+
+**Why this priority**: It turns "choose the best of each series" into a fast, linear pass over the
+shoot, building on US1–US3.
+
+**Independent Test**: Switch to the group gallery; every group begins in the first column on a new
+row; zooming changes the columns and groups still begin on new rows; keep one photo of a burst,
+reject the rest with one key, and the selection moves to the next group; reject a whole group;
+undo each in one step; the key panel changes with the mode.
+
+**Acceptance Scenarios**:
+
+1. **Given** the gallery, **When** the user switches to the group gallery, **Then** each group is
+   shown as its own block of rows with a header, in capture order; switching back shows the
+   flowing gallery again; the mode is remembered.
+2. **Given** the group gallery, **When** the user changes the thumbnail size or the window width,
+   **Then** the columns adapt and every group still starts on a new row.
+3. **Given** a group with one kept photo and several unmarked ones, **When** the user chooses
+   "reject unmarked" (key or header button), **Then** exactly the unmarked photos are rejected (one
+   undoable step) and, with auto-advance on, the selection moves to the next group.
+4. **Given** any group, **When** the user chooses "reject group", **Then** all its photos are
+   rejected, including kept ones (one undoable step).
+5. **Given** any mode (gallery, group gallery, large view, comparison), **When** the key panel is
+   on, **Then** it shows the most relevant keys for that mode in the bottom-left corner; a key
+   hides or shows it, and the choice is remembered.
+
+---
+
 ### User Story 5 - Name groups (Priority: P3)
 
 Every group has a name, shown discreetly in the gallery at the start of the group and used for its
@@ -443,6 +488,24 @@ folder names.
 - **FR-036**: User-given names MUST be kept across reopening, regrouping of other groups, merges
   (the earlier group's name wins unless only the other one was user-named) and splits (the first
   part keeps the name, the second part gets a suggestion).
+
+**Group gallery (US7)**
+
+- **FR-042**: The system MUST offer a group gallery in which every group starts on its own row
+  below a header showing its name and kept / rejected / unmarked counts; groups wrap onto further
+  rows; switching between gallery and group gallery is one key and is remembered.
+- **FR-043**: The group gallery MUST adapt its columns to the window width and the thumbnail size
+  (zoom keys, slider, pinch, Mod+wheel) like the gallery, keeping every group on its own rows.
+- **FR-044**: Marks, ratings, filters, large view, comparison and undo MUST work in the group
+  gallery as in the gallery. Fixing groups (merge, split, move, drag) is done in the gallery.
+- **FR-045**: The user MUST be able to reject all unmarked photos of the current group, by key and
+  by a header button, as one undoable step; in the group gallery with auto-advance on, the
+  selection then moves to the next group.
+- **FR-046**: The user MUST be able to reject a whole group (kept photos included), by key and by
+  a header button, as one undoable step.
+- **FR-047**: A small panel in the bottom-left corner MUST show the keys relevant to the current
+  mode (gallery, group gallery, large view, comparison); it never takes focus or clicks, can be
+  hidden by key, and the choice is remembered.
 
 **Across the feature**
 

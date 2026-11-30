@@ -108,6 +108,8 @@ One row per moved photo: `folder`, `item_key`, `target_path`, `group_name`, `mar
 | `view.groups` | bool | `true` | Grouped gallery display (FR-010) |
 | `compare.min_rating` | int | `1` | Star threshold for comparison candidates |
 | `export.last_target_parent` | str | `""` | Folder last used as export target parent |
+| `view.group_gallery` | bool | `false` | Group gallery (a row per group) instead of the gallery (US7) |
+| `view.key_hints` | bool | `true` | Key hints panel in the bottom-left corner (US7) |
 
 ## Filter state (`ui/gallery_model.py`, in memory)
 

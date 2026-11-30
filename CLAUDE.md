@@ -40,7 +40,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 - Feature 003: `core/similarity.py` (CPU descriptors: pHash, Lab grid, HSV histogram),
   `core/grouping.py` (`suggest`, `Grouping`, merge/split/move/rename/regroup), `core/export.py`
   (plan → `ExportConfirmation` → execute) with `platform/fs_move.py` (no-clobber, verified moves),
-  `ui/compare_view.py` (2×2 comparison, context C), `ui/export_dialog.py` (context E). Catalog
+  `ui/compare_view.py` (2×2 comparison, context C), `ui/export_dialog.py` (context E),
+  `ui/key_hints.py` (bottom-left key panel). The group gallery (G) is a mode of `GalleryList`
+  (`group_rows`: free item positions recomputed in `doItemsLayout`, painted headers). Catalog
   schema v2 adds `photo_group`, `group_member`, `item_descriptor`, `export_log`. Grouping edits and
   decisions share one undo history; group writes go through `MainWindow._persist_queue` (ordered,
   off the GUI thread).

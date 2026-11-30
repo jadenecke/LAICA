@@ -80,7 +80,8 @@ class GalleryModel(QAbstractListModel):
         self.request_thumbnail: Callable[[str], None] = lambda _key: None
         self.sort_order = SortOrder.CAPTURE_TIME
         self.grouping: Grouping | None = None
-        self.groups_enabled = True
+        self.groups_enabled = True  # bands in the gallery (Shift+G)
+        self.group_rows = False  # the group gallery (G) shows groups even with bands off
         self._group_info: dict[str, GroupInfo] = {}
 
     # -- Qt model API --------------------------------------------------------------------
@@ -132,8 +133,9 @@ class GalleryModel(QAbstractListModel):
 
     @property
     def groups_shown(self) -> bool:
-        """Groups are shown when enabled, known, and the gallery is sorted by capture time."""
-        return (self.groups_enabled and self.grouping is not None
+        """Groups are shown when enabled (or in the group gallery), known, and the gallery is sorted
+        by capture time."""
+        return ((self.groups_enabled or self.group_rows) and self.grouping is not None
                 and self.sort_order is SortOrder.CAPTURE_TIME)
 
     def _arranged(self, items: list[Item]) -> list[Item]:

@@ -70,13 +70,17 @@ band with its name. {key:group.next} / {key:group.prev} jump between groups. Whe
 wrong: {key:group.merge_next} merges it with the next one, {key:group.split} splits it before the
 selected photo, {key:group.move_next} / {key:group.move_prev} move the selected photos to the next
 or previous group — or drag them onto another group. {key:group.rename} renames a group;
-{key:view.groups} hides or shows the groups.</p>
+{key:view.groups} hides or shows the bands.</p>
 
-<h3>6. Pick the best of a group</h3>
-<p>Rate the good frames, then {key:compare.open} compares them four at a time. Arrows move
-between them, {key:compare.remove} rejects the weaker one and the grid closes the gap;
-zooming one photo zooms them all. {key:compare.finish} keeps the photos that are left,
-{key:compare.close} leaves without marking.</p>
+<h3>6. Pick the best of each group</h3>
+<p>Once the groups are right, {key:view.group_gallery} switches to the group gallery: every group
+gets its own row (or rows), with the same thumbnail zoom. Keep the best frames with
+{key:cull.keep}; {key:group.reject_rest} rejects the group's photos you have not marked and moves
+on to the next group, {key:group.reject_all} rejects the whole group. For a closer look,
+{key:compare.open} compares the group four at a time: {key:compare.remove} rejects the weaker one
+and the grid closes the gap, zooming one photo zooms them all, {key:compare.finish} keeps the
+photos that are left. The panel in the bottom-left corner shows the keys for where you are;
+{key:view.key_hints} hides it.</p>
 
 <h3>7. Finish</h3>
 <p>{key:file.export} moves the kept photos into one folder per group (singles together in

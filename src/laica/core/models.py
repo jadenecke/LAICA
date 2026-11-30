@@ -111,6 +111,8 @@ SETTING_DEFAULTS: dict[str, str] = {
     "view.sidebar": "true",
     # Feature 003 (specs/003-photo-groups/data-model.md, Preferences)
     "view.groups": "true",
+    "view.group_gallery": "false",  # US7: a row per group, for picking the best of each
+    "view.key_hints": "true",  # US7: key hints in the bottom-left corner
     "compare.min_rating": "1",
     "export.last_target_parent": "",
 }

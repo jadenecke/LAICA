@@ -67,12 +67,21 @@ Press `?` for a quick sheet of all keyboard shortcuts, or **Help ▸ Keyboard Sh
 | Merge with next / previous group, split before this photo | M / Shift+M, S |
 | Move selected photos to next / previous group | Alt+→ / Alt+← |
 | Rename group, regroup folder automatically | F2, Ctrl/⌘+Shift+G |
-| Groups on / off | G |
+| Gallery ↔ group gallery (a row per group) | G |
+| Group bands on / off | Shift+G |
+| Reject the group's unmarked photos / the whole group | Shift+X / Ctrl/⌘+Shift+X |
+| Key hints (bottom-left) on / off | H |
 | Compare the group's candidates (2×2) | C — then X rejects, Enter keeps the rest, Esc leaves |
 | Export kept photos by group | Ctrl/⌘+E |
 | Finalize (review and remove rejected files) | Ctrl/⌘+Enter |
 
 ### Groups, comparison and export
+
+The workflow has two modes: in the **gallery** you fix the groups (they are shown as faint
+bands); in the **group gallery** (G) every group has its own row(s) with a header — keep the best
+photo, then Shift+X rejects the group's remaining unmarked photos and moves on to the next group
+(Ctrl/⌘+Shift+X rejects the whole group; the header has buttons for both and for Compare). A small
+panel in the bottom-left corner shows the keys for the current mode (H hides it).
 
 After a folder has loaded, LAICA groups photos taken within seconds of each other, first by time
 and then, once it has analysed the thumbnails, by how alike they look. It errs towards more,

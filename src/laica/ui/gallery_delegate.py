@@ -39,6 +39,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self.drop_line: tuple[int, int] | None = None
         # Where each shown name pill was painted (viewport coordinates): double-click renames.
         self.pill_rects: dict[str, QRectF] = {}
+        self.group_rows = False  # group gallery: headers instead of bands and pills
 
     # -- geometry ------------------------------------------------------------------------
 
@@ -94,7 +95,7 @@ class GalleryDelegate(QStyledItemDelegate):
 
         group = index.data(GroupRole)
         prev_info, next_info = self._neighbour_info(index, -1), self._neighbour_info(index, +1)
-        if isinstance(group, GroupInfo):
+        if isinstance(group, GroupInfo) and not self.group_rows:
             self._paint_band(painter, self.grid_rect(option), group, prev_info, next_info)
             if self.drop_line is not None and self.drop_line[0] == index.row():
                 grid = self.grid_rect(option)
@@ -133,7 +134,7 @@ class GalleryDelegate(QStyledItemDelegate):
         if it.missing:
             self._paint_center_note(painter, image_rect, "Missing on disk", theme.REJECT)
         self.pill_rects.pop(it.base_key, None)
-        if isinstance(group, GroupInfo):
+        if isinstance(group, GroupInfo) and not self.group_rows:
             self._paint_group_marks(painter, self.grid_rect(option), image_rect, group, prev_info, it.base_key)
 
         if self.caption_height():
@@ -255,6 +256,54 @@ class GalleryDelegate(QStyledItemDelegate):
             if key:
                 self.pill_rects[key] = QRectF(r)
         painter.restore()
+
+    def paint_group_header(self, painter: QPainter, rect: QRect, title: str, detail: str,
+                           buttons: list[tuple[str, str]]) -> list[tuple[QRect, str]]:
+        """Group gallery header: name, counts, and buttons on the right (returns button rects)."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        line = QRectF(rect.adjusted(6, 4, -6, -4))
+        path = QPainterPath()
+        path.addRoundedRect(line, 6, 6)
+        painter.fillPath(path, QColor(theme.GROUP_TINT_B))
+        base = painter.font()
+        font = theme.resized_font(base, 0.5, bold=True)
+        small = theme.resized_font(base, -1.5)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        x = int(line.left()) + 10
+        result: list[tuple[QRect, str]] = []
+        # Buttons first (right to left), so the text gets what is left.
+        painter.setFont(small)
+        sfm = painter.fontMetrics()
+        right = int(line.right()) - 6
+        for action, label in reversed(buttons):
+            w = sfm.horizontalAdvance(label) + 16
+            r = QRect(right - w, int(line.top()) + 4, w, int(line.height()) - 8)
+            if r.left() < x + 120:
+                break  # too narrow: buttons drop out, the keys still work
+            bpath = QPainterPath()
+            bpath.addRoundedRect(QRectF(r), 5, 5)
+            painter.fillPath(bpath, QColor(theme.SURFACE_HI))
+            painter.setPen(QColor(theme.REJECT if action.startswith("reject") else theme.TEXT))
+            painter.drawText(r, Qt.AlignmentFlag.AlignCenter, label)
+            result.append((r, action))
+            right = r.left() - 6
+        painter.setFont(font)
+        avail = max(20, right - x - 10)
+        title_w = min(fm.horizontalAdvance(title), int(avail * 0.6))
+        painter.setPen(QColor(theme.TEXT))
+        painter.drawText(QRect(x, int(line.top()), title_w, int(line.height())),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                         fm.elidedText(title, Qt.TextElideMode.ElideRight, title_w))
+        painter.setFont(small)
+        painter.setPen(QColor(theme.TEXT_DIM))
+        dx = x + title_w + 14
+        painter.drawText(QRect(dx, int(line.top()), max(0, right - dx - 6), int(line.height())),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                         painter.fontMetrics().elidedText(detail, Qt.TextElideMode.ElideRight, max(0, right - dx - 6)))
+        painter.restore()
+        return result
 
     # -- parts ---------------------------------------------------------------------------
 

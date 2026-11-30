@@ -22,7 +22,11 @@ overview, E = export overview (new), R = restore banner, all = everywhere.
 | `group.move_prev` | Move selected photos to previous group | Alt+Left | G | Into the group before the current one; undoable |
 | `group.rename` | Rename group… | F2 | G, L | Opens the sidebar's group name field (shows the sidebar if hidden); Enter saves, Esc cancels |
 | `group.regroup` | Regroup folder automatically… | Mod+Shift+G | G | Confirmation, then discards all manual group changes and names; undoable |
-| `view.groups` | Show groups on / off | G | G, L | Grouped display ↔ plain gallery; remembered |
+| `view.groups` | Group bands on / off | Shift+G | G, L | Bands and name pills in the gallery ↔ plain gallery; remembered |
+| `view.group_gallery` | Group gallery on / off | G | G, L | Gallery (fix groups) ↔ group gallery (a row per group: pick the best); remembered (US7) |
+| `group.reject_rest` | Reject the group's unmarked photos | Shift+X | G, L | One undoable step; in the group gallery with auto-advance, moves to the next group (US7) |
+| `group.reject_all` | Reject the whole group | Mod+Shift+X | G, L | All photos of the group, kept ones too; one undoable step (US7) |
+| `view.key_hints` | Key hints on / off | H | G, L, C | The bottom-left panel with the keys for the current mode; remembered (US7) |
 
 ## New actions — comparison (US3)
 
@@ -69,7 +73,9 @@ photos" (closes the overview and applies the unmarked filter).
 
 ## Rules (additions)
 
-- `G`, `M`, `S`, `C` are new single-key bindings; none was bound before in G or L. `F2` is a new key
+- `G`, `M`, `S`, `C`, `H` are new single-key bindings; none was bound before in G or L.
+- The group gallery is a mode of the gallery page (context G): every gallery key works there.
+  Group headers have buttons for Compare, Reject unmarked and Reject group. `F2` is a new key
   name in the registry.
 - Context C is active while the comparison page is shown; L-only actions do not apply there.
 - Single keys never act while the group name field (a text field) has focus.

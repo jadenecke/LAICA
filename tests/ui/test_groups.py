@@ -16,6 +16,7 @@ from tests.helpers import scenes
 from tests.ui.conftest import open_and_wait, press
 
 ALT = Qt.KeyboardModifier.AltModifier
+SHIFT_ = Qt.KeyboardModifier.ShiftModifier
 DAY1 = datetime(2026, 6, 1, 9, 0, 0)
 DAY2 = datetime(2026, 6, 2, 15, 0, 0)
 
@@ -141,10 +142,10 @@ def test_group_navigation(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
 
 
 def test_show_groups_toggle_is_remembered(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
-    press(qtbot, grouped, Qt.Key.Key_G)
+    press(qtbot, grouped, Qt.Key.Key_G, SHIFT_)
     assert not grouped.store.get_bool("view.groups")
     assert grouped.proxy.index(0, 0).data(GroupRole) is None
-    press(qtbot, grouped, Qt.Key.Key_G)
+    press(qtbot, grouped, Qt.Key.Key_G, SHIFT_)
     assert grouped.store.get_bool("view.groups")
     assert shown_groups(grouped) == EXPECTED
 

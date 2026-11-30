@@ -211,6 +211,19 @@ reopen; names kept and used for export folders.
 
 ---
 
+## Phase 10: User Story 7 - Group gallery, rejecting groups, key hints (revision 2026-11-30)
+
+**Goal**: A row per group for picking the best of each; reject a group's unmarked photos or the
+whole group; context key hints in the bottom-left corner (spec US7, FR-042–FR-047).
+
+- [X] T061 [US7] Write tests in tests/ui/test_group_gallery.py: groups start on their own rows and in the first column, rows regrid with thumbnail size, Shift+X / Mod+Shift+X reject unmarked / whole group in one undoable step, auto-advance moves to the next group, header buttons (compare, reject unmarked, reject group), visible thumbnails follow the rows, key hints per mode and H toggles them; update contract rows in tests/ui/test_shortcut_contract.py (G → `view.group_gallery`, Shift+G → `view.groups`)
+- [X] T062 [US7] Group-gallery layout in src/laica/ui/gallery_view.py (`set_group_rows`, free positions per group after every layout, painted headers with buttons, `header_action`, row-aware `visible_rows`) and header painting in src/laica/ui/gallery_delegate.py; `GalleryModel.group_rows` in src/laica/ui/gallery_model.py
+- [X] T063 [US7] Key hints panel src/laica/ui/key_hints.py (situations gallery / groups / loupe / compare, labels from the registry, bottom-left, mouse-transparent)
+- [X] T064 [US7] Wire `view.group_gallery` (G), `view.groups` (now Shift+G), `group.reject_rest` (Shift+X), `group.reject_all` (Mod+Shift+X), `view.key_hints` (H) in src/laica/ui/main_window.py with menu entries, preferences `view.group_gallery`, `view.key_hints` (data-model.md Preferences) in src/laica/core/models.py
+- [X] T065 [US7] Update the Quick Start (src/laica/ui/help_content.py), README.md, CLAUDE.md and the feature documents (spec US7, contracts, research G7 revision, data model)
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
