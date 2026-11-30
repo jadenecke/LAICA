@@ -1,0 +1,558 @@
+"""Comparison grid: pick the best photos of a group (feature 003 US3, research G9, G10).
+
+``ComparisonSession`` holds the candidates and what is shown (no Qt). ``CompareView`` paints up to
+four of them in a 2×2 grid (one or two remaining: side by side, larger) with one synchronised zoom:
+a scale relative to each photo's full size and a relative centre, each tile clamped to its own
+photo (data-model.md ComparisonSession.view).
+
+Pointer input (contracts/pointer-input.md): the wheel and a two-finger swipe at fit slide through
+the candidates; Mod+wheel and pinch zoom all photos at the pointer; a swipe or drag pans while
+zoomed; a click focuses a photo; a double-click toggles fit ↔ 100 %.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
+
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QMouseEvent,
+    QNativeGestureEvent,
+    QPainter,
+    QPainterPath,
+    QPaintEvent,
+    QPen,
+    QWheelEvent,
+)
+from PySide6.QtWidgets import QWidget
+
+from laica.core.models import Item, Mark, ViewerState
+from laica.core.zoom import clamp_center, fit_scale, image_rect, next_stop, toggle, zoom_to
+from laica.ui import theme
+from laica.ui.loupe_view import (
+    NO_PIXEL_PAN_PX,
+    SETTLE_MS,
+    TRACKPAD_ZOOM_PX,
+    WHEEL_STEP,
+    is_trackpad,
+    zoom_percent,
+)
+
+PAGE = 4
+SWIPE_PAGE_PX = 120.0  # two-finger swipe distance per page at fit (research G10)
+GAP = 6
+TOP_BAR = 30
+
+
+class Source(StrEnum):
+    """How the candidates were chosen (data-model.md ComparisonSession.source, research G9)."""
+
+    SELECTION = "SELECTION"
+    STARS = "STARS"
+    KEPT = "KEPT"
+    ALL = "ALL"
+
+
+@dataclass
+class ComparisonSession:
+    """data-model.md ComparisonSession (in memory only)."""
+
+    group_id: str
+    source: Source
+    threshold: int
+    candidates: list[str]
+    first: int = 0
+    focus: int = 0
+    view: ViewerState = field(default_factory=ViewerState)
+    removed: dict[str, int] = field(default_factory=dict)  # key → index it had (undo restores it there)
+
+    # -- building --------------------------------------------------------------------------
+
+    @staticmethod
+    def pick(members: Sequence[str], items: Mapping[str, Item], selection: Sequence[str],
+             threshold: int, source: Source | None = None) -> tuple[Source, list[str]]:
+        """Candidates in gallery order: the selection (2+ photos), else ≥ threshold stars, else
+        kept, else all; rejected photos never (research G9). ``source`` forces one rule."""
+        alive = [k for k in members if k in items and items[k].mark is not Mark.REJECT]
+        if source is None or source is Source.SELECTION:
+            chosen = [k for k in selection if k in items and items[k].mark is not Mark.REJECT]
+            if len(chosen) > 1 or source is Source.SELECTION:
+                return Source.SELECTION, chosen
+        if source in (None, Source.STARS):
+            stars = [k for k in alive if items[k].rating >= max(1, threshold)]
+            if stars or source is Source.STARS:
+                return Source.STARS, stars
+        if source in (None, Source.KEPT):
+            kept = [k for k in alive if items[k].mark is Mark.KEEP]
+            if kept or source is Source.KEPT:
+                return Source.KEPT, kept
+        return Source.ALL, alive
+
+    def set_candidates(self, source: Source, candidates: list[str], focus_key: str | None = None) -> None:
+        self.source = source
+        self.candidates = list(candidates)
+        self.removed.clear()
+        self.first = 0
+        self.focus = 0
+        if focus_key in self.candidates:
+            self.focus = self.candidates.index(focus_key)  # type: ignore[arg-type]
+            self._show_focus()
+
+    # -- what is shown ---------------------------------------------------------------------
+
+    @property
+    def focus_key(self) -> str | None:
+        return self.candidates[self.focus] if self.candidates else None
+
+    def shown(self) -> list[str]:
+        return self.candidates[self.first:self.first + PAGE]
+
+    def layout(self) -> tuple[int, int]:
+        """(columns, rows): 2×2 for three or four shown, 2×1 for two, 1×1 for one."""
+        n = len(self.shown())
+        if n >= 3:
+            return 2, 2
+        if n == 2:
+            return 2, 1
+        return (1, 1) if n == 1 else (0, 0)
+
+    def counter(self) -> str:
+        n, total = len(self.shown()), len(self.candidates)
+        if total == 0:
+            return "No photos"
+        if n == 1:
+            return f"{self.first + 1} of {total}"
+        return f"{self.first + 1}–{self.first + n} of {total}"
+
+    def _show_focus(self) -> None:
+        """Slide by rows of two until the focused photo is shown."""
+        if not self.candidates:
+            self.first = self.focus = 0
+            return
+        self.focus = max(0, min(self.focus, len(self.candidates) - 1))
+        while self.focus < self.first:
+            self.first = max(0, self.first - 2)
+        while self.focus >= self.first + PAGE:
+            self.first += 2
+
+    # -- moving ----------------------------------------------------------------------------
+
+    def page(self, step: int) -> bool:
+        """Slide by one page; the focus moves to the first shown photo."""
+        first = max(0, self.first + step * PAGE)
+        if first >= len(self.candidates) or first == self.first:
+            return False
+        self.first = first
+        self.focus = first
+        return True
+
+    def move_focus(self, dx: int, dy: int) -> None:
+        """Arrows: left/right by one, up/down by a row of two; the grid slides at its edges."""
+        if not self.candidates:
+            return
+        self.focus = max(0, min(len(self.candidates) - 1, self.focus + dx + 2 * dy))
+        self._show_focus()
+
+    def home_end(self, end: bool) -> None:
+        if not self.candidates:
+            return
+        self.focus = len(self.candidates) - 1 if end else 0
+        if end:
+            self.first = max(0, len(self.candidates) - PAGE)
+        else:
+            self.first = 0
+
+    # -- removing and restoring ------------------------------------------------------------
+
+    def remove(self, key: str) -> bool:
+        """Drop a candidate (it was rejected); the next one moves up, the order stays."""
+        if key not in self.candidates:
+            return False
+        i = self.candidates.index(key)
+        self.candidates.pop(i)
+        self.removed[key] = i
+        if i < self.focus:
+            self.focus -= 1
+        self.focus = max(0, min(self.focus, len(self.candidates) - 1))
+        if len(self.candidates) - self.first < PAGE:
+            self.first = max(0, min(self.first, len(self.candidates) - PAGE))
+        self._show_focus()
+        return True
+
+    def restore(self, key: str) -> bool:
+        """Put a removed candidate back at its place (undo)."""
+        if key not in self.removed or key in self.candidates:
+            return False
+        i = min(self.removed.pop(key), len(self.candidates))
+        self.candidates.insert(i, key)
+        self.focus = i
+        self._show_focus()
+        return True
+
+
+@dataclass
+class _Tile:
+    key: str
+    rect: QRect
+    full: tuple[int, int]
+    state: ViewerState
+
+
+class CompareView(QWidget):
+    """The comparison page (context C)."""
+
+    view_changed = Signal()  # slide, focus or zoom changed by the user
+    focus_changed = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.session: ComparisonSession | None = None
+        self.items: Callable[[str], Item | None] = lambda _k: None
+        self.title = ""
+        self._images: dict[str, QImage] = {}
+        self._quality: dict[str, int] = {}
+        self._swipe = 0.0
+        self._drag_from: QPointF | None = None
+        self.interacting = False
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(SETTLE_MS)
+        self._settle.timeout.connect(self._on_settled)
+
+    # -- content -----------------------------------------------------------------------------
+
+    def start(self, session: ComparisonSession, title: str) -> None:
+        self.session = session
+        self.title = title
+        self._images.clear()
+        self._quality.clear()
+        self._swipe = 0.0
+        self.update()
+
+    def stop(self) -> None:
+        self.session = None
+        self._images.clear()
+        self._quality.clear()
+
+    def shown_keys(self) -> list[str]:
+        return self.session.shown() if self.session is not None else []
+
+    def counter_text(self) -> str:
+        return self.session.counter() if self.session is not None else ""
+
+    def image_for(self, key: str) -> QImage | None:
+        return self._images.get(key)
+
+    def offer_image(self, key: str, image: QImage | None, quality: int) -> bool:
+        """Use ``image`` for ``key`` if it is better than what the tile has."""
+        if image is None or image.isNull() or quality < self._quality.get(key, -1):
+            return False
+        self._images[key] = image
+        self._quality[key] = quality
+        if key in self.shown_keys():
+            self.update()
+        return True
+
+    def changed(self) -> None:
+        """The session changed (keys, removal, undo): repaint and tell the window."""
+        self.update()
+        self.view_changed.emit()
+        if self.session is not None and self.session.focus_key is not None:
+            self.focus_changed.emit(self.session.focus_key)
+
+    # -- geometry ----------------------------------------------------------------------------
+
+    def tile_rects(self) -> list[QRect]:
+        if self.session is None:
+            return []
+        cols, rows = self.session.layout()
+        if not cols:
+            return []
+        area = self.rect().adjusted(GAP, TOP_BAR, -GAP, -GAP)
+        w = (area.width() - (cols - 1) * GAP) // cols
+        h = (area.height() - (rows - 1) * GAP) // rows
+        n = len(self.session.shown())
+        return [QRect(area.x() + (i % cols) * (w + GAP), area.y() + (i // cols) * (h + GAP), w, h)
+                for i in range(n)]
+
+    def _full_size(self, key: str) -> tuple[int, int]:
+        it = self.items(key)
+        if it is not None and it.full_width and it.full_height:
+            return it.full_width, it.full_height
+        img = self._images.get(key)
+        if img is not None and not img.isNull():
+            return img.width(), img.height()
+        return 1, 1
+
+    def _tile_state(self, full: tuple[int, int], rect: QRect) -> ViewerState:
+        """The shared zoom applied to one tile, clamped to its photo."""
+        assert self.session is not None
+        shared = self.session.view
+        vp = (max(1, rect.width()), max(1, rect.height()))
+        if shared.scale is None or shared.scale <= fit_scale(full, vp):
+            return replace(shared, scale=None)
+        return replace(shared, center=clamp_center(shared.center, shared.scale, full, vp))
+
+    def tiles(self) -> list[_Tile]:
+        result = []
+        for key, rect in zip(self.shown_keys(), self.tile_rects(), strict=True):
+            full = self._full_size(key)
+            result.append(_Tile(key, rect, full, self._tile_state(full, rect)))
+        return result
+
+    def tile_at(self, pos: QPointF) -> tuple[int, _Tile] | None:
+        for i, t in enumerate(self.tiles()):
+            if t.rect.contains(pos.toPoint()):
+                return i, t
+        return None
+
+    def tile_scale(self, i: int) -> float:
+        t = self.tiles()[i]
+        vp = (t.rect.width(), t.rect.height())
+        return fit_scale(t.full, vp) if t.state.scale is None else t.state.scale
+
+    def tile_relative_center(self, i: int) -> tuple[float, float]:
+        t = self.tiles()[i]
+        return t.state.center
+
+    # -- zoom and slide ----------------------------------------------------------------------
+
+    @property
+    def zoomed(self) -> bool:
+        return self.session is not None and self.session.view.scale is not None
+
+    def _set_view(self, state: ViewerState, interactive: bool = False) -> None:
+        assert self.session is not None
+        self.session.view = state
+        if interactive:
+            self.interacting = True
+            self._settle.start()
+        self.changed()
+
+    def _focus_tile(self) -> tuple[int, _Tile] | None:
+        tiles = self.tiles()
+        if self.session is None or not tiles:
+            return None
+        i = self.session.focus - self.session.first
+        return (i, tiles[i]) if 0 <= i < len(tiles) else (0, tiles[0])
+
+    def zoom_at(self, factor: float, pos: QPointF) -> None:
+        hit = self.tile_at(pos) or self._focus_tile()
+        if hit is None or factor <= 0:
+            return
+        _i, t = hit
+        vp = (t.rect.width(), t.rect.height())
+        current = fit_scale(t.full, vp) if t.state.scale is None else t.state.scale
+        local = (pos.x() - t.rect.x(), pos.y() - t.rect.y())
+        new = zoom_to(t.state, current * factor, local, t.full, vp)
+        self._set_view(new, interactive=True)
+
+    def set_scale(self, scale: float | None, pos: QPointF | None = None) -> None:
+        hit = (self.tile_at(pos) if pos is not None else None) or self._focus_tile()
+        if hit is None:
+            return
+        _i, t = hit
+        vp = (t.rect.width(), t.rect.height())
+        if scale is None:
+            self._set_view(replace(self.session.view, scale=None))  # type: ignore[union-attr]
+            return
+        anchor = (pos.x() - t.rect.x(), pos.y() - t.rect.y()) if pos is not None else (vp[0] / 2, vp[1] / 2)
+        if t.state.scale is None:
+            from laica.core.zoom import centred_on
+
+            new = centred_on(t.state, scale, anchor, t.full, vp)
+        else:
+            new = zoom_to(t.state, scale, None, t.full, vp)
+        self._set_view(new)
+
+    def toggle_zoom(self, pos: QPointF | None = None) -> None:
+        hit = (self.tile_at(pos) if pos is not None else None) or self._focus_tile()
+        if hit is None or self.session is None:
+            return
+        _i, t = hit
+        target = toggle(self.session.view.scale, fit_scale(t.full, (t.rect.width(), t.rect.height())))
+        self.set_scale(target, pos)
+
+    def step_zoom(self, direction: int) -> None:
+        hit = self._focus_tile()
+        if hit is None or self.session is None:
+            return
+        _i, t = hit
+        fit = fit_scale(t.full, (t.rect.width(), t.rect.height()))
+        self.set_scale(next_stop(self.session.view.scale, fit, 1 if direction > 0 else -1))
+
+    def pan_pixels(self, dx: float, dy: float) -> None:
+        hit = self._focus_tile()
+        if hit is None or self.session is None or self.session.view.scale is None:
+            return
+        _i, t = hit
+        s = self.session.view.scale
+        fw, fh = t.full
+        cx, cy = self.session.view.center
+        center = clamp_center((cx - dx / (fw * s), cy - dy / (fh * s)), s, t.full, (t.rect.width(), t.rect.height()))
+        self._set_view(replace(self.session.view, center=center))
+
+    def slide(self, step: int) -> None:
+        if self.session is not None and self.session.page(step):
+            self.changed()
+
+    def _on_settled(self) -> None:
+        self.interacting = False
+        self.update()
+
+    # -- events ------------------------------------------------------------------------------
+
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        event.accept()
+        if self.session is None:
+            return
+        mod = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if is_trackpad(event):
+            px = event.pixelDelta()
+            if mod:
+                dy = px.y() if not px.isNull() else event.angleDelta().y() / 120 * NO_PIXEL_PAN_PX
+                self.zoom_at(2 ** (dy / TRACKPAD_ZOOM_PX), event.position())
+                return
+            if px.isNull():
+                a = event.angleDelta()
+                dx, dy = a.x() / 120 * NO_PIXEL_PAN_PX, a.y() / 120 * NO_PIXEL_PAN_PX
+            else:
+                dx, dy = float(px.x()), float(px.y())
+            if self.zoomed:
+                self.pan_pixels(dx, dy)
+                return
+            # At fit a swipe slides: one page per SWIPE_PAGE_PX in either direction.
+            self._swipe += dx if abs(dx) >= abs(dy) else dy
+            if abs(self._swipe) >= SWIPE_PAGE_PX:
+                self.slide(1 if self._swipe < 0 else -1)
+                self._swipe = 0.0
+            if event.phase() in (Qt.ScrollPhase.ScrollEnd, Qt.ScrollPhase.ScrollBegin):
+                self._swipe = 0.0
+            return
+        notches = event.angleDelta().y() / 120
+        if not notches:
+            return
+        if mod:
+            self.zoom_at(WHEEL_STEP ** notches, event.position())
+        else:
+            self.slide(1 if notches < 0 else -1)
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.NativeGesture:
+            assert isinstance(event, QNativeGestureEvent)
+            if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                self.zoom_at(1 + event.value(), event.position())
+            event.accept()
+            return True
+        return super().event(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton or self.session is None:
+            return
+        hit = self.tile_at(event.position())
+        if hit is not None:
+            i, _t = hit
+            if self.session.first + i != self.session.focus:
+                self.session.focus = self.session.first + i
+                self.changed()
+        if self.zoomed:
+            self._drag_from = event.position()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._drag_from is None:
+            return
+        delta = event.position() - self._drag_from
+        self._drag_from = event.position()
+        self.pan_pixels(delta.x(), delta.y())
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._drag_from = None
+        self.unsetCursor()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self.toggle_zoom(event.position())
+
+    # -- painting ----------------------------------------------------------------------------
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(theme.BG))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, not self.interacting)
+        s = self.session
+        if s is None:
+            return
+        self._paint_header(p, s)
+        if not s.candidates:
+            p.setPen(QColor(theme.TEXT_DIM))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No photos left to compare")
+            return
+        for i, t in enumerate(self.tiles()):
+            self._paint_tile(p, t, s.first + i == s.focus)
+
+    def _paint_header(self, p: QPainter, s: ComparisonSession) -> None:
+        p.save()
+        p.setPen(QColor(theme.TEXT_DIM))
+        level = "Fit" if s.view.scale is None else zoom_percent(s.view.scale)
+        rule = {Source.SELECTION: "selection", Source.STARS: f"≥ {s.threshold}★", Source.KEPT: "kept",
+                Source.ALL: "all photos"}[s.source]
+        text = f"{self.title}   ·   {s.counter()}   ·   {rule}   ·   {level}"
+        p.drawText(QRect(GAP, 0, self.width() - 2 * GAP, TOP_BAR), Qt.AlignmentFlag.AlignCenter, text)
+        p.restore()
+
+    def _paint_tile(self, p: QPainter, t: _Tile, focused: bool) -> None:
+        p.save()
+        p.setClipRect(t.rect)
+        p.fillRect(t.rect, QColor(theme.SURFACE))
+        img = self._images.get(t.key)
+        x, y, w, h = image_rect(t.state, t.full, (t.rect.width(), t.rect.height()))
+        dest = QRectF(t.rect.x() + x, t.rect.y() + y, w, h)
+        if img is not None and not img.isNull():
+            visible = dest.intersected(QRectF(t.rect))
+            if visible.width() > 0 and visible.height() > 0:
+                sx, sy = img.width() / dest.width(), img.height() / dest.height()
+                src = QRectF((visible.x() - dest.x()) * sx, (visible.y() - dest.y()) * sy,
+                             visible.width() * sx, visible.height() * sy)
+                p.drawImage(visible, img, src)
+        else:
+            p.setPen(QColor(theme.TEXT_DIM))
+            p.drawText(t.rect, Qt.AlignmentFlag.AlignCenter, "Loading…")
+        it = self.items(t.key)
+        if it is not None:
+            self._paint_badges(p, t.rect, it)
+        p.restore()
+        if focused:
+            p.save()
+            p.setPen(QPen(QColor(theme.ACCENT), 3))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(QRectF(t.rect).adjusted(1.5, 1.5, -1.5, -1.5))
+            p.restore()
+
+    def _badge(self, p: QPainter, x: float, y: float, text: str, color: str) -> QRectF:
+        fm = p.fontMetrics()
+        r = QRectF(x, y, fm.horizontalAdvance(text) + 14, fm.height() + 6)
+        path = QPainterPath()
+        path.addRoundedRect(r, 5, 5)
+        p.fillPath(path, QColor(0, 0, 0, 170))
+        p.setPen(QColor(color))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+        return r
+
+    def _paint_badges(self, p: QPainter, rect: QRect, it: Item) -> None:
+        x, y = rect.x() + 10.0, rect.y() + 10.0
+        if it.mark is not Mark.NONE:
+            color = theme.KEEP if it.mark is Mark.KEEP else theme.REJECT
+            r = self._badge(p, x, y, "✓ Keep" if it.mark is Mark.KEEP else "✕ Reject", color)
+            x = r.right() + 6
+        if it.rating:
+            self._badge(p, x, y, "★" * it.rating, theme.STAR)
+        fm = p.fontMetrics()
+        self._badge(p, rect.x() + 10.0, rect.bottom() - fm.height() - 14.0, it.display_name, theme.TEXT)

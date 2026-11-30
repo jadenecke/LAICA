@@ -65,6 +65,7 @@ from laica.imaging.raw_develop import DevelopResult, RawDeveloper
 from laica.imaging.thumbnail_cache import DEFAULT_MEMORY_BYTES, THUMB_EDGE, ByteLRU, cache_key
 from laica.platform import reveal
 from laica.platform.paths import app_cache_dir
+from laica.ui.compare_view import CompareView, ComparisonSession, Source
 from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel
 from laica.ui.gallery_view import DropTarget, GalleryView
@@ -225,6 +226,11 @@ class MainWindow(QMainWindow):
         self.loupe = LoupeView()
         self.loupe.zoom_changed.connect(self._on_loupe_zoom_changed)
         self.stack.addWidget(self.loupe)
+        # Comparison grid (feature 003 US3), context C.
+        self.compare = CompareView()
+        self.compare.items = self.model.item
+        self.compare.view_changed.connect(self._on_compare_changed)
+        self.stack.addWidget(self.compare)
         self._last_zoomed = False
         # Full RAW processing waits until zooming has paused (data-model.md ViewerState).
         self._develop_timer = QTimer(self)
@@ -356,9 +362,9 @@ class MainWindow(QMainWindow):
         r.register("filter.clear", "Clear all filters", ["Escape"], [G], self.clear_filters, group="Filter",
                    enabled=lambda: self.proxy.active)
         redo_keys = ["Mod+Shift+Z"] if IS_MAC else ["Mod+Shift+Z", "Mod+Y"]
-        r.register("edit.undo", "Undo", ["Mod+Z"], [G, L, "F"], self.undo, group="Edit",
+        r.register("edit.undo", "Undo", ["Mod+Z"], [G, L, C, "F"], self.undo, group="Edit",
                    enabled=lambda: self.history is not None and self.history.can_undo)
-        r.register("edit.redo", "Redo", redo_keys, [G, L, "F"], self.redo, group="Edit",
+        r.register("edit.redo", "Redo", redo_keys, [G, L, C, "F"], self.redo, group="Edit",
                    enabled=lambda: self.history is not None and self.history.can_redo)
         r.register("restore.apply", "Restore earlier marks", ["Mod+R"], [G, L, R], self.restore_earlier,
                    group="Restore", enabled=self._banner_shown)
@@ -399,11 +405,11 @@ class MainWindow(QMainWindow):
             r.register(f"zoom.pan_{name}", f"Pan {name} (or drag)", [f"Shift+{key}"], [L],
                        lambda dx=dx, dy=dy: self.loupe.pan(0.1 * dx, 0.1 * dy), group="Zoom")
         r.register("settings.open", "Settings…", ["Mod+Comma"], [G, L], self.open_settings, group="Edit")
-        r.register("view.fullscreen", "Full screen on / off", ["F", "Meta+Mod+F" if IS_MAC else "F11"], [G, L],
+        r.register("view.fullscreen", "Full screen on / off", ["F", "Meta+Mod+F" if IS_MAC else "F11"], [G, L, C],
                    self.toggle_fullscreen, group="View")
         r.register("view.chrome", "Hide / show menu and status bar" if not IS_MAC else "Hide / show status bar",
-                   ["Tab"], [G, L], self.toggle_chrome, group="View")
-        r.register("view.sidebar", "Sidebar (photo info, progress) on / off", ["I"], [G, L], self.toggle_sidebar,
+                   ["Tab"], [G, L, C], self.toggle_chrome, group="View")
+        r.register("view.sidebar", "Sidebar (photo info, progress) on / off", ["I"], [G, L, C], self.toggle_sidebar,
                    group="View")
         # Photo groups (feature 003, contracts/keyboard-shortcuts.md)
         r.register("view.groups", "Show groups on / off", ["G"], [G, L], self.toggle_groups, group="View")
@@ -422,6 +428,40 @@ class MainWindow(QMainWindow):
                    lambda: self.move_to_group(-1), group="Group")
         r.register("group.regroup", "Regroup folder automatically…", ["Mod+Shift+G"], [G], self.regroup,
                    group="Group")
+        # Comparison (US3, context C)
+        r.register("compare.open", "Compare group…", ["C"], [G, L], self.open_compare, group="Group")
+        for name, key, dx, dy in (("left", "Left", -1, 0), ("right", "Right", 1, 0), ("up", "Up", 0, -1),
+                                  ("down", "Down", 0, 1)):
+            r.register(f"compare.focus_{name}", f"Focus the photo {name}", [key], [C],
+                       lambda dx=dx, dy=dy: self._compare_do(lambda s: s.move_focus(dx, dy)), group="Comparison")
+        r.register("compare.page_next", "Next four photos", ["PageDown"], [C], lambda: self.compare.slide(+1),
+                   group="Comparison")
+        r.register("compare.page_prev", "Previous four photos", ["PageUp"], [C], lambda: self.compare.slide(-1),
+                   group="Comparison")
+        r.register("compare.first", "First photos", ["Home"], [C],
+                   lambda: self._compare_do(lambda s: s.home_end(False)), group="Comparison")
+        r.register("compare.last", "Last photos", ["End"], [C],
+                   lambda: self._compare_do(lambda s: s.home_end(True)), group="Comparison")
+        r.register("compare.remove", "Remove photo (reject)", ["X", "Delete", "Backspace"], [C],
+                   self.compare_remove, group="Comparison")
+        r.register("compare.keep", "Keep", ["P"], [C], lambda: self._compare_mark(Mark.KEEP), group="Comparison")
+        r.register("compare.clear", "Clear mark", ["U"], [C], lambda: self._compare_mark(Mark.NONE),
+                   group="Comparison")
+        for n in range(0, 6):
+            r.register(f"compare.rate_{n}", f"Rate {n} star{'s' if n != 1 else ''}" if n else "Clear rating",
+                       [str(n)], [C], lambda n=n: self._compare_rate(n), group="Comparison")
+            r.register(f"compare.threshold_{n}", f"Compare photos with ≥ {n}★" if n else "Compare all photos",
+                       [f"Shift+{n}"], [C], lambda n=n: self.compare_threshold(n), group="Comparison")
+        r.register("compare.zoom_toggle", "Zoom: fit ↔ 100% (all photos)", ["Z"], [C],
+                   lambda: self.compare.toggle_zoom(self._compare_pointer()), group="Comparison")
+        r.register("compare.zoom_in", "Zoom in (all photos)", ["Plus"], [C], lambda: self.compare.step_zoom(+1),
+                   group="Comparison")
+        r.register("compare.zoom_out", "Zoom out (all photos)", ["Minus"], [C], lambda: self.compare.step_zoom(-1),
+                   group="Comparison")
+        r.register("compare.finish", "Done: keep the remaining photos", ["Enter"], [C], self.compare_finish,
+                   group="Comparison")
+        r.register("compare.close", "Leave comparison (no further mark)", ["Escape"], [C], self.close_compare,
+                   group="Comparison")
 
         self.add_menu_action("File", "file.open")
         self.recent_menu = self.menus["File"].addMenu("Open Recent")
@@ -440,6 +480,8 @@ class MainWindow(QMainWindow):
         self.menus["Group"].addSeparator()
         for aid in ("group.merge_next", "group.merge_prev", "group.split", "group.move_next", "group.move_prev"):
             self.add_menu_action("Group", aid)
+        self.menus["Group"].addSeparator()
+        self.add_menu_action("Group", "compare.open")
         self.menus["Group"].addSeparator()
         self.add_menu_action("Group", "group.regroup")
         self.add_menu_action("Edit", "edit.undo")
@@ -639,6 +681,7 @@ class MainWindow(QMainWindow):
         self.full_cache.clear()
         self._cancel_develop()
         self.loupe.clear()
+        self.compare.stop()
         self.proxy.clear_filters()
         self.update_filter_label()
         extra = extra or {}
@@ -1363,6 +1406,9 @@ class MainWindow(QMainWindow):
 
     def on_preview_loaded(self, key: str, max_edge: int | None, state: PreviewState,
                           img: QImage | None, info: object) -> None:
+        if img is not None and self.compare.session is not None:
+            quality = QUALITY_THUMB if max_edge == THUMB_EDGE else QUALITY_FULL if max_edge is None else QUALITY_SCREEN
+            self.compare.offer_image(key, img, quality)
         is_full = bool(getattr(info, "is_full_resolution", True))
         if img is None:
             if key == self.loupe.key and self.loupe.image is None:
@@ -1390,6 +1436,155 @@ class MainWindow(QMainWindow):
         self.screen_cache.put(key, (img, is_full))
         if key == self.loupe.key:
             self.loupe.offer_image(key, img, QUALITY_SCREEN)
+
+    # -- comparison (US3) -------------------------------------------------------------------
+
+    def open_compare(self) -> None:
+        """Compare the current group's candidates (research G9) in the 2×2 grid."""
+        if self.session is None or self.grouping is None:
+            self.notify("Groups are not ready yet", 2500)
+            return
+        page = self.stack.currentIndex()
+        key = self.loupe.key if page == LOUPE_PAGE else self.gallery.list.current_key()
+        g = self.grouping.find(key) if key else None
+        if key is None or g is None:
+            return
+        selection = [] if page == LOUPE_PAGE else self.gallery.list.selected_keys()
+        items = {k: it for k in (*g.members, *selection) if (it := self.model.item(k)) is not None}
+        threshold = max(1, min(5, self.store.get_int("compare.min_rating")))
+        source, candidates = ComparisonSession.pick(g.members, items, selection, threshold)
+        if not candidates:
+            self.notify("No photo to compare: every photo of this group is rejected", 3500)
+            return
+        session = ComparisonSession(g.id, source, threshold, [])
+        session.set_candidates(source, candidates, focus_key=key)
+        self._compare_from = page
+        self.compare.start(session, self.grouping.display_name(g))
+        self.stack.setCurrentIndex(COMPARE_PAGE)
+        self.compare.setFocus()
+        self._feed_compare()
+        self.update_sidebar_view()
+        self.update_photo_info()
+
+    def _compare_do(self, fn: Callable[[ComparisonSession], None]) -> None:
+        if self.compare.session is not None:
+            fn(self.compare.session)
+            self.compare.changed()
+
+    def _compare_pointer(self) -> Any:
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QCursor
+
+        p = self.compare.mapFromGlobal(QCursor.pos())
+        return QPointF(p) if self.compare.rect().contains(p) else None
+
+    def _on_compare_changed(self) -> None:
+        self._feed_compare()
+        self.update_sidebar_view()
+        self.update_photo_info()
+
+    def _feed_compare(self) -> None:
+        """Images for the shown photos (best available now, better ones requested)."""
+        s = self.compare.session
+        if s is None:
+            return
+        shown = s.shown()
+        following = s.candidates[s.first + 4:s.first + 8]
+        zoomed = s.view.scale is not None
+        for key in shown + following:
+            best = self.full_cache.get(key) if zoomed else None
+            if best is not None:
+                self.compare.offer_image(key, best[0], QUALITY_FULL)
+            screen = self.screen_cache.get(key)
+            if screen is not None:
+                self.compare.offer_image(key, screen[0], QUALITY_SCREEN)
+            thumb = self.model.thumbs.get(key)
+            if thumb is not None:
+                self.compare.offer_image(key, thumb, QUALITY_THUMB)
+            prio = Priority.VIEWER_CURRENT if key in shown else Priority.VIEWER_NEIGHBOUR
+            if screen is None:
+                self.previews.request(key, PREVIEW_EDGE_SCREEN, prio)
+            if zoomed and key in shown and best is None:
+                self.previews.request(key, None, prio)
+
+    def _sync_compare(self, change: DecisionChange) -> None:
+        """Rejected candidates leave the grid; undone rejections come back at their place."""
+        s = self.compare.session
+        if s is None:
+            return
+        changed = False
+        for key in change.item_keys:
+            it = self.model.item(key)
+            if it is None:
+                continue
+            if it.mark is Mark.REJECT:
+                changed |= s.remove(key)
+            else:
+                changed |= s.restore(key)
+        self.compare.changed() if changed else self.compare.update()
+
+    def _compare_mark(self, mark: Mark) -> None:
+        s = self.compare.session
+        if s is None or self.session is None or self.history is None or s.focus_key is None:
+            return
+        self.history.apply(mark_change(self.session, [s.focus_key], mark))
+
+    def compare_remove(self) -> None:
+        """X: the focused photo is rejected and leaves the grid (spec clarification)."""
+        self._compare_mark(Mark.REJECT)
+
+    def _compare_rate(self, rating: int) -> None:
+        s = self.compare.session
+        if s is None or self.session is None or self.history is None or s.focus_key is None:
+            return
+        self.history.apply(rating_change(self.session, [s.focus_key], rating))
+
+    def compare_threshold(self, n: int) -> None:
+        """Shift+1–5: candidates with at least n stars; Shift+0: all photos of the group."""
+        s = self.compare.session
+        g = self.grouping.by_id(s.group_id) if s is not None and self.grouping is not None else None
+        if s is None or g is None:
+            return
+        items = {k: it for k in g.members if (it := self.model.item(k)) is not None}
+        source, candidates = ComparisonSession.pick(g.members, items, [], n, Source.STARS if n else Source.ALL)
+        if not candidates:
+            self.notify(f"No photo with ≥ {n}★ in this group", 3000)
+            return
+        s.threshold = n or s.threshold
+        s.set_candidates(source, candidates, focus_key=s.focus_key)
+        if n and not self.store.read_only:
+            self.store.set_setting("compare.min_rating", str(n))
+        self.compare.changed()
+
+    def compare_finish(self) -> None:
+        """Enter: the remaining candidates are kept (one undoable step), then back (FR-023)."""
+        s = self.compare.session
+        if s is not None and s.candidates and self.session is not None and self.history is not None:
+            n = len(s.candidates)
+            self.history.apply(mark_change(self.session, list(s.candidates), Mark.KEEP))
+            self.notify(f"Kept {n} photo{'s' if n != 1 else ''}", 2500)
+        self.close_compare()
+
+    def close_compare(self) -> None:
+        """Back to the gallery on the focused photo."""
+        if self.stack.currentIndex() != COMPARE_PAGE:
+            return
+        s = self.compare.session
+        focus = s.focus_key if s is not None else None
+        self.compare.stop()
+        self.jobs.cancel_where(lambda k: isinstance(k, tuple) and k[0] == "preview" and k[2] != THUMB_EDGE)
+        self.stack.setCurrentIndex(GALLERY_PAGE)
+        if self.proxy.active:
+            self.proxy.refilter()
+            self.update_filter_label()
+        row = self.proxy.row_of(focus) if focus else None
+        if row is None and self.proxy.rowCount():
+            row = 0
+        if row is not None:
+            self.gallery.list.select_row(row)
+        self.gallery.list.setFocus()
+        self.update_sidebar_view()
+        self.update_photo_info()
 
     # -- full screen and chrome (US6) -----------------------------------------------------
 
@@ -1549,7 +1744,10 @@ class MainWindow(QMainWindow):
     def shown_item(self) -> Item | None:
         """The photo the sidebar describes: the large view's photo, or the gallery's current one."""
         page = self.stack.currentIndex()
-        key = self.loupe.key if page == LOUPE_PAGE else self.gallery.list.current_key() if page == GALLERY_PAGE else None
+        if page == COMPARE_PAGE:
+            key = self.compare.session.focus_key if self.compare.session is not None else None
+        else:
+            key = self.loupe.key if page == LOUPE_PAGE else self.gallery.list.current_key() if page == GALLERY_PAGE else None
         return self.model.item(key) if key else None
 
     def update_sidebar_view(self) -> None:
@@ -1559,6 +1757,8 @@ class MainWindow(QMainWindow):
             self.sidebar.set_view(f"Large view · {level}", gallery=False)
         elif page == GALLERY_PAGE:
             self.sidebar.set_view(f"Gallery · {self.proxy.rowCount()} shown", gallery=True)
+        elif page == COMPARE_PAGE:
+            self.sidebar.set_view(f"Comparison · {self.compare.counter_text()}", gallery=False)
         else:
             self.sidebar.set_view("", gallery=True)
 
@@ -1577,6 +1777,8 @@ class MainWindow(QMainWindow):
         self._update_group_section(it)
         if self.stack.currentIndex() == LOUPE_PAGE:
             self._request_exposure([it.base_key, *self._neighbour_keys(1)])
+        elif self.stack.currentIndex() == COMPARE_PAGE:
+            self._request_exposure([it.base_key])
         elif self.metadata_settled and it.base_key not in self.exposure_cache:
             self._exposure_timer.start()
         exposure = self.exposure_cache.get(it.base_key)
@@ -1865,7 +2067,7 @@ class MainWindow(QMainWindow):
     def _reveal(self, change: DecisionChange | GroupingChange) -> None:
         if isinstance(change, GroupingChange):
             return  # the selection stays where the user is
-        if self.stack.currentIndex() == LOUPE_PAGE or not change.item_keys:
+        if self.stack.currentIndex() in (LOUPE_PAGE, COMPARE_PAGE) or not change.item_keys:
             return
         if self.proxy.active:
             self.proxy.refilter()
@@ -1886,6 +2088,8 @@ class MainWindow(QMainWindow):
         self.on_decisions_changed(change)
 
     def on_decisions_changed(self, change: DecisionChange) -> None:
+        if self.stack.currentIndex() == COMPARE_PAGE:
+            self._sync_compare(change)
         self.update_photo_info()
         if self.stack.currentIndex() == LOUPE_PAGE:
             self.loupe.update()
@@ -1929,6 +2133,8 @@ class MainWindow(QMainWindow):
             self.gallery.list.setFocus()
         elif self.stack.currentIndex() == LOUPE_PAGE:
             self.loupe.setFocus()
+        elif self.stack.currentIndex() == COMPARE_PAGE:
+            self.compare.setFocus()
 
     # -- sorting -------------------------------------------------------------------------
 

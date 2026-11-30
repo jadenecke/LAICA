@@ -57,7 +57,7 @@ def test_single_character_matches_keys_only(qtbot, window: MainWindow) -> None: 
     ref = _open(qtbot, window)
     _type(qtbot, ref, "z")
     ids = {r.action_id for r in ref.visible_rows()}
-    assert ids == {"zoom.toggle"}
+    assert ids == {"zoom.toggle", "compare.zoom_toggle"}  # Z in the large view and the comparison
     _type(qtbot, ref, "mod+z")
     assert "edit.undo" in {r.action_id for r in ref.visible_rows()}
 

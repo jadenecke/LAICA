@@ -9,6 +9,7 @@ from PySide6.QtGui import QKeyEvent
 from laica.ui.main_window import MainWindow
 from laica.ui.shortcuts import (
     ActionRegistry,
+    C,
     F,
     G,
     L,
@@ -66,6 +67,21 @@ CONTRACT = [
     (G, "Alt+Right", "group.move_next"), (G, "Alt+Left", "group.move_prev"),
     (G, "Mod+Shift+G", "group.regroup"),
     (G, "Mod+4", "filter.unrated"), (L, "Mod+4", "filter.unrated"),
+    # Comparison (context C)
+    (G, "C", "compare.open"), (L, "C", "compare.open"),
+    (C, "Left", "compare.focus_left"), (C, "Right", "compare.focus_right"),
+    (C, "Up", "compare.focus_up"), (C, "Down", "compare.focus_down"),
+    (C, "PageDown", "compare.page_next"), (C, "PageUp", "compare.page_prev"),
+    (C, "Home", "compare.first"), (C, "End", "compare.last"),
+    (C, "X", "compare.remove"), (C, "Delete", "compare.remove"), (C, "Backspace", "compare.remove"),
+    (C, "P", "compare.keep"), (C, "U", "compare.clear"),
+    *[(C, str(n), f"compare.rate_{n}") for n in range(0, 6)],
+    *[(C, f"Shift+{n}", f"compare.threshold_{n}") for n in range(0, 6)],
+    (C, "Z", "compare.zoom_toggle"), (C, "Plus", "compare.zoom_in"), (C, "Minus", "compare.zoom_out"),
+    (C, "Enter", "compare.finish"), (C, "Escape", "compare.close"),
+    (C, "Mod+Z", "edit.undo"), (C, "Mod+Shift+Z", "edit.redo"),
+    (C, "I", "view.sidebar"), (C, "Tab", "view.chrome"), (C, "F", "view.fullscreen"),
+    (C, "Mod+Slash", "help.reference"),
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

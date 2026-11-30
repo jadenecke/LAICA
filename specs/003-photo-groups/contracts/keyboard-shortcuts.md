@@ -29,14 +29,14 @@ overview, R = restore banner, all = everywhere.
 | Action id | Action | Default key(s) | Context | Effect |
 |-----------|--------|----------------|---------|--------|
 | `compare.open` | Compare group… | C | G, L | Opens the comparison for the current group (candidates: research G9) |
-| `compare.focus` | Move focus between photos | Left, Right, Up, Down | C | Moves focus within the 2×2 grid; past the last/first row the grid slides by one row |
-| `compare.page` | Next / previous four | PageDown, PageUp | C | Slides by one page |
-| `compare.first_last` | First / last candidates | Home, End | C | |
+| `compare.focus_left` / `_right` / `_up` / `_down` | Move focus between photos | Left, Right, Up, Down | C | Moves focus within the 2×2 grid; past the last/first row the grid slides by one row |
+| `compare.page_next` / `compare.page_prev` | Next / previous four | PageDown, PageUp | C | Slides by one page |
+| `compare.first` / `compare.last` | First / last candidates | Home, End | C | |
 | `compare.remove` | Remove photo (reject) | X, Delete, Backspace | C | Marks the focused photo rejected and refills the grid; undoable |
 | `compare.keep` | Keep | P | C | Marks the focused photo kept (stays in the grid) |
 | `compare.clear` | Clear mark | U | C | |
-| `compare.rate` | Rate 1–5, clear rating | 1–5, 0 | C | Rates the focused photo |
-| `compare.threshold` | Candidates: ≥ n stars / all | Shift+1–5, Shift+0 | C | Rebuilds the candidate list from the group with that threshold (Shift+0: all members) |
+| `compare.rate_1`–`compare.rate_5`, `compare.rate_0` | Rate 1–5, clear rating | 1–5, 0 | C | Rates the focused photo |
+| `compare.threshold_1`–`_5`, `compare.threshold_0` | Candidates: ≥ n stars / all | Shift+1–5, Shift+0 | C | Rebuilds the candidate list from the group with that threshold (Shift+0: all members) |
 | `compare.zoom_toggle` | Zoom fit ↔ 100 % (all photos) | Z | C | Synchronised, centred on the focused photo's pointer position |
 | `compare.zoom_in` / `compare.zoom_out` | Zoom step | Plus, Minus | C | As the large view's steps, for all photos |
 | `compare.finish` | Done: keep the remaining photos | Enter | C | Marks all remaining candidates kept (one undoable step; non-candidates untouched), then back to the gallery on the focused photo |
