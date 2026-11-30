@@ -42,6 +42,12 @@ QPushButton {{
 QPushButton:hover {{ border-color: {ACCENT}; }}
 QPushButton:default {{ border-color: {ACCENT}; }}
 QPushButton#danger {{ background: #5a1f22; border-color: {REJECT}; }}
+QPushButton#chip {{
+    background: transparent; border: 1px solid {BORDER}; border-radius: 10px; padding: 1px 7px;
+    font-size: 12px; color: {TEXT_DIM};
+}}
+QPushButton#chip:hover {{ border-color: {ACCENT}; color: {TEXT}; }}
+QPushButton#chip:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: #0d0e10; }}
 QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}
 QSlider::handle:horizontal {{
     width: 12px; margin: -5px 0; border-radius: 6px; background: {TEXT_DIM};

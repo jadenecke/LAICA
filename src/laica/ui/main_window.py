@@ -240,6 +240,7 @@ class MainWindow(QMainWindow):
 
         # -- information sidebar (the status bar only carries short messages) ----------------
         self.sidebar = Sidebar(self.gallery.size_slider)
+        self.sidebar.filter_clicked.connect(self.on_filter_chip)
         body.addWidget(self.sidebar)
         self.stack.currentChanged.connect(lambda _page: self.update_sidebar_view())
         # In the gallery, exposure data for the selected photo is read once navigation pauses.
@@ -349,6 +350,8 @@ class MainWindow(QMainWindow):
             r.register(f"filter.min_{n}", f"Show ≥ {n} star{'s' if n > 1 else ''}", [f"Shift+{n}"], [G, L],
                        lambda n=n: self.set_min_rating(n), group="Filter")
         r.register("filter.min_0", "Clear rating filter", ["Shift+0"], [G, L], lambda: self.set_min_rating(0),
+                   group="Filter")
+        r.register("filter.unrated", "Show unrated", ["Mod+4"], [G, L], lambda: self.set_unrated_only(True),
                    group="Filter")
         r.register("filter.clear", "Clear all filters", ["Escape"], [G], self.clear_filters, group="Filter",
                    enabled=lambda: self.proxy.active)
@@ -460,6 +463,7 @@ class MainWindow(QMainWindow):
         for n in range(1, 6):
             self.add_menu_action("Filter", f"filter.min_{n}")
         self.add_menu_action("Filter", "filter.min_0")
+        self.add_menu_action("Filter", "filter.unrated")
         filters.addSeparator()
         self.add_menu_action("Filter", "filter.clear")
         self.menus["Cull"].addSeparator()
@@ -1761,8 +1765,30 @@ class MainWindow(QMainWindow):
     def set_min_rating(self, rating: int) -> None:
         self._apply_filter(lambda: self.proxy.set_min_rating(rating))
 
+    def set_unrated_only(self, on: bool) -> None:
+        self._apply_filter(lambda: self.proxy.set_unrated_only(on))
+
     def clear_filters(self) -> None:
         self._apply_filter(self.proxy.clear_filters)
+
+    def on_filter_chip(self, name: str) -> None:
+        """A sidebar filter chip (FR-040): the same as its key; an active chip switches off."""
+        marks = {"Kept": ("filter.mark_kept", Mark.KEEP), "Rejected": ("filter.mark_rejected", Mark.REJECT),
+                 "Unmarked": ("filter.mark_unmarked", Mark.NONE)}
+        if name == "Clear":
+            self.registry.trigger("filter.clear")
+        elif name in marks:
+            action, mark = marks[name]
+            self.registry.trigger("filter.mark_all" if self.proxy.mark_filter is mark else action)
+        elif name == "Unrated":
+            if self.proxy.unrated_only:
+                self.set_unrated_only(False)
+            else:
+                self.registry.trigger("filter.unrated")
+        elif name.startswith("★"):
+            n = int(name[1:])
+            self.registry.trigger("filter.min_0" if self.proxy.min_rating == n else f"filter.min_{n}")
+        self.focus_main_view()
 
     def _apply_filter(self, change: Callable[[], None]) -> None:
         in_loupe = self.stack.currentIndex() == LOUPE_PAGE
@@ -1792,8 +1818,17 @@ class MainWindow(QMainWindow):
             parts.append(names[self.proxy.mark_filter])
         if self.proxy.min_rating:
             parts.append(f"≥ {self.proxy.min_rating}★")
+        if self.proxy.unrated_only:
+            parts.append("Unrated")
+        chips = []
+        if self.proxy.mark_filter is not None:
+            chips.append(names[self.proxy.mark_filter])
+        if self.proxy.unrated_only:
+            chips.append("Unrated")
+        if self.proxy.min_rating:
+            chips.append(f"★{self.proxy.min_rating}")
         if parts:
-            self.sidebar.set_filter(f"{' · '.join(parts)}\n{self.proxy.rowCount()} shown · Esc clears")
+            self.sidebar.set_filter(f"{' · '.join(parts)}\n{self.proxy.rowCount()} shown · Esc clears", tuple(chips))
         else:
             self.sidebar.set_filter(None)
         self.update_sidebar_view()

@@ -249,17 +249,22 @@ class GalleryModel(QAbstractListModel):
 
 
 class GalleryFilterProxy(QSortFilterProxyModel):
-    """Mark and minimum-rating filters (FR-019). Accepts everything until a filter is set."""
+    """Mark, minimum-rating and unrated filters (FR-019, feature 003 FR-039).
+
+    Accepts everything until a filter is set. ``unrated_only`` and ``min_rating`` exclude each
+    other (setting one clears the other); either combines with ``mark_filter``.
+    """
 
     def __init__(self) -> None:
         super().__init__()
         self.mark_filter: Mark | None = None
         self.min_rating = 0
+        self.unrated_only = False
         self.setDynamicSortFilter(False)
 
     @property
     def active(self) -> bool:
-        return self.mark_filter is not None or self.min_rating > 0
+        return self.mark_filter is not None or self.min_rating > 0 or self.unrated_only
 
     def _refilter(self, apply: Callable[[], None]) -> None:
         if hasattr(self, "beginFilterChange"):  # Qt ≥ 6.10
@@ -277,18 +282,34 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         self._refilter(lambda: setattr(self, "mark_filter", mark))
 
     def set_min_rating(self, rating: int) -> None:
-        self._refilter(lambda: setattr(self, "min_rating", rating))
+        def apply() -> None:
+            self.min_rating = rating
+            if rating > 0:
+                self.unrated_only = False
+
+        self._refilter(apply)
+
+    def set_unrated_only(self, on: bool) -> None:
+        def apply() -> None:
+            self.unrated_only = on
+            if on:
+                self.min_rating = 0
+
+        self._refilter(apply)
 
     def clear_filters(self) -> None:
         def apply() -> None:
             self.mark_filter = None
             self.min_rating = 0
+            self.unrated_only = False
 
         self._refilter(apply)
 
     def accepts(self, it: Item) -> bool:
         if self.mark_filter is not None and it.mark is not self.mark_filter:
             return False
+        if self.unrated_only:
+            return it.rating == 0
         return it.rating >= self.min_rating
 
     def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex | QPersistentModelIndex) -> bool:  # noqa: N802

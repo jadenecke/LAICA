@@ -75,7 +75,7 @@ def test_filters_combine_and_clear(qtbot, window: MainWindow, sample_folder: Pat
     window.gallery.list.setFocus()
     press(qtbot, window, Qt.Key.Key_Escape)
     assert window.proxy.rowCount() == total
-    assert window.sidebar.filter_box.isHidden()
+    assert "All photos" in window.sidebar.filter_label.text()  # feature 003: the section stays
 
 
 def test_select_all_respects_filter(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001

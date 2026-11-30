@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
     QProgressBar,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSlider,
@@ -26,6 +28,8 @@ from PySide6.QtWidgets import (
 from laica.ui import theme
 
 WIDTH = 272
+# Filter chips (feature 003, research G14): label → what it filters.
+FILTER_CHIPS = ("Kept", "Rejected", "Unmarked", "Unrated", "Clear", "★1", "★2", "★3", "★4", "★5")
 PHOTO_LABELS = (
     "File", "Captured", "Camera", "Lens", "Focal length", "Aperture", "Shutter", "ISO", "Exposure",
     "Position", "Mark", "Rating",
@@ -85,6 +89,8 @@ def _rule() -> QFrame:
 
 
 class Sidebar(QScrollArea):
+    filter_clicked = Signal(str)  # a filter chip's label (FILTER_CHIPS)
+
     def __init__(self, size_slider: QSlider) -> None:
         super().__init__()
         self.setObjectName("sidebar")
@@ -142,7 +148,7 @@ class Sidebar(QScrollArea):
         self.progress_text.setObjectName("dim")
         lay.addWidget(self.progress_text)
 
-        # Filter (only while one is active)
+        # Filter: clickable chips (feature 003, FR-040) and what is shown
         self.filter_box = QWidget()
         fl = QVBoxLayout(self.filter_box)
         fl.setContentsMargins(0, 8, 0, 0)
@@ -150,10 +156,25 @@ class Sidebar(QScrollArea):
         fl.addWidget(_rule())
         fl.addSpacing(6)
         fl.addWidget(_heading("Filter"))
-        self.filter_label = QLabel("")
-        self.filter_label.setWordWrap(True)
+        self.filter_chips: dict[str, QPushButton] = {}
+        for names in (FILTER_CHIPS[:3], FILTER_CHIPS[5:], FILTER_CHIPS[3:5]):
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            for name in names:
+                chip = QPushButton(name)
+                chip.setObjectName("chip")
+                chip.setCheckable(name != "Clear")
+                chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # culling keys keep working
+                chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                chip.clicked.connect(lambda _checked=False, n=name: self.filter_clicked.emit(n))
+                row.addWidget(chip)
+                self.filter_chips[name] = chip
+            row.addStretch(1)
+            fl.addLayout(row)
+        self.filter_label = QLabel("All photos")
+        self.filter_label.setObjectName("dim")
+        self.filter_label.setMinimumHeight(2 * self.filter_label.fontMetrics().lineSpacing() + 4)
         fl.addWidget(self.filter_label)
-        self.filter_box.hide()
         lay.addWidget(self.filter_box)
 
         # Group (feature 003, FR-038)
@@ -232,9 +253,11 @@ class Sidebar(QScrollArea):
         self.progress.setValue(kept + rejected)
         self.progress_text.setText(f"{kept + rejected} of {total} decided" if total else "")
 
-    def set_filter(self, text: str | None) -> None:
-        self.filter_label.setText(text or "")
-        self.filter_box.setVisible(bool(text))
+    def set_filter(self, text: str | None, active: tuple[str, ...] = ()) -> None:
+        """What the filter shows (``None``: all photos) and which chips are on."""
+        self.filter_label.setText(text or "All photos")
+        for name, chip in self.filter_chips.items():
+            chip.setChecked(name in active)
 
     def set_photo(self, info: InfoPanelContent | None) -> None:
         if info == self.photo:

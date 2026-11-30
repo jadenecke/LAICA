@@ -65,6 +65,7 @@ CONTRACT = [
     (G, "M", "group.merge_next"), (G, "Shift+M", "group.merge_prev"), (G, "S", "group.split"),
     (G, "Alt+Right", "group.move_next"), (G, "Alt+Left", "group.move_prev"),
     (G, "Mod+Shift+G", "group.regroup"),
+    (G, "Mod+4", "filter.unrated"), (L, "Mod+4", "filter.unrated"),
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

@@ -115,13 +115,13 @@ mix, the selection never jumps, Alt+Down/Up walk groups, keys and marks work as 
 
 ### Tests for User Story 6 ⚠️
 
-- [ ] T030 [P] [US6] Write tests in tests/ui/test_filters_unrated.py: Mod+4 shows only unrated photos; Shift+3 clears it and vice versa (data-model.md Filter state `unrated_only`); combines with a mark filter; clicking each sidebar chip applies the same filter and highlights it; Esc / the Clear chip removes all; groups with no shown photo are hidden (FR-041)
-- [ ] T031 [P] [US6] Add the contract row `filter.unrated` (Mod+4) to tests/ui/test_shortcut_contract.py
+- [X] T030 [P] [US6] Write tests in tests/ui/test_filters_unrated.py: Mod+4 shows only unrated photos; Shift+3 clears it and vice versa (data-model.md Filter state `unrated_only`); combines with a mark filter; clicking each sidebar chip applies the same filter and highlights it; Esc / the Clear chip removes all; groups with no shown photo are hidden (FR-041)
+- [X] T031 [P] [US6] Add the contract row `filter.unrated` (Mod+4) to tests/ui/test_shortcut_contract.py
 
 ### Implementation for User Story 6
 
-- [ ] T032 [US6] Add `unrated_only` with mutual exclusion against `min_rating` (data-model.md Filter state) to `GalleryFilterProxy` in src/laica/ui/gallery_model.py; register `filter.unrated` in src/laica/ui/main_window.py and include it in `update_filter_label`
-- [ ] T033 [US6] Make the Filter section of src/laica/ui/sidebar.py always visible with flat, non-focusable chips (Kept, Rejected, Unmarked, Unrated, ★1–★5, Clear) that trigger the registered actions and show the active state (research G14)
+- [X] T032 [US6] Add `unrated_only` with mutual exclusion against `min_rating` (data-model.md Filter state) to `GalleryFilterProxy` in src/laica/ui/gallery_model.py; register `filter.unrated` in src/laica/ui/main_window.py and include it in `update_filter_label`
+- [X] T033 [US6] Make the Filter section of src/laica/ui/sidebar.py always visible with flat, non-focusable chips (Kept, Rejected, Unmarked, Unrated, ★1–★5, Clear) that trigger the registered actions and show the active state (research G14)
 
 **Checkpoint**: filters ready for the export's "show unmarked" step.
 
