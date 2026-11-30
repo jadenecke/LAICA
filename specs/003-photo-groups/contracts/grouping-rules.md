@@ -1,0 +1,54 @@
+# Contract: Grouping Rules
+
+What `core/grouping.py` and `core/similarity.py` guarantee. Thresholds are provisional until
+calibrated on the reference set (SC-001); any change bumps `GROUPING_VERSION` (and
+`DESCRIPTOR_VERSION` if descriptors change). Research: G1–G5.
+
+## Inputs
+
+- Items in the folder with capture time (fallback: file time, as feature 001), file name, and
+  optionally a descriptor.
+- The stored grouping (USER and SUGGESTED groups).
+
+## Constants (version 1)
+
+| Name | Value | Meaning |
+|------|-------|---------|
+| `BURST_GAP` | 2.0 s | Photos this close may join with the lower similarity bar |
+| `HARD_GAP` | 120 s | A larger gap always starts a new group |
+| `S_BURST` | 0.70 | Similarity to the previous photo needed within `BURST_GAP` |
+| `S_NEAR` | 0.85 | Similarity to the previous photo needed above `BURST_GAP` |
+| `S_ANCHOR` | 0.70 | Similarity to the group's first photo needed always |
+| Weights | pHash 0.40, colour grid 0.35, histogram 0.25 | `similarity()` composition |
+
+## Rules
+
+1. **Order**: within a day, items are processed by (capture time, file name).
+2. **Day**: the local calendar date of the capture time. A suggested group never spans two days.
+3. **Time-only stage** (no descriptors yet for the day): *b* joins *a*'s group iff same day and
+   Δt ≤ `BURST_GAP`.
+4. **Refined stage** (all descriptors of the day known): *b* joins *a*'s group iff same day,
+   Δt ≤ `HARD_GAP`, `sim(b, anchor) ≥ S_ANCHOR`, and (`Δt ≤ BURST_GAP` and `sim(a, b) ≥ S_BURST`
+   or `sim(a, b) ≥ S_NEAR`). A photo without a descriptor (unreadable) is a single unless rule 3
+   joins it.
+5. **USER groups are fixed**: items in USER groups are never re-segmented; the run of non-USER
+   items between them is segmented on its own (a USER group is a hard boundary). New items never
+   join a USER group.
+6. **Stable ids**: a SUGGESTED group whose member set is unchanged keeps its id; otherwise new ids.
+7. **Never changes decisions**: grouping never alters marks, ratings or files.
+8. **Determinism**: the same inputs give the same groups (no randomness; ties broken by file name).
+
+## Similarity
+
+`sim(a, b) = 0.40·(1 − hamming(phash_a, phash_b)/64) + 0.35·exp(−‖grid_a − grid_b‖ / 40) +
+0.25·Σ min(hist_a, hist_b)`; histograms normalised to sum 1. Symmetric; `sim(a, a) = 1`.
+
+## Test obligations
+
+- Synthetic fixtures (generated, no binaries): bursts with small shifts and noise → one group;
+  a scene change within 1 s → split; same scene after 150 s → split; slow pan across a gradient
+  → anchor stops chaining; two days → never joined; missing descriptors → time-only behaviour;
+  USER groups survive `suggest()`; idempotence and determinism.
+- Reference set evaluation (manual, before release): wrongly joined groups ≤ 2 %, series kept
+  in one group or repairable with merges ≥ 80 % (SC-001). Results recorded in
+  `checklists/validation.md`.
