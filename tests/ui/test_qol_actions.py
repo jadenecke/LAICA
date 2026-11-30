@@ -221,3 +221,48 @@ def test_tab_in_dialog_keeps_focus_behaviour(qtbot, window: MainWindow) -> None:
     assert QApplication.focusWidget() is not d.auto_advance
     assert window.statusBar().isVisible()
     d.close()
+
+
+# -- US7: show in file manager, copy path (T056) ------------------------------------------
+
+
+def _select_key(window: MainWindow, key: str) -> None:
+    row = window.proxy.row_of(key)
+    assert row is not None
+    window.gallery.list.select_row(row)
+
+
+def test_reveal_uses_jpeg_of_pair(qtbot, window: MainWindow, sample_folder: Path, monkeypatch) -> None:  # noqa: ANN001
+    from laica.platform import reveal as rv
+
+    open_and_wait(qtbot, window, sample_folder)
+    shown: list[Path] = []
+    monkeypatch.setattr(rv, "reveal", lambda path, platform=None: shown.append(path) or True)
+    pair = next(it for it in window.model.items if it.jpeg_files and it.raw_files)
+    _select_key(window, pair.base_key)
+    window.gallery.list.setFocus()
+    press(qtbot, window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier | SHIFT)
+    assert shown == [sample_folder.resolve() / pair.jpeg_files[0].name]
+
+
+def test_copy_path(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
+    open_and_wait(qtbot, window, sample_folder)
+    raw_only = next(it for it in window.model.items if it.raw_files and not it.jpeg_files)
+    _select_key(window, raw_only.base_key)
+    window.gallery.list.setFocus()
+    press(qtbot, window, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier | SHIFT)
+    expected = str(sample_folder.resolve() / raw_only.raw_files[0].name)
+    assert QApplication.clipboard().text() == expected
+    # Large view: the shown item.
+    pair = next(it for it in window.model.items if it.jpeg_files and it.raw_files)
+    _select_key(window, pair.base_key)
+    window.open_loupe()
+    press(qtbot, window, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier | SHIFT)
+    assert QApplication.clipboard().text() == str(sample_folder.resolve() / pair.jpeg_files[0].name)
+
+
+def test_reveal_menu_label(window: MainWindow) -> None:
+    from laica.platform.reveal import reveal_label
+
+    texts = [a.text().split("\t")[0] for a in window.menus["File"].actions()]
+    assert reveal_label() in texts and "Copy file path" in texts

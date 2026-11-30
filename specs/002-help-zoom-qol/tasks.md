@@ -220,14 +220,14 @@ behaviour checked manually per platform (spec US7, quickstart Q8).
 
 ### Tests for User Story 7
 
-- [ ] T055 [P] [US7] Write tests in tests/unit/test_reveal.py with `QProcess.startDetached`, the D-Bus call and `QDesktopServices.openUrl` patched: correct program and arguments on each simulated platform, Linux fallback to opening the folder when D-Bus fails
-- [ ] T056 [P] [US7] Write tests in tests/ui/test_qol_actions.py::test_reveal*/test_copy_path*: the JPG of a pair (RAW of a RAW-only item) is used; the clipboard holds the absolute path; the menu label matches the platform
+- [X] T055 [P] [US7] Write tests in tests/unit/test_reveal.py with `QProcess.startDetached`, the D-Bus call and `QDesktopServices.openUrl` patched: correct program and arguments on each simulated platform, Linux fallback to opening the folder when D-Bus fails
+- [X] T056 [P] [US7] Write tests in tests/ui/test_qol_actions.py::test_reveal*/test_copy_path*: the JPG of a pair (RAW of a RAW-only item) is used; the clipboard holds the absolute path; the menu label matches the platform
 
 ### Implementation for User Story 7
 
-- [ ] T057 [P] [US7] Implement `reveal(path)` and `reveal_label()` in src/laica/platform/reveal.py (research H11)
-- [ ] T058 [US7] Register `file.reveal` (Mod+Shift+F) and `file.copy_path` (Mod+Shift+C) for G and L in src/laica/ui/main_window.py and add them to the File menu
-- [ ] T059 [US7] Add the US7 rows to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T055, T056 until green
+- [X] T057 [P] [US7] Implement `reveal(path)` and `reveal_label()` in src/laica/platform/reveal.py (research H11)
+- [X] T058 [US7] Register `file.reveal` (Mod+Shift+F) and `file.copy_path` (Mod+Shift+C) for G and L in src/laica/ui/main_window.py and add them to the File menu
+- [X] T059 [US7] Add the US7 rows to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T055, T056 until green
 
 **Checkpoint**: All user stories work on their own.
 

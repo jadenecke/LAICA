@@ -56,6 +56,8 @@ CONTRACT = [
     (G, "Mod+Shift+O", "file.open_recent"), (L, "Mod+Shift+O", "file.open_recent"),
     (G, "F", "view.fullscreen"), (L, "F", "view.fullscreen"),
     (G, "Tab", "view.chrome"), (L, "Tab", "view.chrome"),
+    (G, "Mod+Shift+F", "file.reveal"), (L, "Mod+Shift+F", "file.reveal"),
+    (G, "Mod+Shift+C", "file.copy_path"), (L, "Mod+Shift+C", "file.copy_path"),
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

@@ -57,6 +57,7 @@ from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, JobScheduler, PreviewSch
 from laica.imaging.previews import PreviewImage, load_preview
 from laica.imaging.raw_develop import DevelopResult, RawDeveloper
 from laica.imaging.thumbnail_cache import DEFAULT_MEMORY_BYTES, THUMB_EDGE, ByteLRU, cache_key
+from laica.platform import reveal
 from laica.platform.paths import app_cache_dir
 from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel, sort_items
@@ -260,6 +261,10 @@ class MainWindow(QMainWindow):
         r.register("file.open", "Open folder…", ["Mod+O"], [G, L], self.choose_folder, group="File")
         r.register("file.open_recent", "Open recent folder…", ["Mod+Shift+O"], [G, L], self.popup_recent,
                    group="File")
+        r.register("file.reveal", reveal.reveal_label(), ["Mod+Shift+F"], [G, L], self.reveal_current,
+                   group="File")
+        r.register("file.copy_path", "Copy file path", ["Mod+Shift+C"], [G, L], self.copy_current_path,
+                   group="File")
         # Native gallery navigation (handled by the list view itself; listed for the overview).
         r.register("nav.next_prev", "Next / previous item", ["Right", "Left"], [G], group="Navigate")
         r.register("nav.rows", "Row down / up", ["Down", "Up"], [G], group="Navigate")
@@ -358,6 +363,9 @@ class MainWindow(QMainWindow):
         self.recent_menu = self.menus["File"].addMenu("Open Recent")
         self.recent_menu.setToolTipsVisible(True)
         self.recent_menu.aboutToShow.connect(self._build_recent_menu)
+        self.menus["File"].addSeparator()
+        self.add_menu_action("File", "file.reveal")
+        self.add_menu_action("File", "file.copy_path")
         self.add_menu_action("View", "loupe.toggle")
         self.add_menu_action("View", "zoom.toggle")
         self.add_menu_action("View", "loupe.info")
@@ -1008,6 +1016,30 @@ class MainWindow(QMainWindow):
         if self.chrome_hidden and self.session is not None:
             c = self.model.counts()
             self.notify(f"{text}    ✓ {c[Mark.KEEP]}  ✕ {c[Mark.REJECT]}  ○ {c[Mark.NONE]}", 1500)
+
+    # -- file manager and clipboard (US7) --------------------------------------------------
+
+    def current_file(self) -> Path | None:
+        """The shown or selected item's file: the JPG of a pair, else its only image (US7)."""
+        if self.session is None:
+            return None
+        key = self.loupe.key if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
+        it = self.model.item(key) if key else None
+        if it is None:
+            return None
+        files = it.jpeg_files or it.raw_files or it.image_files
+        return self.session.folder_path / files[0].name if files else None
+
+    def reveal_current(self) -> None:
+        path = self.current_file()
+        if path is not None and not reveal.reveal(path):
+            self.notify("Could not open the file manager", 3000)
+
+    def copy_current_path(self) -> None:
+        path = self.current_file()
+        if path is not None:
+            QApplication.clipboard().setText(str(path))
+            self.notify(f"Copied: {path}", 3000)
 
     # -- recent folders (US5) ------------------------------------------------------------
 
