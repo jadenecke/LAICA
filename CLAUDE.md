@@ -6,8 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 LAICA is a local, AI/algorithm-assisted photo culling desktop app (Python 3.12, PySide6). The
 governing rules are in `.specify/memory/constitution.md`; feature designs live in `specs/`
-(Spec Kit). Feature 001 (core culling gallery) is implemented. Feature 002 (help menu, gesture zoom,
-quality-of-life actions) is planned in `specs/002-help-zoom-qol/`.
+(Spec Kit). Features 001 (core culling gallery) and 002 (help menu, gesture zoom, quality-of-life actions;
+`specs/002-help-zoom-qol/`) are implemented.
 
 ## Environment and commands
 
@@ -31,6 +31,11 @@ quality-of-life actions) is planned in `specs/002-help-zoom-qol/`.
 - `platform/`: per-user paths and the trash backend.
 - `ui/`: main window, gallery model/delegate/view, loupe (large view), finalize dialog, restore
   banner, settings, and the context-routed shortcut registry (`shortcuts.py`).
+- `core/zoom.py`: the large view's zoom is a float (`ViewerState.scale`, `None` = fit, max 200 %);
+  keys step through `ZOOM_STOPS`. `core/navigation.py` (next unmarked), `core/recent.py`.
+- `platform/reveal.py`: show a file in Finder / Explorer / the freedesktop file manager.
+- `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
+  (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.
 
 ## Rules that are easy to break
@@ -38,7 +43,17 @@ quality-of-life actions) is planned in `specs/002-help-zoom-qol/`.
 - Only `core/finalize.py` may remove or move files (ruff `banned-api`, plus
   `tests/unit/test_removal_isolation.py`). Never write into the user's photo folders.
 - Every user action needs a shortcut registered in `ui/shortcuts.py`'s registry (one meaning per
-  context). `tests/ui/test_shortcut_contract.py` mirrors `contracts/keyboard-shortcuts.md`.
+  context). `tests/ui/test_shortcut_contract.py` mirrors both features'
+  `contracts/keyboard-shortcuts.md`. The Quick Start text refers to keys as `{key:<action id>}`.
+- The registry filters key presses on the native windows of the main window and its modal
+  dialogs (`ActionRegistry.attach`), never app-wide (an app-wide Python event filter crashed
+  PySide now and then), and never while a text field has focus. UI tests must send keys with
+  `tests/ui/conftest.py::press` / `send_key` (to the native window), not `qtbot.keyClick(widget)`.
+- Garbage collection runs on the GUI thread only (`ui/gc_guard.py`, installed in `create_app`);
+  collecting on worker threads crashed PySide now and then.
+- User feedback goes through `MainWindow.notify()` (status bar, or a toast while it is hidden).
+- Exposure data for the info panel is read on demand (`decode_pool.exposure_task`), never during
+  a folder load (perf P4).
 - Worker results reach the GUI through `GuiBridge` (time-boxed draining). Never block the GUI
   thread with I/O or decoding.
 - Per-item Python work during a folder load (parsing, decoding, image conversion) belongs in

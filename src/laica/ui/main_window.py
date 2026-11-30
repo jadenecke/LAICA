@@ -1224,6 +1224,8 @@ class MainWindow(QMainWindow):
         return self._raw_dev
 
     def _maybe_develop(self, no_preview: bool = False) -> None:
+        if self._shut_down:
+            return
         it = self.model.item(self.loupe.key) if self.loupe.key else None
         if it is None or self.session is None or not it.raw_files or it.missing:
             return
@@ -1674,6 +1676,7 @@ class MainWindow(QMainWindow):
         self._generation += 1  # late worker results are ignored from now on
         self.bridge.closed = True
         self._save_view_timer.stop()
+        self._develop_timer.stop()
         self.flush_metadata(background=False)
         self._save_view_state()
         self.watcher.shutdown()

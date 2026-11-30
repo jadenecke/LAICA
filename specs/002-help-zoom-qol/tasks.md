@@ -235,11 +235,11 @@ behaviour checked manually per platform (spec US7, quickstart Q8).
 
 ## Phase 10: Polish & Cross-Cutting Concerns
 
-- [ ] T060 [P] Check that every new action appears in the "?" sheet and the reference, and that no key has two meanings in one context (extend `test_overlay_lists_every_action` in tests/ui/test_shortcut_contract.py if needed)
-- [ ] T061 [P] Update README.md: new shortcuts, mouse/trackpad behaviour, platform notes (macOS menu bar, Linux reveal fallback, Magic Mouse pans)
-- [ ] T062 [P] Update CLAUDE.md: zoom is a float scale (`ViewerState.scale`), registry dispatch is scoped to the main window and skips text fields, `notify()` for user feedback, exposure data read on demand
-- [ ] T063 Run `ruff check .`, `mypy src/laica/core`, `pytest` and `pytest tests/perf -m perf` (P1–P7 plus the zoom budget, SC-007); fix regressions
-- [ ] T064 Run the quickstart.md manual scenarios available on macOS and record results, open items (Windows/Linux, G1) and perf numbers in specs/002-help-zoom-qol/checklists/validation.md
+- [X] T060 [P] Check that every new action appears in the "?" sheet and the reference, and that no key has two meanings in one context (extend `test_overlay_lists_every_action` in tests/ui/test_shortcut_contract.py if needed)
+- [X] T061 [P] Update README.md: new shortcuts, mouse/trackpad behaviour, platform notes (macOS menu bar, Linux reveal fallback, Magic Mouse pans)
+- [X] T062 [P] Update CLAUDE.md: zoom is a float scale (`ViewerState.scale`), registry dispatch is scoped to the main window and skips text fields, `notify()` for user feedback, exposure data read on demand
+- [X] T063 Run `ruff check .`, `mypy src/laica/core`, `pytest` and `pytest tests/perf -m perf` (P1–P7 plus the zoom budget, SC-007); fix regressions
+- [ ] T064 Run the quickstart.md manual scenarios available on macOS and record results, open items (Windows/Linux, G1) and perf numbers in specs/002-help-zoom-qol/checklists/validation.md (automated coverage and perf recorded 2026-11-30; hands-on pass with a real trackpad/mouse and the Windows/Linux runs still open)
 
 ---
 

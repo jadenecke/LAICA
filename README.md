@@ -33,17 +33,39 @@ python -m laica                      # then Ctrl/⌘+O, or drop a folder on the 
 python -m laica /path/to/shoot
 ```
 
-Press `?` at any time for the full list of keyboard shortcuts. The most important ones:
+Press `?` for a quick sheet of all keyboard shortcuts, or **Help ▸ Keyboard Shortcuts**
+(Ctrl/⌘+/) for a searchable list that can stay open while you work. **Help ▸ Quick Start**
+(Shift+F1) walks through a culling pass. The most important keys:
 
 | Action | Key |
 |--------|-----|
 | Keep / Reject / Clear mark | P / X / U |
 | Rate 1–5, clear rating | 1–5, 0 |
+| Next / previous unmarked photo | N / Shift+N |
 | Large view on / off | Enter or Space (Esc to leave) |
-| Zoom fit ↔ 100 %, zoom steps | Z, + / − (in the large view) |
+| Zoom fit ↔ 100 %, zoom steps (fit, 50, 75, 100, 200 %) | Z, + / − (in the large view) |
+| Photo info (camera, lens, exposure) | I (in the large view) |
 | Undo / Redo | Ctrl/⌘+Z, Ctrl/⌘+Shift+Z |
 | Filter by mark / minimum rating | Ctrl/⌘+0…3, Shift+1…5 (Esc clears) |
+| Full screen / hide menu and status bar | F (also F11, or Ctrl+⌘+F on macOS) / Tab |
+| Recent folders | Ctrl/⌘+Shift+O |
+| Show in Finder / Explorer, copy file path | Ctrl/⌘+Shift+F, Ctrl/⌘+Shift+C |
 | Finalize (review and remove rejected files) | Ctrl/⌘+Enter |
+
+### Mouse and trackpad
+
+- **Large view**: the mouse wheel zooms at the pointer (fit … 200 %); pinch on a trackpad does
+  the same. When zoomed in, swipe with two fingers or drag to move around. Double-click switches
+  between fit and 100 %.
+- **Gallery**: pinch, or Ctrl/⌘ + mouse wheel, changes the thumbnail size; the wheel scrolls.
+
+Platform notes:
+- macOS keeps its menu bar visible; Tab hides only the status bar there.
+- Apple's Magic Mouse reports its surface like a trackpad, so swiping on it pans instead of
+  zooming. Ctrl/⌘ + swipe zooms.
+- On Windows, a precision-touchpad pinch arrives as Ctrl + wheel and zooms.
+- On Linux, "Show in File Manager" selects the file in file managers that support the
+  freedesktop interface (Nautilus, Dolphin, Nemo, Caja, Thunar); otherwise it opens the folder.
 
 ## Develop
 
@@ -56,5 +78,5 @@ LAICA_REAL_TRASH=1 pytest tests/integration/test_finalize_real_trash.py   # uses
 python -m tests.tools.make_sample_folder /tmp/laica-sample   # folder for manual checks
 ```
 
-Design documents for the current feature are in `specs/001-core-culling-gallery/`. The project
-rules are in `.specify/memory/constitution.md`.
+Design documents are in `specs/` (one folder per feature: `001-core-culling-gallery`,
+`002-help-zoom-qol`). The project rules are in `.specify/memory/constitution.md`.
