@@ -10,6 +10,7 @@ from laica.ui.main_window import MainWindow
 from laica.ui.shortcuts import (
     ActionRegistry,
     C,
+    E,
     F,
     G,
     L,
@@ -82,6 +83,10 @@ CONTRACT = [
     (C, "Mod+Z", "edit.undo"), (C, "Mod+Shift+Z", "edit.redo"),
     (C, "I", "view.sidebar"), (C, "Tab", "view.chrome"), (C, "F", "view.fullscreen"),
     (C, "Mod+Slash", "help.reference"),
+    # Export (context E: the export overview)
+    (G, "Mod+E", "file.export"), (L, "Mod+E", "file.export"),
+    (E, "Mod+Enter", "export.move"), (E, "Enter", "export.move"), (E, "Escape", "export.cancel"),
+    (E, "F2", "export.rename"), (E, "Mod+U", "export.show_unmarked"), (E, "Mod+Slash", "help.reference"),
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

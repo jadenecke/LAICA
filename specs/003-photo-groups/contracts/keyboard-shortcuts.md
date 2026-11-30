@@ -5,7 +5,7 @@ This contract extends feature 001's
 feature 002's [keyboard-shortcuts.md](../../002-help-zoom-qol/contracts/keyboard-shortcuts.md).
 All rows and rules there still apply. "Mod" = Ctrl on Windows and Linux, Cmd on macOS; "Alt" =
 Option on macOS. Contexts: G = gallery, L = large view, C = comparison (new), F = finalize
-overview, R = restore banner, all = everywhere.
+overview, E = export overview (new), R = restore banner, all = everywhere.
 
 `tests/ui/test_shortcut_contract.py` mirrors the tables below.
 
@@ -52,9 +52,11 @@ overview, R = restore banner, all = everywhere.
 | `file.export` | Export kept photos by group… | Mod+E | G, L | Opens the export overview (nothing moves until confirmed) |
 | `filter.unrated` | Show unrated | Mod+4 | G, L | Only photos without stars; clears a minimum-star filter |
 
-The export overview is a dialog with its own keys: Enter / Mod+Enter = Move (only when the
-confirmation checkbox is ticked), Esc = Cancel, F2 = rename the selected folder row, Mod+U =
-"Show unmarked photos" (closes the overview and applies the unmarked filter).
+The export overview is a dialog with its own shortcut context **E** ("Export overview"):
+`export.move` Enter / Mod+Enter = Move (only when the confirmation checkbox is ticked),
+`export.cancel` Esc = Cancel (while moving: stop after the current photo), `export.rename` F2 =
+rename the selected folder row (and its group), `export.show_unmarked` Mod+U = "Show unmarked
+photos" (closes the overview and applies the unmarked filter).
 
 ## Menus
 

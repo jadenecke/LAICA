@@ -12,6 +12,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from laica.core.models import (
     RESTORE_MATCH_THRESHOLD,
@@ -38,6 +39,9 @@ from laica.core.models import (
 )
 from laica.core.similarity import Descriptor
 from laica.platform.paths import normalise_folder_path
+
+if TYPE_CHECKING:
+    from laica.core.export import ExportPlan, ExportResult
 
 SCHEMA_VERSION = 2
 
@@ -702,6 +706,37 @@ class SessionStore:
             ).fetchall()
         return [(r["base_key"], r["target_path"], r["group_name"], Mark(r["mark"]), r["rating"])
                 for r in rows]
+
+    def apply_export_result(self, folder: Path, result: ExportResult, plan: ExportPlan) -> None:
+        """Moved photos leave the session; one ``export_log`` row each (data-model.md ExportLog).
+
+        One transaction. Their groups lose them (``group_member`` rows cascade with the item).
+        """
+        from laica.core.export import PhotoStatus
+
+        fkey = self.key(folder)
+        entries = {e.item_key: (f, e) for f, e in plan.entries}
+        rows = []
+        for photo in result.photos:
+            if photo.status is not PhotoStatus.MOVED or photo.item_key not in entries:
+                continue
+            _folder, entry = entries[photo.item_key]
+            target = str(photo.targets[0]) if photo.targets else str(plan.target / photo.folder)
+            rows.append((photo.item_key, target, entry.group_name, entry.mark, entry.rating))
+        if not rows:
+            return
+        with self._tx() as c:
+            c.executemany("DELETE FROM item WHERE folder_path=? AND base_key=?",
+                          [(fkey, key) for key, *_rest in rows])
+            c.executemany(
+                "INSERT INTO export_log(folder_path, base_key, target_path, group_name, mark, rating, "
+                "exported_at) VALUES (?,?,?,?,?,?,?)", self._export_log_rows(fkey, rows),
+            )
+            c.execute(
+                "DELETE FROM photo_group WHERE folder_path=? AND id NOT IN "
+                "(SELECT DISTINCT group_id FROM group_member WHERE folder_path=?)", (fkey, fkey),
+            )
+            self._touch(c, fkey)
 
     # -- view state ----------------------------------------------------------------------
 

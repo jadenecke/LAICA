@@ -82,7 +82,7 @@ from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcut_reference import ShortcutReference
-from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, C, G, L, R
+from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, C, E, G, L, R
 from laica.ui.sidebar import InfoPanelContent, Sidebar
 from laica.ui.toast import Toast
 
@@ -149,6 +149,7 @@ class MainWindow(QMainWindow):
         self.restore_banner: RestoreBanner | None = None
         self.trash_factory: Callable[[], object] | None = None  # tests inject a recording trash
         self._finalize_dialog: object | None = None
+        self._export_dialog: Any = None
         self.last_finalize_result: object | None = None
         self.show_finalize_results = True
         self._generation = 0
@@ -373,6 +374,17 @@ class MainWindow(QMainWindow):
         r.register("restore.dismiss", "Dismiss banner (ask next time)", ["Escape"], [R],
                    self.restore_dismiss, group="Restore", enabled=self._banner_shown)
 
+        # Export (feature 003 US4): actions in context E are routed to the open export overview.
+        r.register("file.export", "Export kept photos by group…", ["Mod+E"], [G, L], self.open_export, group="File")
+        exp = lambda name: (lambda: self._export_call(name))  # noqa: E731
+        r.register("export.move", "Move the photos (when confirmed)", ["Mod+Enter", "Enter"], [E], exp("move"),
+                   group="Export")
+        r.register("export.cancel", "Cancel (nothing is moved)", ["Escape"], [E], exp("cancel"), group="Export")
+        r.register("export.rename", "Rename the selected folder (and group)", ["F2"], [E], exp("rename_current"),
+                   group="Export")
+        r.register("export.show_unmarked", "Show unmarked photos instead", ["Mod+U"], [E], exp("show_unmarked"),
+                   group="Export")
+
         # Finalize (US5): actions in context F are routed to the open overview dialog.
         r.register("cull.finalize", "Finalize: review and remove rejected files…", ["Mod+Enter"], [G, L],
                    self.open_finalize, group="Cull")
@@ -467,6 +479,8 @@ class MainWindow(QMainWindow):
         self.recent_menu = self.menus["File"].addMenu("Open Recent")
         self.recent_menu.setToolTipsVisible(True)
         self.recent_menu.aboutToShow.connect(self._build_recent_menu)
+        self.menus["File"].addSeparator()
+        self.add_menu_action("File", "file.export")
         self.menus["File"].addSeparator()
         self.add_menu_action("File", "file.reveal")
         self.add_menu_action("File", "file.copy_path")
@@ -2122,6 +2136,72 @@ class MainWindow(QMainWindow):
         if self.proxy.active:
             self.proxy.refilter()
         self.focus_main_view()
+
+    # -- export (feature 003 US4) ------------------------------------------------------------
+
+    def export_dialog(self) -> Any:
+        """The export overview for the current folder (not shown yet), or None with a message."""
+        if self.session is None or self.history is None:
+            return None
+        if self.store.read_only:
+            self.notify("The catalog is read-only: exporting is not possible in this window", 4000)
+            return None
+        if self.grouping is None:
+            self.notify("Groups are not ready yet", 2500)
+            return None
+        from laica.core.export import default_target
+        from laica.ui.export_dialog import ExportDialog
+
+        last = self.store.get_setting("export.last_target_parent") or ""
+        parent = Path(last) if last and Path(last).is_dir() else None
+        dialog = ExportDialog(
+            self, self.session, lambda: self.grouping, self.bridge,  # type: ignore[arg-type, return-value]
+            default_target(self.session.folder_path, parent),
+            rename_group=self.rename_group_by_id, show_unmarked=lambda: self.set_mark_filter(Mark.NONE),
+            on_exported=self._on_exported,
+        )
+        self.registry.attach(dialog)
+        self._export_dialog = dialog
+        dialog.finished.connect(lambda _code: setattr(self, "_export_dialog", None))
+        return dialog
+
+    def open_export(self) -> None:
+        dialog = self.export_dialog()
+        if dialog is None:
+            return
+        try:
+            dialog.exec()
+        finally:
+            self._export_dialog = None
+        self.focus_main_view()
+
+    def _export_call(self, name: str) -> None:
+        dialog = self._export_dialog
+        if dialog is not None:
+            getattr(dialog, name)()
+
+    def rename_group_by_id(self, group_id: str, name: str) -> None:
+        """A rename from the export overview: an ordinary, undoable grouping change."""
+        if self.grouping is None or self.store.read_only:
+            return
+        g = self.grouping.by_id(group_id)
+        if g is not None and name != self.grouping.display_name(g):
+            from laica.core.grouping import rename
+
+            self.apply_grouping_change(rename(self.grouping, g, name))
+
+    def _on_exported(self, plan: Any, result: Any) -> None:
+        """Record the moved photos (export log), forget them in undo, refresh the gallery (G13)."""
+        if self.session is None:
+            return
+        self.store.apply_export_result(self.session.folder_path, result, plan)
+        if self.history is not None:
+            self.history.drop_items(set(result.moved_keys))
+        if not self.store.read_only:
+            self.store.set_setting("export.last_target_parent", str(plan.target.parent))
+        n = len(result.moved_keys)
+        self.notify(f"Exported {n} photo{'s' if n != 1 else ''} to {plan.target}", 5000)
+        self._rescan()
 
     def _finalize_call(self, name: str) -> None:
         dialog = getattr(self, "_finalize_dialog", None)

@@ -42,6 +42,9 @@ QPushButton {{
 QPushButton:hover {{ border-color: {ACCENT}; }}
 QPushButton:default {{ border-color: {ACCENT}; }}
 QPushButton#danger {{ background: #5a1f22; border-color: {REJECT}; }}
+QPushButton:disabled, QPushButton#danger:disabled {{
+    background: {SURFACE}; border-color: {BORDER}; color: {TEXT_DIM};
+}}
 QPushButton#chip {{
     background: transparent; border: 1px solid {BORDER}; border-radius: 10px; padding: 1px 7px;
     font-size: 12px; color: {TEXT_DIM};

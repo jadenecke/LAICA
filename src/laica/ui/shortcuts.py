@@ -1,7 +1,7 @@
 """Central, context-routed action registry (contracts/keyboard-shortcuts.md, research R13).
 
 * Contexts: ``G`` gallery, ``L`` large view, ``C`` comparison (feature 003), ``F`` finalize
-  overview, ``R`` restore banner.
+  overview, ``E`` export overview (feature 003), ``R`` restore banner.
 * Each chord has exactly one meaning per context; registering a clash raises.
 * Number keys are matched by *physical* key (main row and numpad), so Shift+1 works on US, DE and
   FR layouts.
@@ -32,10 +32,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-G, L, C, F, R = "G", "L", "C", "F", "R"
-ALL_CONTEXTS = (G, L, C, F, R)
+G, L, C, F, E, R = "G", "L", "C", "F", "E", "R"
+ALL_CONTEXTS = (G, L, C, F, E, R)
 CONTEXT_TITLES = {G: "Gallery", L: "Large view", C: "Comparison", F: "Finalize overview",
-                  R: "Restore banner"}
+                  E: "Export overview", R: "Restore banner"}
 
 IS_MAC = sys.platform == "darwin"
 _TEXT_INPUTS = (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)

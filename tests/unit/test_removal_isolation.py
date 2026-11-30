@@ -1,4 +1,8 @@
-"""Only laica/core/finalize.py may remove files (T054, constitution Principle III, research R9)."""
+"""Only finalize and export may remove or move files (T054, feature 003 T043, constitution III).
+
+Finalize (rejected files to the trash) and the export (confirmed moves of kept photos, through
+``laica.platform.fs_move``) are the only two file-moving paths (feature 003 research G11).
+"""
 
 from __future__ import annotations
 
@@ -15,6 +19,8 @@ SRC = ROOT / "src" / "laica"
 ALLOWED = {
     SRC / "core" / "finalize.py",
     SRC / "platform" / "trash.py",
+    SRC / "core" / "export.py",
+    SRC / "platform" / "fs_move.py",
     SRC / "imaging" / "thumbnail_cache.py",  # its own cache directory only
 }
 
@@ -60,3 +66,16 @@ def test_no_removal_calls_outside_allowed_modules() -> None:
             if _PATTERNS.search(code):
                 offenders.append(f"{py.relative_to(ROOT)}:{n}: {line.strip()}")
     assert not offenders, "\n".join(offenders)
+
+
+def test_only_export_may_import_fs_move() -> None:
+    probe = SRC / "ui" / "_fs_move_probe.py"
+    probe.write_text("from laica.platform import fs_move\n\n\ndef f(a, b):\n    fs_move.move(a, b)\n")
+    try:
+        proc = subprocess.run([*_ruff(), "check", "--select", "TID251", str(probe)],
+                              capture_output=True, text=True, cwd=ROOT)
+    finally:
+        probe.unlink()
+    assert proc.returncode != 0 and "TID251" in proc.stdout
+    importers = [p for p in SRC.rglob("*.py") if "fs_move" in p.read_text() and p.name != "fs_move.py"]
+    assert importers == [SRC / "core" / "export.py"]

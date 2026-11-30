@@ -47,8 +47,9 @@ extend-exclude = [".specify"]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "TID"]
 ignore = ["E501"]  # long lines are handled by the formatter
 
-# Constitution Principle III: only laica/core/finalize.py may remove or move files
-# (research R9). Instance-method calls such as `some_path.unlink()` cannot be
+# Constitution Principle III: only laica/core/finalize.py (Finalize: rejected files to the trash)
+# and laica/core/export.py (feature 003: confirmed export moves, through laica/platform/fs_move.py)
+# may remove or move files (research R9, feature 003 research G11). Instance-method calls such as `some_path.unlink()` cannot be
 # resolved statically; tests/unit/test_removal_isolation.py adds a textual check.
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "os.remove".msg = "File removal is only allowed in laica/core/finalize.py (constitution III)."
@@ -63,10 +64,13 @@ ignore = ["E501"]  # long lines are handled by the formatter
 "shutil.move".msg = "Moving files is only allowed in laica/core/finalize.py (constitution III)."
 "send2trash".msg = "Trash access goes through laica.platform.trash, used only by laica/core/finalize.py."
 "laica.platform.trash".msg = "Only laica/core/finalize.py may use the trash backend (constitution III)."
+"laica.platform.fs_move".msg = "Only laica/core/export.py may move files for the export (constitution III)."
 
 [tool.ruff.lint.per-file-ignores]
 "src/laica/core/finalize.py" = ["TID251"]
 "src/laica/platform/trash.py" = ["TID251"]
+"src/laica/core/export.py" = ["TID251"]
+"src/laica/platform/fs_move.py" = ["TID251"]
 # Caches in the per-user cache directory (never the photo folder) may replace their own files.
 "src/laica/imaging/thumbnail_cache.py" = ["TID251"]
 # Tests create and clean up their own temporary files and use the trash backends directly.
