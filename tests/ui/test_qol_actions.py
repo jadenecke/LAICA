@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 from laica.core.models import Mark
 from laica.ui.main_window import LOUPE_PAGE, MainWindow
@@ -151,4 +152,72 @@ def test_settings_has_reopen_option(qtbot, window: MainWindow) -> None:  # noqa:
     assert not d.reopen_last.isChecked()
     d.reopen_last.setChecked(True)
     assert window.store.get_bool("startup.reopen_last")
+    d.close()
+
+
+# -- US6: full screen and hidden chrome (T051) --------------------------------------------
+
+
+def test_fullscreen_toggle_restores_state(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
+    open_and_wait(qtbot, window, sample_folder)
+    window.showMaximized()
+    QApplication.processEvents()
+    window.gallery.list.setFocus()
+    press(qtbot, window, Qt.Key.Key_F)
+    assert window.isFullScreen()
+    press(qtbot, window, Qt.Key.Key_F)
+    assert not window.isFullScreen() and window.isMaximized()
+    window.showNormal()
+    QApplication.processEvents()
+    window.registry.trigger("view.fullscreen")
+    assert window.isFullScreen()
+    window.registry.trigger("view.fullscreen")
+    assert not window.isFullScreen() and not window.isMaximized()
+
+
+def test_platform_fullscreen_chord(window: MainWindow) -> None:
+    from laica.ui.shortcuts import IS_MAC, chord
+
+    spec = "Meta+Mod+F" if IS_MAC else "F11"
+    action = window.registry.binding("G", chord(spec))
+    assert action is not None and action.id == "view.fullscreen"
+
+
+def test_hide_chrome_with_tab(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
+    from laica.ui.shortcuts import IS_MAC
+
+    open_and_wait(qtbot, window, sample_folder)
+    window.store.set_setting("auto_advance", "false")
+    lst = window.gallery.list
+    lst.setFocus()
+    press(qtbot, window, Qt.Key.Key_Tab)
+    assert not window.statusBar().isVisible()
+    assert window.menuBar().isVisible() is IS_MAC  # macOS keeps its global menu bar
+    assert QApplication.focusWidget() is lst  # Tab did not move focus
+    assert window.store.get_bool("view.chrome_hidden")
+    press(qtbot, window, Qt.Key.Key_X)
+    assert window.toast.isVisible() and "Rejected" in window.toast.text()
+    # Remembered for the next window.
+    from laica.ui.shortcuts import ActionRegistry
+
+    w2 = MainWindow(window.store, ActionRegistry())
+    qtbot.addWidget(w2)
+    w2.show()
+    assert not w2.statusBar().isVisible()
+    w2.close()
+    press(qtbot, window, Qt.Key.Key_Tab)
+    assert window.statusBar().isVisible() and window.menuBar().isVisible()
+
+
+def test_tab_in_dialog_keeps_focus_behaviour(qtbot, window: MainWindow) -> None:  # noqa: ANN001
+    from laica.ui.settings_dialog import SettingsDialog
+
+    d = SettingsDialog(window, window.store)
+    window.registry.attach(d)
+    d.show()
+    d.auto_advance.setFocus()
+    qtbot.waitUntil(d.isVisible)
+    press(qtbot, window, Qt.Key.Key_Tab)
+    assert QApplication.focusWidget() is not d.auto_advance
+    assert window.statusBar().isVisible()
     d.close()

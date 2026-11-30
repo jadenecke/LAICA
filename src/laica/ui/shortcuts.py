@@ -45,9 +45,12 @@ class Chord:
     mod: bool = False
     shift: bool = False
     alt: bool = False
+    meta: bool = False  # the Control key on macOS (Qt's MetaModifier); used for Ctrl+Cmd+F only
 
     def label(self) -> str:
         parts = []
+        if self.meta:
+            parts.append("⌃" if IS_MAC else "Meta")
         if self.mod:
             parts.append("⌘" if IS_MAC else "Ctrl")
         if self.shift:
@@ -70,7 +73,7 @@ def chord(spec: str) -> Chord:
     parts = spec.split("+")
     key = parts[-1] if parts[-1] else "Plus"
     mods = {p.lower() for p in parts[:-1]}
-    return Chord(key=key, mod="mod" in mods, shift="shift" in mods, alt="alt" in mods)
+    return Chord(key=key, mod="mod" in mods, shift="shift" in mods, alt="alt" in mods, meta="meta" in mods)
 
 
 @dataclass
@@ -154,6 +157,7 @@ def chord_from_event(event: QKeyEvent) -> Chord | None:
     mod = bool(mods & Qt.KeyboardModifier.ControlModifier)
     shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
     alt = bool(mods & Qt.KeyboardModifier.AltModifier)
+    meta = bool(mods & Qt.KeyboardModifier.MetaModifier)
     key = event.key()
     name: str | None = None
     # "/" is matched by what the key types, so it works where "/" needs Shift (e.g. Shift+7 on
@@ -174,7 +178,7 @@ def chord_from_event(event: QKeyEvent) -> Chord | None:
             return None
     if name in _SHIFT_INSENSITIVE:
         shift = False
-    return Chord(name, mod=mod, shift=shift, alt=alt)
+    return Chord(name, mod=mod, shift=shift, alt=alt, meta=meta)
 
 
 class ShortcutClashError(ValueError):

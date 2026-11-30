@@ -49,7 +49,8 @@ def _spellings(ch: Chord) -> set[str]:
     out: set[str] = {ch.label().lower()}
     for mods in mods_variants:
         for key in _key_names(ch.key):
-            parts = [*mods, *(["shift"] if ch.shift else []), *(["alt"] if ch.alt else []), key]
+            parts = [*(["meta"] if ch.meta else []), *mods, *(["shift"] if ch.shift else []),
+                     *(["alt"] if ch.alt else []), key]
             out.add("+".join(parts))
     return out
 
@@ -129,7 +130,8 @@ class ShortcutReference(QWidget):
         for ch in a.chords:
             spellings |= _spellings(ch)
         text = " | ".join([a.title.lower(), a.group.lower(), group_title.lower(), *sorted(spellings)])
-        bare = frozenset(n for ch in a.chords if not (ch.mod or ch.shift or ch.alt) for n in _key_names(ch.key))
+        bare = frozenset(n for ch in a.chords if not (ch.mod or ch.shift or ch.alt or ch.meta)
+                         for n in _key_names(ch.key))
         return ReferenceRow(a.id, a.title, a.shortcut_label(), group_title, text, bare)
 
     def rebuild(self) -> None:

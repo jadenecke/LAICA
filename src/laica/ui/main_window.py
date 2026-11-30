@@ -235,6 +235,8 @@ class MainWindow(QMainWindow):
         self._register_actions()
         self.registry.attach(self)
         self.set_empty_message(self.welcome_text())
+        self._was_maximized = False
+        self.set_chrome_hidden(self.store.get_bool("view.chrome_hidden"))
         self._shortcut_reference: ShortcutReference | None = None
         self.stack.currentChanged.connect(lambda _i: self._refresh_reference())
 
@@ -347,6 +349,10 @@ class MainWindow(QMainWindow):
             r.register(f"zoom.pan_{name}", f"Pan {name} (or drag)", [f"Shift+{key}"], [L],
                        lambda dx=dx, dy=dy: self.loupe.pan(0.1 * dx, 0.1 * dy), group="Zoom")
         r.register("settings.open", "Settings…", ["Mod+Comma"], [G, L], self.open_settings, group="Edit")
+        r.register("view.fullscreen", "Full screen on / off", ["F", "Meta+Mod+F" if IS_MAC else "F11"], [G, L],
+                   self.toggle_fullscreen, group="View")
+        r.register("view.chrome", "Hide / show menu and status bar" if not IS_MAC else "Hide / show status bar",
+                   ["Tab"], [G, L], self.toggle_chrome, group="View")
 
         self.add_menu_action("File", "file.open")
         self.recent_menu = self.menus["File"].addMenu("Open Recent")
@@ -389,6 +395,9 @@ class MainWindow(QMainWindow):
         self.menus["View"].addSeparator()
         self.add_menu_action("View", "view.sort_time")
         self.add_menu_action("View", "view.sort_name")
+        self.menus["View"].addSeparator()
+        self.add_menu_action("View", "view.fullscreen")
+        self.add_menu_action("View", "view.chrome")
         self.add_menu_action("Help", "help.reference")
         self.add_menu_action("Help", "help.shortcuts")
         self.add_menu_action("Help", "help.quick_start")
@@ -757,6 +766,7 @@ class MainWindow(QMainWindow):
         current = lst.current_key()
         base_row = self.proxy.row_of(current) if current else None
         self.history.apply(mark_change(self.session, keys, mark))
+        self._decision_feedback({Mark.KEEP: "✓ Kept", Mark.REJECT: "✕ Rejected"}.get(mark, "Mark cleared"))
         advance = mark is not Mark.NONE and self.store.get_bool("auto_advance")
         self.after_decision(keys, base_row, advance)
 
@@ -964,6 +974,40 @@ class MainWindow(QMainWindow):
         self.screen_cache.put(key, (img, is_full))
         if key == self.loupe.key:
             self.loupe.offer_image(key, img, QUALITY_SCREEN)
+
+    # -- full screen and chrome (US6) -----------------------------------------------------
+
+    def toggle_fullscreen(self) -> None:
+        """Full screen on the current screen; leaving restores maximised or normal (FR-026)."""
+        if self.isFullScreen():
+            if self._was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+        else:
+            self._was_maximized = self.isMaximized()
+            self.showFullScreen()
+
+    @property
+    def chrome_hidden(self) -> bool:
+        return self.store.get_bool("view.chrome_hidden")
+
+    def toggle_chrome(self) -> None:
+        self.set_chrome_hidden(not self.chrome_hidden)
+
+    def set_chrome_hidden(self, hidden: bool) -> None:
+        """Hide the status bar and, except on macOS (global menu bar), the menu bar (FR-027)."""
+        self.statusBar().setVisible(not hidden)
+        if not IS_MAC:
+            self.menuBar().setVisible(not hidden)
+        if hidden != self.chrome_hidden and not self.store.read_only:
+            self.store.set_setting("view.chrome_hidden", "true" if hidden else "false")
+
+    def _decision_feedback(self, text: str) -> None:
+        """While the status bar (with the counts) is hidden, confirm decisions with a toast."""
+        if self.chrome_hidden and self.session is not None:
+            c = self.model.counts()
+            self.notify(f"{text}    ✓ {c[Mark.KEEP]}  ✕ {c[Mark.REJECT]}  ○ {c[Mark.NONE]}", 1500)
 
     # -- recent folders (US5) ------------------------------------------------------------
 
@@ -1202,6 +1246,7 @@ class MainWindow(QMainWindow):
         current = self.gallery.list.current_key()
         base_row = self.proxy.row_of(current) if current else None
         self.history.apply(rating_change(self.session, keys, rating))
+        self._decision_feedback("★" * rating if rating else "Rating cleared")
         self.after_decision(keys, base_row, advance=False)
 
     # -- filters (FR-019) ------------------------------------------------------------------

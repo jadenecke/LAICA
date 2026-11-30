@@ -199,13 +199,13 @@ restart (spec US6).
 
 ### Tests for User Story 6
 
-- [ ] T051 [P] [US6] Write tests in tests/ui/test_qol_actions.py::test_fullscreen*/test_chrome*: F enters and leaves full screen and restores a maximised or normal window; the platform chord also works; Tab hides the status bar (and menu bar off macOS) and does not move focus; a reject while hidden shows a toast; `view.chrome_hidden` is restored in a new window; Tab inside the finalize dialog still moves focus
+- [X] T051 [P] [US6] Write tests in tests/ui/test_qol_actions.py::test_fullscreen*/test_chrome*: F enters and leaves full screen and restores a maximised or normal window; the platform chord also works; Tab hides the status bar (and menu bar off macOS) and does not move focus; a reject while hidden shows a toast; `view.chrome_hidden` is restored in a new window; Tab inside the finalize dialog still moves focus
 
 ### Implementation for User Story 6
 
-- [ ] T052 [US6] Register `view.fullscreen` (F, plus Ctrl+Cmd+F on macOS or F11 elsewhere) for G and L in src/laica/ui/main_window.py, remembering and restoring the previous window state (research H10)
-- [ ] T053 [US6] Register `view.chrome` (Tab) for G and L in src/laica/ui/main_window.py: hide/show status bar and, except on macOS, the menu bar; persist `view.chrome_hidden` (data-model.md Preferences); add both actions to the View menu
-- [ ] T054 [US6] Add the US6 rows to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T051 until green
+- [X] T052 [US6] Register `view.fullscreen` (F, plus Ctrl+Cmd+F on macOS or F11 elsewhere) for G and L in src/laica/ui/main_window.py, remembering and restoring the previous window state (research H10)
+- [X] T053 [US6] Register `view.chrome` (Tab) for G and L in src/laica/ui/main_window.py: hide/show status bar and, except on macOS, the menu bar; persist `view.chrome_hidden` (data-model.md Preferences); add both actions to the View menu
+- [X] T054 [US6] Add the US6 rows to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T051 until green
 
 **Checkpoint**: US6 works on its own.
 
