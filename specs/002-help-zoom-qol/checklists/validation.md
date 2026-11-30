@@ -32,10 +32,10 @@
 | H6 | "?" sheet names Mod+/ | `test_help.py::test_sheet_footer_names_reference` | ✅ automated |
 | H7 | Empty window names keys | `test_help.py::test_empty_page_hint` | ✅ automated |
 | H8 | Quick Start keys, About offline | `test_quick_start_keys_resolve`, `test_quick_start_dialog`, `test_about_offline` | ✅ automated |
-| Z1–Z2 | Pinch / wheel zoom at pointer, limits | `tests/ui/test_gesture_zoom.py` (synthesised events), `tests/unit/test_zoom.py` | ✅ automated · ⏳ real trackpad/mouse |
-| Z3–Z4 | Swipe: nothing at fit, pans when zoomed | `test_trackpad_swipe_pans_only_when_zoomed` | ✅ automated · ⏳ real trackpad (momentum) |
+| Z1–Z2 | Pinch / wheel zoom at pointer, limits | `tests/ui/test_gesture_zoom.py` (synthesised events), `tests/unit/test_zoom.py` | ✅ automated · ✅ real trackpad (user, 2026-11-30) · ⏳ wheel mouse |
+| Z3–Z4 | Swipe: nothing at fit, pans when zoomed | `test_trackpad_swipe_pans_only_when_zoomed` | ✅ automated · ✅ real trackpad (user, 2026-11-30) |
 | Z5–Z6 | Keys step from gesture scale; carry-over | `test_keys_step_from_gesture_scale`, `test_gesture_zoom_carries_to_next_item` | ✅ automated |
-| Z7 | Gallery pinch / Mod+wheel | `tests/ui/test_gallery.py::test_mod_wheel_and_pinch_resize` and neighbours | ✅ automated · ⏳ real trackpad |
+| Z7 | Gallery pinch / Mod+wheel | `tests/ui/test_gallery.py::test_mod_wheel_and_pinch_resize` and neighbours | ✅ automated · ✅ real trackpad (user, 2026-11-30) |
 | Z8 | Windows precision-touchpad pinch | — | ⏳ Windows |
 | Q1 | N / Shift+N, filter, none left | `tests/ui/test_qol_actions.py::test_next_unmarked*`, `test_none_left_shows_message`, `tests/unit/test_navigation.py` | ✅ automated |
 | Q2 | Info panel values, follows, remembered | `tests/ui/test_info_panel.py`, `tests/unit/test_exposure.py` | ✅ automated |
@@ -91,6 +91,7 @@ native causes, from macOS crash reports:
 
 ## Not yet done
 
-- Hands-on pass on a real display with a real trackpad, a wheel mouse and real camera files
-  (gesture feel, momentum panning, Finder reveal), and the Windows/Linux runs (Z8, G1, G2).
+- Hands-on trackpad check done by the user on macOS (2026-11-30): looks fine.
+- Still open: a wheel mouse, real camera files and Finder reveal by hand, and the Windows/Linux
+  runs (Z8, G1, G2).
 - P4 recheck on an idle machine.
