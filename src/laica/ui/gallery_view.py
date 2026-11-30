@@ -110,6 +110,7 @@ class GalleryList(QListView):
         self.group_rows = False
         self.group_flow = False  # gallery with bands: free layout with a gap at group boundaries
         self.columns = 1
+        self.flow_width = 1
         self.header_text: Callable[[str], tuple[str, str]] = lambda _gid: ("", "")
         self.header_buttons: Callable[[], list[tuple[str, str]]] = lambda: []  # (action, label)
         self._row_tops: list[int] = []
@@ -157,9 +158,13 @@ class GalleryList(QListView):
         if not self.verticalScrollBar().isVisible():
             width -= self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, self)
         width = max(1, width)
-        columns = max(1, width // cell.width())
+        self.flow_width = width
+        # With gaps between groups, every row keeps room for one minimum gap, so a group can
+        # begin in a row that ends another without dropping a column.
+        usable = width - GROUP_HGAP if self.group_flow else width
+        columns = max(1, usable // cell.width())
         self.columns = columns
-        grid = QSize(max(cell.width(), width // columns) if width >= cell.width() else cell.width(), cell.height())
+        grid = QSize(max(cell.width(), usable // columns) if usable >= cell.width() else cell.width(), cell.height())
         if grid != self.gridSize():
             self.setGridSize(grid)
 
@@ -220,6 +225,7 @@ class GalleryList(QListView):
         if on == self.group_flow:
             return
         self.group_flow = on
+        self.layout_grid()
         self._apply_layout_mode()
         self.doItemsLayout()
         self.viewport().update()
@@ -240,7 +246,12 @@ class GalleryList(QListView):
             self._place_flow()
 
     def _place_flow(self) -> None:
-        """Rows as in the grid, plus ``GROUP_HGAP`` at each group boundary (wrapping earlier)."""
+        """Rows as in the grid, with space at group boundaries, justified like block text.
+
+        Each boundary gets at least ``GROUP_HGAP``; the space left at the end of a row is shared
+        among the row's boundaries, so rows fill the width. A full row without a boundary is
+        centred; a short last row stays left-aligned.
+        """
         model = self.model()
         self._row_tops = []
         if model is None or model.rowCount() == 0:
@@ -248,21 +259,41 @@ class GalleryList(QListView):
         grid = self.gridSize()
         cell = self.delegate.cell_size()
         gw, gh = max(1, grid.width()), max(1, grid.height())
-        width = max(gw, self.columns * gw)
+        width = max(gw, self.flow_width)
         x_off = max(0, (gw - cell.width()) // 2)
-        x, y, last = 0, 0, None
+        # Pass 1: fill rows greedily with the minimum gap.
+        lines: list[list[tuple[int, bool]]] = []  # (row, boundary before it within the line)
+        line: list[tuple[int, bool]] = []
+        used, last = 0, None
         for r in range(model.rowCount()):
-            idx = model.index(r, 0)
-            info = idx.data(GroupRole)
+            info = model.index(r, 0).data(GroupRole)
             gid = info.group_id if isinstance(info, GroupInfo) else ""
-            if r and gid != last:
-                x += GROUP_HGAP
-            if x and x + gw > width + 1:
-                x, y = 0, y + gh
-            self.setPositionForIndex(QPoint(x + x_off, y), idx)
-            self._row_tops.append(y)
-            x += gw
+            boundary = r > 0 and gid != last
+            need = gw + (GROUP_HGAP if boundary and line else 0)
+            if line and used + need > width + 1:
+                lines.append(line)
+                line, used = [], 0
+                need = gw
+            line.append((r, boundary and bool(line)))
+            used += need
             last = gid
+        if line:
+            lines.append(line)
+        # Pass 2: place, sharing the leftover space among the boundaries of each full line.
+        for n, row_items in enumerate(lines):
+            y = n * gh
+            gaps = sum(1 for _r, b in row_items if b)
+            used = len(row_items) * gw + gaps * GROUP_HGAP
+            full = n < len(lines) - 1 or len(row_items) * gw + gaps * GROUP_HGAP + gw > width
+            extra = (width - used) / gaps if gaps and full else 0.0
+            # A full row without a boundary is centred: the room kept for a gap splits evenly.
+            x = max(0.0, (width - used) / 2) if not gaps and full else 0.0
+            for r, boundary in row_items:
+                if boundary:
+                    x += GROUP_HGAP + extra
+                self.setPositionForIndex(QPoint(round(x) + x_off, y), model.index(r, 0))
+                self._row_tops.append(y)
+                x += gw
 
     def _place_rows(self) -> None:
         """Every group starts a new row below its header; rows wrap at the current width."""
@@ -349,7 +380,10 @@ class GalleryList(QListView):
             left = first_rect.center().x() + 1 - grid // 2
             right = last_rect.center().x() + 1 - grid // 2 + grid
             keys = [str(model.index(k, 0).data(KeyRole)) for k in run]
-            image_tops = [self.delegate.image_rects[k].top() for k in keys if k in self.delegate.image_rects]
+            # Offsets inside the cell, so names stay right after scrolling (only part of the view
+            # is repainted then).
+            image_tops = [self.visualRect(model.index(k, 0)).top() + self.delegate.image_offsets[key]
+                          for k, key in zip(run, keys, strict=True) if key in self.delegate.image_offsets]
             self.delegate.paint_band_title(painter, QRect(left, top, right - left, first_rect.height()),
                                            min(image_tops) if image_tops else None, info,
                                            prev if isinstance(prev, GroupInfo) else None, keys[0])
@@ -677,8 +711,8 @@ class GalleryView(QWidget):
             return
         current = self.list.currentIndex()
         self.delegate.band_titles = on
-        self.list.apply_size()
         self.list.group_flow = on
+        self.list.apply_size()
         self.list._apply_layout_mode()
         self.list.doItemsLayout()
         if current.isValid():

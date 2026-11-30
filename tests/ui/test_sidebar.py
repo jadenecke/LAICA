@@ -139,7 +139,10 @@ def test_gallery_columns_fill_the_width_at_every_size(qtbot, tmp_path: Path, win
             vw -= lst.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, lst)
         rects = [lst.visualRect(lst.model().index(r, 0)) for r in range(lst.model().rowCount())]
         first_row = [r for r in rects if r.y() == rects[0].y()]
-        expected = max(1, (vw - 1) // cell)
+        from laica.ui.gallery_view import GROUP_HGAP
+
+        reserve = GROUP_HGAP if lst.group_flow else 0  # with group bands a row keeps room for one gap
+        expected = max(1, (vw - 1 - reserve) // cell)
         assert len(first_row) == expected, f"size {window.gallery.thumb_size}"
         # Even margins: the space left of the first and right of the last thumbnail match.
         left, right = first_row[0].left(), vw - 1 - first_row[-1].right()

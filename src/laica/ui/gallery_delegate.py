@@ -43,7 +43,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self.group_rows = False  # group gallery: headers instead of bands and pills
         self.band_titles = False  # gallery with bands: a title strip above the thumbnails
         self.current_group: str | None = None  # group of the selected photo (highlighted band)
-        self.image_rects: dict[str, QRect] = {}  # where each photo was painted (viewport coordinates)
+        self.image_offsets: dict[str, int] = {}  # photo's top within its cell (names sit above it)
         self.box_ratio = 1.0  # thumbnail box height / width: < 1 for shoots of landscape photos
 
     # -- geometry ------------------------------------------------------------------------
@@ -143,7 +143,7 @@ class GalleryDelegate(QStyledItemDelegate):
         else:
             self._paint_placeholder(painter, box, it)
 
-        self.image_rects[it.base_key] = QRect(image_rect)
+        self.image_offsets[it.base_key] = image_rect.top() - option.rect.top()  # type: ignore[attr-defined]
         self._paint_pair_badge(painter, image_rect, it)
         self.paint_mark(painter, image_rect, it)
         self.paint_rating(painter, image_rect, it)
