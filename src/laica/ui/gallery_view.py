@@ -32,6 +32,7 @@ from PySide6.QtGui import (
     QDragLeaveEvent,
     QDragMoveEvent,
     QDropEvent,
+    QMouseEvent,
     QNativeGestureEvent,
     QResizeEvent,
     QWheelEvent,
@@ -73,6 +74,8 @@ class GalleryList(QListView):
     visible_changed = Signal()
     zoom_requested = Signal(float)  # thumbnail size factor from a pinch or Mod+wheel
     group_drop_requested = Signal(list, object)  # item keys, DropTarget
+    rename_requested = Signal(str)  # double-click on a group's name pill (feature 003 US5)
+    open_requested = Signal(str)  # double-click elsewhere on a photo: large view
 
     def __init__(self, delegate: GalleryDelegate) -> None:
         super().__init__()
@@ -154,6 +157,23 @@ class GalleryList(QListView):
             event.accept()
             return True
         return super().viewportEvent(event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mouseDoubleClickEvent(event)
+            return
+        idx = self.indexAt(event.position().toPoint())
+        if not idx.isValid():
+            super().mouseDoubleClickEvent(event)
+            return
+        key = str(idx.data(KeyRole))
+        self.select_row(idx.row())
+        pill = self.delegate.pill_rects.get(key)
+        if pill is not None and pill.contains(event.position()):
+            self.rename_requested.emit(key)
+        else:
+            self.open_requested.emit(key)
+        event.accept()
 
     # -- drag and drop between groups (feature 003) ----------------------------------------
 

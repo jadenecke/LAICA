@@ -49,6 +49,12 @@ QPushButton#chip {{
     background: transparent; border: 1px solid {BORDER}; border-radius: 10px; padding: 1px 7px;
     font-size: 12px; color: {TEXT_DIM};
 }}
+QLineEdit#groupName {{
+    background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 1px 2px;
+    font-size: 15px; font-weight: 600;
+}}
+QLineEdit#groupName:focus {{ background: {SURFACE}; border-color: {ACCENT}; }}
+QLineEdit#groupName:hover {{ border-color: {BORDER}; }}
 QPushButton#chip:hover {{ border-color: {ACCENT}; color: {TEXT}; }}
 QPushButton#chip:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: #0d0e10; }}
 QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}

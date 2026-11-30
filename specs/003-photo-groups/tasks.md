@@ -188,13 +188,13 @@ reopen; names kept and used for export folders.
 
 ### Tests for User Story 5 ⚠️
 
-- [ ] T051 [P] [US5] Write tests in tests/ui/test_groups.py (extend): F2 focuses the sidebar name field (showing the sidebar if hidden), typing a name + Enter saves it (data-model.md Group.name validation), Esc cancels and returns focus to the gallery, single keys typed in the field do not trigger actions, double-clicking the pill starts renaming, empty text restores the suggestion, names persist and follow merge/split rules; unnamed groups' suggestions update after membership changes
-- [ ] T052 [P] [US5] Add the contract row `group.rename` (F2) to tests/ui/test_shortcut_contract.py
+- [X] T051 [P] [US5] Write tests in tests/ui/test_groups.py (extend): F2 focuses the sidebar name field (showing the sidebar if hidden), typing a name + Enter saves it (data-model.md Group.name validation), Esc cancels and returns focus to the gallery, single keys typed in the field do not trigger actions, double-clicking the pill starts renaming, empty text restores the suggestion, names persist and follow merge/split rules; unnamed groups' suggestions update after membership changes
+- [X] T052 [P] [US5] Add the contract row `group.rename` (F2) to tests/ui/test_shortcut_contract.py
 
 ### Implementation for User Story 5
 
-- [ ] T053 [US5] Make the sidebar group name an inline-editable `QLineEdit` (no focus by Tab or click-through; focus only via F2, click, or the pill) committing through `grouping.rename` + `apply_grouping_change` in src/laica/ui/sidebar.py and src/laica/ui/main_window.py; register `group.rename`
-- [ ] T054 [US5] Hit-test the name pill on double-click in src/laica/ui/gallery_view.py (pill rect from src/laica/ui/gallery_delegate.py) to start renaming instead of opening the large view
+- [X] T053 [US5] Make the sidebar group name an inline-editable `QLineEdit` (no focus by Tab or click-through; focus only via F2, click, or the pill) committing through `grouping.rename` + `apply_grouping_change` in src/laica/ui/sidebar.py and src/laica/ui/main_window.py; register `group.rename`
+- [X] T054 [US5] Hit-test the name pill on double-click in src/laica/ui/gallery_view.py (pill rect from src/laica/ui/gallery_delegate.py) to start renaming instead of opening the large view
 
 **Checkpoint**: all stories complete.
 

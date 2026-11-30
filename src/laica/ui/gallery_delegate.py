@@ -37,6 +37,8 @@ class GalleryDelegate(QStyledItemDelegate):
         # line marks "new group here" at one side of a cell (row, -1 left / +1 right).
         self.drop_group: str | None = None
         self.drop_line: tuple[int, int] | None = None
+        # Where each shown name pill was painted (viewport coordinates): double-click renames.
+        self.pill_rects: dict[str, QRectF] = {}
 
     # -- geometry ------------------------------------------------------------------------
 
@@ -130,8 +132,9 @@ class GalleryDelegate(QStyledItemDelegate):
         self.paint_rating(painter, image_rect, it)
         if it.missing:
             self._paint_center_note(painter, image_rect, "Missing on disk", theme.REJECT)
+        self.pill_rects.pop(it.base_key, None)
         if isinstance(group, GroupInfo):
-            self._paint_group_marks(painter, self.grid_rect(option), image_rect, group, prev_info)
+            self._paint_group_marks(painter, self.grid_rect(option), image_rect, group, prev_info, it.base_key)
 
         if self.caption_height():
             painter.setPen(QColor(theme.TEXT if selected else theme.TEXT_DIM))
@@ -234,7 +237,7 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.drawText(r, Qt.AlignmentFlag.AlignCenter, shown)
 
     def _paint_group_marks(self, painter: QPainter, rect: QRect, image_rect: QRect, g: GroupInfo,
-                           prev: GroupInfo | None) -> None:
+                           prev: GroupInfo | None, key: str = "") -> None:
         day = self.day_text(g, prev)
         if day:
             painter.fillRect(QRect(rect.left() + 1, rect.top() + 6, 2, rect.height() - 12), QColor(theme.ACCENT))
@@ -247,8 +250,10 @@ class GalleryDelegate(QStyledItemDelegate):
         if day:
             self._draw_pill(painter, self.pill_rect(font, image_rect, day), day, theme.TEXT)
         if name:
-            self._draw_pill(painter, self.pill_rect(font, image_rect, name, 1 if day else 0), name,
-                            theme.TEXT_DIM)
+            r = self.pill_rect(font, image_rect, name, 1 if day else 0)
+            self._draw_pill(painter, r, name, theme.TEXT_DIM)
+            if key:
+                self.pill_rects[key] = QRectF(r)
         painter.restore()
 
     # -- parts ---------------------------------------------------------------------------

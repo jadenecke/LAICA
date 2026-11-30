@@ -223,6 +223,8 @@ class MainWindow(QMainWindow):
         self.gallery.list.can_drag_groups = lambda: self.groups_visible and not self.store.read_only
         self.gallery.list.group_of_key = lambda k: self._group_id(k)
         self.gallery.list.group_drop_requested.connect(self.on_group_drop)
+        self.gallery.list.rename_requested.connect(lambda _key: self.start_rename())
+        self.gallery.list.open_requested.connect(lambda _key: self.open_loupe())
         self.stack.addWidget(self.gallery)
         self.loupe = LoupeView()
         self.loupe.zoom_changed.connect(self._on_loupe_zoom_changed)
@@ -248,6 +250,9 @@ class MainWindow(QMainWindow):
         # -- information sidebar (the status bar only carries short messages) ----------------
         self.sidebar = Sidebar(self.gallery.size_slider)
         self.sidebar.filter_clicked.connect(self.on_filter_chip)
+        self.sidebar.group_name.committed.connect(self.finish_rename)
+        self.sidebar.group_name.cancelled.connect(self.focus_main_view)
+        self._renaming: str | None = None  # id of the group whose name is being edited
         body.addWidget(self.sidebar)
         self.stack.currentChanged.connect(lambda _page: self.update_sidebar_view())
         # In the gallery, exposure data for the selected photo is read once navigation pauses.
@@ -440,6 +445,7 @@ class MainWindow(QMainWindow):
                    lambda: self.move_to_group(-1), group="Group")
         r.register("group.regroup", "Regroup folder automatically…", ["Mod+Shift+G"], [G], self.regroup,
                    group="Group")
+        r.register("group.rename", "Rename group…", ["F2"], [G, L], self.start_rename, group="Group")
         # Comparison (US3, context C)
         r.register("compare.open", "Compare group…", ["C"], [G, L], self.open_compare, group="Group")
         for name, key, dx, dy in (("left", "Left", -1, 0), ("right", "Right", 1, 0), ("up", "Up", 0, -1),
@@ -495,6 +501,7 @@ class MainWindow(QMainWindow):
         for aid in ("group.merge_next", "group.merge_prev", "group.split", "group.move_next", "group.move_prev"):
             self.add_menu_action("Group", aid)
         self.menus["Group"].addSeparator()
+        self.add_menu_action("Group", "group.rename")
         self.add_menu_action("Group", "compare.open")
         self.menus["Group"].addSeparator()
         self.add_menu_action("Group", "group.regroup")
@@ -1085,6 +1092,34 @@ class MainWindow(QMainWindow):
         if not target.new_group and group is None:
             return
         self.apply_grouping_change(move(self.grouping, keys, group))
+
+    def start_rename(self) -> None:
+        """F2 / click / pill double-click: edit the current group's name in the sidebar (US5)."""
+        if not self._can_edit_groups():
+            return
+        g = self.current_group()
+        if g is None:
+            return
+        if self.sidebar.isHidden():
+            self.set_sidebar_visible(True)
+        self.update_photo_info()
+        self._renaming = g.id
+        self.sidebar.group_name.start()
+
+    def finish_rename(self, text: str) -> None:
+        gid = self._renaming or self.sidebar.group_name.group_id
+        self._renaming = None
+        g = self.grouping.by_id(gid) if self.grouping is not None and gid else None
+        if g is not None and not self.store.read_only and self.grouping is not None:
+            from laica.core.grouping import rename
+
+            try:
+                if (text or None) != g.name:
+                    self.apply_grouping_change(rename(self.grouping, g, text))
+            except ValueError as exc:
+                self.notify(f"Not renamed: {exc}", 3500)
+        self.update_photo_info()
+        self.focus_main_view()
 
     def ask_regroup(self) -> bool:
         box = QMessageBox(QMessageBox.Icon.Question, "Regroup folder",
@@ -1839,6 +1874,8 @@ class MainWindow(QMainWindow):
         kept = sum(1 for m in items if m is not None and m.mark is Mark.KEEP)
         rejected = sum(1 for m in items if m is not None and m.mark is Mark.REJECT)
         position = f"Photo {g.members.index(it.base_key) + 1} of {len(g.members)}"
+        if self._renaming is None:
+            self.sidebar.group_name.group_id = g.id
         self.sidebar.set_group(self.grouping.display_name(g), position, f"✓ {kept} kept  ·  ✕ {rejected} rejected")
 
     def _request_selected_exposure(self) -> None:

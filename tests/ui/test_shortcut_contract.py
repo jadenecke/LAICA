@@ -67,6 +67,7 @@ CONTRACT = [
     (G, "M", "group.merge_next"), (G, "Shift+M", "group.merge_prev"), (G, "S", "group.split"),
     (G, "Alt+Right", "group.move_next"), (G, "Alt+Left", "group.move_prev"),
     (G, "Mod+Shift+G", "group.regroup"),
+    (G, "F2", "group.rename"), (L, "F2", "group.rename"),
     (G, "Mod+4", "filter.unrated"), (L, "Mod+4", "filter.unrated"),
     # Comparison (context C)
     (G, "C", "compare.open"), (L, "C", "compare.open"),
