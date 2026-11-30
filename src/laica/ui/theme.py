@@ -18,6 +18,7 @@ STAR = "#ffc940"
 # Feature 003 (research G7): faint bands behind photo groups, ~3–4 % lighter than BG.
 GROUP_TINT_A = "#1c1e21"
 GROUP_TINT_B = "#212327"
+GROUP_DROP = "#2b3644"  # band of the group a drag would drop into
 
 STYLE_SHEET = f"""
 QWidget {{ color: {TEXT}; font-size: 13px; }}

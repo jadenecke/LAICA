@@ -203,3 +203,109 @@ def test_suggested_names() -> None:
 def test_empty_user_name_falls_back_to_suggestion(bad: str) -> None:
     grp = _user("u", ("a",), bad)
     assert grp.name is None
+
+
+# -- transitions (US2, T022, data-model.md Group transitions) --------------------------------------
+
+from laica.core.grouping import merge, move, regroup_all, rename, split  # noqa: E402
+
+
+def _three() -> Grouping:
+    its = items_at([0, 0.5, 1, 30, 30.5, 60])
+    return suggest(its, {}, folder=FOLDER)  # [i0 i1 i2] [i3 i4] [i5]
+
+
+def test_merge_keeps_the_earlier_group() -> None:
+    g = _three()
+    a, b = g.groups[0], g.groups[1]
+    new, change = merge(g, b, a)  # order of the arguments does not matter
+    m = new.group_of("i003")
+    assert m.id == a.id and m.members == ("i000", "i001", "i002", "i003", "i004")
+    assert m.origin is GroupOrigin.USER
+    assert change.before == (a, b) and change.after == (m,)
+    assert change.label == "Merge groups"
+
+
+@pytest.mark.parametrize(("first", "second", "expected"), [
+    ("A", None, "A"), (None, "B", "B"), ("A", "B", "A"), (None, None, None)])
+def test_merge_name_rule(first: str | None, second: str | None, expected: str | None) -> None:
+    g = _three()
+    a, b = g.groups[0], g.groups[1]
+    from dataclasses import replace as dc_replace
+
+    g = Grouping([dc_replace(a, name=first), dc_replace(b, name=second), g.groups[2]], g.items)
+    new, _ = merge(g, g.groups[0], g.groups[1])
+    assert new.groups[0].name == expected
+
+
+def test_split_gives_the_second_part_a_new_group() -> None:
+    g = _three()
+    a = g.groups[0]
+    g = Grouping([replace_name(a, "Heron"), *g.groups[1:]], g.items)
+    new, change = split(g, g.groups[0], "i001")
+    first, second = new.group_of("i000"), new.group_of("i001")
+    assert first.id == a.id and first.members == ("i000",) and first.name == "Heron"
+    assert second.id != a.id and second.members == ("i001", "i002") and second.name is None
+    assert first.origin is second.origin is GroupOrigin.USER
+    assert len(change.after) == 2
+    with pytest.raises(ValueError):
+        split(g, g.groups[0], "i000")  # not on a group's first photo
+
+
+def replace_name(grp: Group, name: str | None) -> Group:
+    from dataclasses import replace as dc_replace
+
+    return dc_replace(grp, name=name)
+
+
+def test_move_into_another_group_and_empty_groups_disappear() -> None:
+    g = _three()
+    new, change = move(g, ["i005"], g.groups[1])
+    assert new.group_of("i005").members == ("i003", "i004", "i005")
+    assert len(new.groups) == 2  # the emptied single is gone
+    assert {grp.id for grp in change.before} == {g.groups[1].id, g.groups[2].id}
+    assert all(grp.origin is GroupOrigin.USER for grp in change.after)
+
+
+def test_move_into_a_new_group() -> None:
+    g = _three()
+    new, change = move(g, ["i001", "i002"], None)
+    created = new.group_of("i001")
+    assert created.members == ("i001", "i002") and created.origin is GroupOrigin.USER
+    assert created.id not in {grp.id for grp in g.groups}
+    assert new.group_of("i000").members == ("i000",)
+    assert change.label == "Move to group"
+
+
+def test_move_within_the_own_group_changes_nothing() -> None:
+    g = _three()
+    assert move(g, ["i001"], g.groups[0]) is None
+
+
+def test_rename() -> None:
+    g = _three()
+    new, change = rename(g, g.groups[1], "  Heron take-off ")
+    assert new.groups[1].name == "Heron take-off" and new.groups[1].origin is GroupOrigin.USER
+    assert new.display_name(new.groups[1]) == "Heron take-off"
+    back, _ = rename(new, new.groups[1], "")
+    assert back.groups[1].name is None
+    assert back.display_name(back.groups[1]).endswith("Series 2")
+    assert change.label == "Rename group"
+
+
+def test_regroup_all_discards_user_changes() -> None:
+    g = _three()
+    edited, _ = merge(g, g.groups[0], g.groups[1])
+    fresh, change = regroup_all(edited, {})
+    assert [grp.members for grp in fresh.groups] == [grp.members for grp in g.groups]
+    assert all(grp.origin is GroupOrigin.SUGGESTED for grp in fresh.groups)
+    assert change.before == tuple(edited.groups) and change.label == "Regroup"
+
+
+def test_replaced_applies_a_change_both_ways() -> None:
+    g = _three()
+    new, change = merge(g, g.groups[0], g.groups[1])
+    removed = tuple(grp.id for grp in change.before if grp.id not in {a.id for a in change.after})
+    assert g.replaced(removed, change.after).groups == new.groups
+    back = new.replaced((), change.before)
+    assert back.groups == g.groups

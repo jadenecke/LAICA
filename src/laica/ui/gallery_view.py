@@ -3,13 +3,22 @@
 Feature 002 (FR-018): trackpad pinch and Mod+wheel resize the thumbnails smoothly; the plain wheel
 and two-finger swipe keep scrolling. Gesture sizes are applied at most once per frame and saved
 when the gesture pauses.
+
+Feature 003 (FR-013, research G8): selected photos can be dragged onto another group (joins it) or
+onto the boundary between two groups (a new group there). Folders dragged in from the file manager
+still open (the list ignores them, so the main window gets them).
 """
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+
 from PySide6.QtCore import (
     QEvent,
     QItemSelectionModel,
+    QMimeData,
     QModelIndex,
     QPoint,
     QSize,
@@ -17,7 +26,16 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QNativeGestureEvent, QResizeEvent, QWheelEvent
+from PySide6.QtGui import (
+    QDrag,
+    QDragEnterEvent,
+    QDragLeaveEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QNativeGestureEvent,
+    QResizeEvent,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -30,21 +48,39 @@ from PySide6.QtWidgets import (
 
 from laica.core.models import THUMBNAIL_MAX, THUMBNAIL_MIN, THUMBNAIL_STEP, clamp_thumbnail_size
 from laica.ui.gallery_delegate import GalleryDelegate
-from laica.ui.gallery_model import GalleryFilterProxy, KeyRole
+from laica.ui.gallery_model import GalleryFilterProxy, GroupInfo, GroupRole, KeyRole
 
 WHEEL_STEP = 2 ** 0.25  # thumbnail size factor per Mod+wheel notch (as the large view's zoom)
 TRACKPAD_ZOOM_PX = 400.0
 FRAME_MS = 16
 SAVE_DELAY_MS = 300
+ITEM_MIME = "application/x-laica-items"
+BOUNDARY = 0.25  # outer quarter of a cell at a group boundary: "new group here"
+AUTOSCROLL_MARGIN = 28
+
+
+@dataclass(frozen=True)
+class DropTarget:
+    """Where dragged photos would go: into ``group_id``, or a new group beside ``row``."""
+
+    row: int
+    group_id: str | None
+    new_group: bool
+    side: int = 0  # new group: -1 before the cell at ``row``, +1 after it
 
 
 class GalleryList(QListView):
     visible_changed = Signal()
     zoom_requested = Signal(float)  # thumbnail size factor from a pinch or Mod+wheel
+    group_drop_requested = Signal(list, object)  # item keys, DropTarget
 
     def __init__(self, delegate: GalleryDelegate) -> None:
         super().__init__()
         self.delegate = delegate
+        self.folder_key = ""  # dragged photos are only accepted within the same folder
+        self.can_drag_groups: Callable[[], bool] = lambda: False
+        self.group_of_key: Callable[[str], str | None] = lambda _k: None
+        self.drop_target: DropTarget | None = None
         self.setItemDelegate(delegate)
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setResizeMode(QListView.ResizeMode.Adjust)
@@ -58,6 +94,10 @@ class GalleryList(QListView):
         self.setSpacing(0)
         self.setWrapping(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)  # drag events arrive at the viewport
+        self.setDropIndicatorShown(False)
         self._visible_timer = QTimer(self)
         self._visible_timer.setSingleShot(True)
         self._visible_timer.setInterval(30)
@@ -114,6 +154,128 @@ class GalleryList(QListView):
             event.accept()
             return True
         return super().viewportEvent(event)
+
+    # -- drag and drop between groups (feature 003) ----------------------------------------
+
+    def mime_for(self, keys: list[str]) -> QMimeData:
+        mime = QMimeData()
+        mime.setData(ITEM_MIME, json.dumps({"folder": self.folder_key, "keys": keys}).encode())
+        return mime
+
+    def keys_from(self, mime: QMimeData | None) -> list[str] | None:
+        if mime is None or not mime.hasFormat(ITEM_MIME):
+            return None
+        try:
+            data = json.loads(bytes(mime.data(ITEM_MIME).data()).decode())
+        except ValueError:
+            return None
+        if data.get("folder") != self.folder_key or not isinstance(data.get("keys"), list):
+            return None
+        return [str(k) for k in data["keys"]]
+
+    def startDrag(self, supportedActions: Qt.DropAction) -> None:  # noqa: N802, N803
+        keys = self.selected_keys()
+        if not keys or not self.can_drag_groups():
+            return
+        drag = QDrag(self)
+        drag.setMimeData(self.mime_for(keys))
+        drag.exec(Qt.DropAction.MoveAction)
+        self.set_drop_target(None)
+
+    def _row_at(self, pos: QPoint) -> int | None:
+        idx = self.indexAt(pos)
+        if idx.isValid():
+            return idx.row()
+        model = self.model()
+        grid = self.gridSize().width()
+        for row in self.visible_rows():
+            rect = self.visualRect(model.index(row, 0))
+            left = rect.center().x() + 1 - grid // 2
+            if left <= pos.x() < left + grid and rect.top() <= pos.y() <= rect.bottom():
+                return row
+        return None
+
+    def target_at(self, pos: QPoint, keys: list[str]) -> DropTarget | None:
+        """The drop target under ``pos`` (research G8); ``None`` where a drop changes nothing."""
+        model = self.model()
+        row = self._row_at(pos)
+        if model is None or row is None:
+            return None
+
+        def info(r: int) -> GroupInfo | None:
+            if not 0 <= r < model.rowCount():
+                return None
+            value = model.index(r, 0).data(GroupRole)
+            return value if isinstance(value, GroupInfo) else None
+
+        me = info(row)
+        if me is None:
+            return None
+        rect = self.visualRect(model.index(row, 0))
+        grid = max(1, self.gridSize().width())
+        fx = (pos.x() - (rect.center().x() + 1 - grid // 2)) / grid
+        for side, other in ((-1, info(row - 1)), (1, info(row + 1))):
+            near = fx < BOUNDARY if side < 0 else fx > 1 - BOUNDARY
+            if near and other is not None and other.group_id != me.group_id:
+                return DropTarget(row, None, True, side)
+        if all(self.group_of_key(k) == me.group_id for k in keys):
+            return None  # the photos are already in that group
+        return DropTarget(row, me.group_id, False)
+
+    def set_drop_target(self, target: DropTarget | None) -> None:
+        if target == self.drop_target:
+            return
+        self.drop_target = target
+        self.delegate.drop_group = target.group_id if target is not None and not target.new_group else None
+        self.delegate.drop_line = (target.row, target.side) if target is not None and target.new_group else None
+        self.viewport().update()
+
+    def _autoscroll(self, pos: QPoint) -> None:
+        bar = self.verticalScrollBar()
+        if pos.y() < AUTOSCROLL_MARGIN:
+            bar.setValue(bar.value() - bar.singleStep())
+        elif pos.y() > self.viewport().height() - AUTOSCROLL_MARGIN:
+            bar.setValue(bar.value() + bar.singleStep())
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if self.keys_from(event.mimeData()) is None:
+            event.ignore()  # e.g. a folder from the file manager: the main window opens it
+            return
+        event.setDropAction(Qt.DropAction.MoveAction)
+        event.accept()
+
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
+        keys = self.keys_from(event.mimeData())
+        if keys is None:
+            event.ignore()
+            return
+        pos = event.position().toPoint()
+        self._autoscroll(pos)
+        target = self.target_at(pos, keys)
+        self.set_drop_target(target)
+        if target is None:
+            event.ignore()
+        else:
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:  # noqa: N802
+        self.set_drop_target(None)
+        event.accept()
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        keys = self.keys_from(event.mimeData())
+        if keys is None:
+            event.ignore()
+            return
+        target = self.target_at(event.position().toPoint(), keys)
+        self.set_drop_target(None)
+        if target is None:
+            event.ignore()
+            return
+        event.setDropAction(Qt.DropAction.MoveAction)
+        event.accept()
+        self.group_drop_requested.emit(keys, target)
 
     def visible_rows(self) -> range:
         """Rows currently on screen (first visible row + one page of cells)."""

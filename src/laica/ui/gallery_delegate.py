@@ -33,6 +33,10 @@ class GalleryDelegate(QStyledItemDelegate):
         super().__init__()
         self.thumb_size = thumb_size
         self._scaled: ByteLRU[tuple[str, int, int], QPixmap] = ByteLRU(96 * 1024 * 1024, _pixmap_bytes)
+        # Drag and drop indicator (feature 003): the target group's band brightens, or an accent
+        # line marks "new group here" at one side of a cell (row, -1 left / +1 right).
+        self.drop_group: str | None = None
+        self.drop_line: tuple[int, int] | None = None
 
     # -- geometry ------------------------------------------------------------------------
 
@@ -90,6 +94,10 @@ class GalleryDelegate(QStyledItemDelegate):
         prev_info, next_info = self._neighbour_info(index, -1), self._neighbour_info(index, +1)
         if isinstance(group, GroupInfo):
             self._paint_band(painter, self.grid_rect(option), group, prev_info, next_info)
+            if self.drop_line is not None and self.drop_line[0] == index.row():
+                grid = self.grid_rect(option)
+                x = grid.left() + 1 if self.drop_line[1] < 0 else grid.right() - 2
+                painter.fillRect(QRect(x, grid.top() + 4, 3, grid.height() - 8), QColor(theme.ACCENT))
 
         bg = QRectF(cell.adjusted(2, 2, -2, -2))
         if selected:
@@ -162,7 +170,8 @@ class GalleryDelegate(QStyledItemDelegate):
     def _paint_band(self, painter: QPainter, rect: QRect, g: GroupInfo, prev: GroupInfo | None,
                     nxt: GroupInfo | None) -> None:
         """The group's band, joined with the neighbouring cells of the same group."""
-        if g.tint is None:
+        target = self.drop_group is not None and g.group_id == self.drop_group
+        if g.tint is None and not target:
             return
         starts = prev is None or prev.group_id != g.group_id
         ends = nxt is None or nxt.group_id != g.group_id
@@ -173,7 +182,8 @@ class GalleryDelegate(QStyledItemDelegate):
         path.addRoundedRect(QRectF(left, band.top(), right - left, band.height()), BAND_RADIUS, BAND_RADIUS)
         painter.save()
         painter.setClipRect(rect)
-        painter.fillPath(path, QColor(theme.GROUP_TINT_A if g.tint == 0 else theme.GROUP_TINT_B))
+        color = theme.GROUP_DROP if target else theme.GROUP_TINT_A if g.tint == 0 else theme.GROUP_TINT_B
+        painter.fillPath(path, QColor(color))
         painter.restore()
 
     @staticmethod

@@ -91,17 +91,17 @@ mix, the selection never jumps, Alt+Down/Up walk groups, keys and marks work as 
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T022 [P] [US2] Extend tests/unit/test_grouping.py with the transitions of data-model.md Group (merge keeps the earlier id and name rule of Group.name, split gives the second part a new id and `name=None`, move deletes emptied groups, every touched group becomes USER per Group.origin, regroup_all) and their `GroupingChange` inverses
-- [ ] T023 [P] [US2] Write tests in tests/ui/test_groups.py (extend): M, Shift+M, S (no-op with message on a group's first photo), Alt+Right/Left move the selection, Mod+Shift+G asks for confirmation and regroups, Mod+Z/Mod+Shift+Z undo/redo each, everything survives closing and reopening the window on the same store, read-only catalog blocks edits with a message
-- [ ] T024 [P] [US2] Write tests in tests/ui/test_group_dnd.py with synthesised `QDragMoveEvent`/`QDropEvent` on the gallery viewport: drop on a photo joins its group; drop at a group boundary creates a new group; drop on the own group changes nothing; dropping external file URLs still opens a folder (contracts/pointer-input.md)
-- [ ] T025 [P] [US2] Add the contract rows `group.merge_next`, `group.merge_prev`, `group.split`, `group.move_next`, `group.move_prev`, `group.regroup` to tests/ui/test_shortcut_contract.py
+- [X] T022 [P] [US2] Extend tests/unit/test_grouping.py with the transitions of data-model.md Group (merge keeps the earlier id and name rule of Group.name, split gives the second part a new id and `name=None`, move deletes emptied groups, every touched group becomes USER per Group.origin, regroup_all) and their `GroupingChange` inverses
+- [X] T023 [P] [US2] Write tests in tests/ui/test_groups.py (extend): M, Shift+M, S (no-op with message on a group's first photo), Alt+Right/Left move the selection, Mod+Shift+G asks for confirmation and regroups, Mod+Z/Mod+Shift+Z undo/redo each, everything survives closing and reopening the window on the same store, read-only catalog blocks edits with a message
+- [X] T024 [P] [US2] Write tests in tests/ui/test_group_dnd.py with synthesised `QDragMoveEvent`/`QDropEvent` on the gallery viewport: drop on a photo joins its group; drop at a group boundary creates a new group; drop on the own group changes nothing; dropping external file URLs still opens a folder (contracts/pointer-input.md)
+- [X] T025 [P] [US2] Add the contract rows `group.merge_next`, `group.merge_prev`, `group.split`, `group.move_next`, `group.move_prev`, `group.regroup` to tests/ui/test_shortcut_contract.py
 
 ### Implementation for User Story 2
 
-- [ ] T026 [US2] Implement `merge`, `split`, `move`, `rename`, `regroup_all` returning `(new Grouping, GroupingChange)` in src/laica/core/grouping.py per data-model.md Group transitions
-- [ ] T027 [US2] Add `MainWindow.apply_grouping_change()` in src/laica/ui/main_window.py (through `DecisionHistory.apply_grouping`, refresh model order, keep current key and selection, update sidebar) and register the actions of T025 with Group-menu entries; `group.regroup` shows a confirmation dialog
-- [ ] T028 [US2] Enable internal drag and drop in src/laica/ui/gallery_view.py: drag the selected keys (custom MIME type), compute the target (photo vs boundary, research G8) in `dragMoveEvent`, expose the indicator state to the delegate, emit `group_drop_requested(keys, target)`; keep external folder drops working
-- [ ] T029 [US2] Paint the drop indicator (brightened target band or vertical accent line for "new group here") in src/laica/ui/gallery_delegate.py and connect `group_drop_requested` to `apply_grouping_change` in src/laica/ui/main_window.py
+- [X] T026 [US2] Implement `merge`, `split`, `move`, `rename`, `regroup_all` returning `(new Grouping, GroupingChange)` in src/laica/core/grouping.py per data-model.md Group transitions
+- [X] T027 [US2] Add `MainWindow.apply_grouping_change()` in src/laica/ui/main_window.py (through `DecisionHistory.apply_grouping`, refresh model order, keep current key and selection, update sidebar) and register the actions of T025 with Group-menu entries; `group.regroup` shows a confirmation dialog
+- [X] T028 [US2] Enable internal drag and drop in src/laica/ui/gallery_view.py: drag the selected keys (custom MIME type), compute the target (photo vs boundary, research G8) in `dragMoveEvent`, expose the indicator state to the delegate, emit `group_drop_requested(keys, target)`; keep external folder drops working
+- [X] T029 [US2] Paint the drop indicator (brightened target band or vertical accent line for "new group here") in src/laica/ui/gallery_delegate.py and connect `group_drop_requested` to `apply_grouping_change` in src/laica/ui/main_window.py
 
 **Checkpoint**: US1 + US2 give a trustworthy, editable grouping.
 

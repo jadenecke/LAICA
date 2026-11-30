@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core import recent
-from laica.core.grouping import Grouping, suggest
+from laica.core.grouping import Grouping, merge, move, regroup_all, split, suggest
 from laica.core.history import DecisionHistory, mark_change, rating_change
 from laica.core.metadata import format_exposure
 from laica.core.models import (
@@ -35,6 +35,8 @@ from laica.core.models import (
     ExposureInfo,
     Fingerprint,
     FolderSession,
+    Group,
+    GroupingChange,
     Item,
     ItemMetadata,
     Mark,
@@ -65,7 +67,7 @@ from laica.platform import reveal
 from laica.platform.paths import app_cache_dir
 from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel
-from laica.ui.gallery_view import GalleryView
+from laica.ui.gallery_view import DropTarget, GalleryView
 from laica.ui.help_dialogs import AboutDialog, QuickStartDialog
 from laica.ui.loupe_view import (
     QUALITY_DEVELOPED,
@@ -216,6 +218,9 @@ class MainWindow(QMainWindow):
         self.gallery.size_changed.connect(lambda s: self.store.set_setting("thumbnail_size", str(s)))
         self.gallery.list.visible_changed.connect(self._on_visible_changed)
         self.gallery.list.selectionModel().currentChanged.connect(self._on_current_changed)
+        self.gallery.list.can_drag_groups = lambda: self.groups_visible and not self.store.read_only
+        self.gallery.list.group_of_key = lambda k: self._group_id(k)
+        self.gallery.list.group_drop_requested.connect(self.on_group_drop)
         self.stack.addWidget(self.gallery)
         self.loupe = LoupeView()
         self.loupe.zoom_changed.connect(self._on_loupe_zoom_changed)
@@ -403,6 +408,17 @@ class MainWindow(QMainWindow):
                    group="Group")
         r.register("group.prev", "Previous group", ["Alt+Up"], [G, L], lambda: self.group_step(-1),
                    group="Group")
+        r.register("group.merge_next", "Merge with next group", ["M"], [G], lambda: self.merge_group(+1),
+                   group="Group")
+        r.register("group.merge_prev", "Merge with previous group", ["Shift+M"], [G],
+                   lambda: self.merge_group(-1), group="Group")
+        r.register("group.split", "Split group before this photo", ["S"], [G], self.split_group, group="Group")
+        r.register("group.move_next", "Move selected photos to next group", ["Alt+Right"], [G],
+                   lambda: self.move_to_group(+1), group="Group")
+        r.register("group.move_prev", "Move selected photos to previous group", ["Alt+Left"], [G],
+                   lambda: self.move_to_group(-1), group="Group")
+        r.register("group.regroup", "Regroup folder automatically…", ["Mod+Shift+G"], [G], self.regroup,
+                   group="Group")
 
         self.add_menu_action("File", "file.open")
         self.recent_menu = self.menus["File"].addMenu("Open Recent")
@@ -418,6 +434,11 @@ class MainWindow(QMainWindow):
         self.menus["View"].addSeparator()
         self.add_menu_action("Group", "group.next")
         self.add_menu_action("Group", "group.prev")
+        self.menus["Group"].addSeparator()
+        for aid in ("group.merge_next", "group.merge_prev", "group.split", "group.move_next", "group.move_prev"):
+            self.add_menu_action("Group", aid)
+        self.menus["Group"].addSeparator()
+        self.add_menu_action("Group", "group.regroup")
         self.add_menu_action("Edit", "edit.undo")
         self.add_menu_action("Edit", "edit.redo")
         self.menus["Edit"].addSeparator()
@@ -603,6 +624,8 @@ class MainWindow(QMainWindow):
         self.session = session
         self.history = DecisionHistory(self.store, session)
         self.history.on_change = self._on_history_change
+        self.history.on_grouping_change = self._on_grouping_change
+        self.gallery.list.folder_key = SessionStore.key(session.folder_path)
         self._close_restore_banner()
         self.setWindowTitle(f"{session.folder_path.name} — LAICA")
         self._remember_recent(session.folder_path)
@@ -914,6 +937,113 @@ class MainWindow(QMainWindow):
             self.notify("Groups are shown when sorted by capture time", 3000)
         else:
             self.notify("Groups shown" if on else "Groups hidden", 2000)
+
+    # -- correcting groups (US2) ---------------------------------------------------------------
+
+    def _can_edit_groups(self) -> bool:
+        if self.session is None or self.history is None or self.grouping is None:
+            return False
+        if not self.groups_visible:
+            self.notify("Groups are hidden: show them to change them", 3000)
+            return False
+        if self.store.read_only:
+            self.notify("The catalog is read-only: group changes cannot be saved", 4000)
+            return False
+        return True
+
+    def current_group(self) -> Group | None:
+        if self.grouping is None:
+            return None
+        key = self.loupe.key if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
+        return self.grouping.find(key) if key else None
+
+    def apply_grouping_change(self, result: tuple[Grouping, GroupingChange] | None) -> bool:
+        """Apply a user edit through the shared history (undoable, saved at once)."""
+        if result is None or self.history is None:
+            return False
+        _new, change = result
+        self._grouping_epoch += 1  # a suggestion running in the background is now stale
+        self.history.apply_grouping(change)
+        return True
+
+    def _on_grouping_change(self, change: GroupingChange, groups: tuple[Group, ...],
+                            removed: tuple[str, ...]) -> None:
+        """Every applied, undone or redone grouping edit (history callback)."""
+        if self.grouping is None or self.session is None:
+            return
+        self._grouping_epoch += 1
+        self.show_grouping(self.grouping.replaced(removed, groups))
+
+    def merge_group(self, direction: int) -> None:
+        if not self._can_edit_groups():
+            return
+        assert self.grouping is not None
+        g = self.current_group()
+        other = self.grouping.neighbour(g, direction) if g is not None else None
+        if g is None or other is None:
+            self.notify("No next group" if direction > 0 else "No previous group", 2500)
+            return
+        self.apply_grouping_change(merge(self.grouping, g, other))
+        self.notify(f"Merged with the {'next' if direction > 0 else 'previous'} group", 2000)
+
+    def split_group(self) -> None:
+        if not self._can_edit_groups():
+            return
+        assert self.grouping is not None
+        key = self.gallery.list.current_key()
+        g = self.grouping.find(key) if key else None
+        if key is None or g is None:
+            return
+        if g.members[0] == key:
+            self.notify("This is the group's first photo: select a later photo to split before it", 3500)
+            return
+        self.apply_grouping_change(split(self.grouping, g, key))
+        self.notify("Group split", 2000)
+
+    def move_to_group(self, direction: int) -> None:
+        if not self._can_edit_groups():
+            return
+        assert self.grouping is not None
+        g = self.current_group()
+        target = self.grouping.neighbour(g, direction) if g is not None else None
+        if g is None or target is None:
+            self.notify("No next group" if direction > 0 else "No previous group", 2500)
+            return
+        keys = [k for k in self.decision_targets() if self.grouping.find(k) is not None]
+        if self.apply_grouping_change(move(self.grouping, keys, target)):
+            n = len(keys)
+            self.notify(f"Moved {n} photo{'s' if n != 1 else ''} to the {'next' if direction > 0 else 'previous'} group",
+                        2000)
+
+    def on_group_drop(self, keys: list[str], target: DropTarget) -> None:
+        """Drag and drop (FR-013): into the target group, or a new group at a boundary."""
+        if not self._can_edit_groups():
+            return
+        assert self.grouping is not None
+        group = None if target.new_group or target.group_id is None else self.grouping.by_id(target.group_id)
+        if not target.new_group and group is None:
+            return
+        self.apply_grouping_change(move(self.grouping, keys, group))
+
+    def ask_regroup(self) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Question, "Regroup folder",
+                          "Group this folder automatically again?\n\nAll manual group changes and group names "
+                          "are discarded. Marks and ratings stay. You can undo this.", parent=self)
+        ok = box.addButton("Regroup", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def regroup(self) -> None:
+        if not self._can_edit_groups() or not self.ask_regroup():
+            return
+        assert self.grouping is not None
+        descs: dict[str, Descriptor | None] = dict(self.descriptors)
+        for it in self.model.items:
+            if it.missing:
+                descs.setdefault(it.base_key, None)
+        self.apply_grouping_change(regroup_all(self.grouping, descs))
+        self.notify("Folder regrouped", 2000)
 
     def _group_id(self, key: str) -> str | None:
         info = self.model.group_info(key)
@@ -1690,12 +1820,16 @@ class MainWindow(QMainWindow):
             self.notify(f"Redone: {self._describe(change)}", 3000)
 
     @staticmethod
-    def _describe(change: DecisionChange) -> str:
+    def _describe(change: DecisionChange | GroupingChange) -> str:
+        if isinstance(change, GroupingChange):
+            return change.label.lower()
         n = len(change.item_keys)
         what = {"mark": "mark", "rating": "rating", "restore": "restore"}[change.kind.value]
         return f"{what} on {n} photo{'s' if n != 1 else ''}"
 
-    def _reveal(self, change: DecisionChange) -> None:
+    def _reveal(self, change: DecisionChange | GroupingChange) -> None:
+        if isinstance(change, GroupingChange):
+            return  # the selection stays where the user is
         if self.stack.currentIndex() == LOUPE_PAGE or not change.item_keys:
             return
         if self.proxy.active:

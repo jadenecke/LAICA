@@ -162,3 +162,107 @@ def test_sidebar_shows_the_group(grouped: MainWindow) -> None:
     grouped.update_photo_info()
     assert grouped.sidebar.group_name.full_text() == "2026-06-01 09-00 Series 2"
     assert grouped.sidebar.group_position.text() == "Photo 2 of 4"
+
+
+# -- US2: correcting groups (T023) ---------------------------------------------------------------
+
+SHIFT = Qt.KeyboardModifier.ShiftModifier
+MOD = Qt.KeyboardModifier.ControlModifier
+
+
+def select_key(window: MainWindow, key: str) -> None:
+    row = window.proxy.row_of(key)
+    assert row is not None
+    window.gallery.list.select_row(row)
+
+
+def undo(qtbot, window: MainWindow) -> None:  # noqa: ANN001
+    press(qtbot, window, Qt.Key.Key_Z, MOD)
+
+
+def redo(qtbot, window: MainWindow) -> None:  # noqa: ANN001
+    press(qtbot, window, Qt.Key.Key_Z, MOD | SHIFT)
+
+
+def test_merge_with_next_and_previous(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    select_key(grouped, "a_0002")
+    press(qtbot, grouped, Qt.Key.Key_M)
+    assert shown_groups(grouped) == [EXPECTED[0] + EXPECTED[1], *EXPECTED[2:]]
+    assert current(grouped) == "a_0002"  # the selection stays
+    undo(qtbot, grouped)
+    assert shown_groups(grouped) == EXPECTED
+    select_key(grouped, "s_0000")
+    press(qtbot, grouped, Qt.Key.Key_M, SHIFT)
+    assert shown_groups(grouped) == [EXPECTED[0], EXPECTED[1] + EXPECTED[2], EXPECTED[3]]
+    redo(qtbot, grouped)  # nothing to redo after a new edit: unchanged
+    assert shown_groups(grouped) == [EXPECTED[0], EXPECTED[1] + EXPECTED[2], EXPECTED[3]]
+
+
+def test_split_and_message_on_first_photo(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    select_key(grouped, "a_0000")
+    press(qtbot, grouped, Qt.Key.Key_S)
+    assert shown_groups(grouped) == EXPECTED
+    assert "first photo" in grouped.statusBar().currentMessage()
+    select_key(grouped, "a_0003")
+    press(qtbot, grouped, Qt.Key.Key_S)
+    assert shown_groups(grouped)[:2] == [EXPECTED[0][:3], EXPECTED[0][3:]]
+    undo(qtbot, grouped)
+    assert shown_groups(grouped) == EXPECTED
+    redo(qtbot, grouped)
+    assert shown_groups(grouped)[:2] == [EXPECTED[0][:3], EXPECTED[0][3:]]
+
+
+def test_move_selection_to_next_and_previous_group(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    select_key(grouped, "a_0004")
+    press(qtbot, grouped, Qt.Key.Key_Right, ALT)
+    groups = shown_groups(grouped)
+    assert groups[0] == EXPECTED[0][:4] and "a_0004" in groups[1]
+    select_key(grouped, "s_0000")
+    press(qtbot, grouped, Qt.Key.Key_Left, ALT)  # the single joins the previous group and vanishes
+    assert len(shown_groups(grouped)) == 3
+    undo(qtbot, grouped)
+    undo(qtbot, grouped)
+    assert shown_groups(grouped) == EXPECTED
+
+
+def test_edits_survive_reopening(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = groups_folder(tmp_path)
+    open_grouped(qtbot, window, folder)
+    select_key(window, "b_0001")
+    press(qtbot, window, Qt.Key.Key_S)
+    select_key(window, "s_0000")
+    press(qtbot, window, Qt.Key.Key_M, SHIFT)
+    edited = shown_groups(window)
+    open_grouped(qtbot, window, tmp_path)
+    open_grouped(qtbot, window, folder)
+    assert shown_groups(window) == edited
+
+
+def test_regroup_asks_and_is_undoable(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    select_key(grouped, "a_0002")
+    press(qtbot, grouped, Qt.Key.Key_M)
+    edited = shown_groups(grouped)
+    answers = [False, True]
+    asked: list[bool] = []
+
+    def ask() -> bool:
+        asked.append(True)
+        return answers.pop(0)
+
+    grouped.ask_regroup = ask  # type: ignore[method-assign]
+    press(qtbot, grouped, Qt.Key.Key_G, MOD | SHIFT)
+    assert shown_groups(grouped) == edited  # declined
+    press(qtbot, grouped, Qt.Key.Key_G, MOD | SHIFT)
+    assert shown_groups(grouped) == EXPECTED
+    assert len(asked) == 2
+    undo(qtbot, grouped)
+    assert shown_groups(grouped) == edited
+
+
+def test_read_only_catalog_blocks_edits(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    grouped.store.read_only = True
+    select_key(grouped, "a_0002")
+    press(qtbot, grouped, Qt.Key.Key_M)
+    assert shown_groups(grouped) == EXPECTED
+    assert "read-only" in grouped.statusBar().currentMessage()
+    grouped.store.read_only = False

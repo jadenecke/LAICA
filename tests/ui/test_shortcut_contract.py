@@ -62,6 +62,9 @@ CONTRACT = [
     *[(ctx, "Alt+Down", "group.next") for ctx in (G, L)],
     *[(ctx, "Alt+Up", "group.prev") for ctx in (G, L)],
     *[(ctx, "G", "view.groups") for ctx in (G, L)],
+    (G, "M", "group.merge_next"), (G, "Shift+M", "group.merge_prev"), (G, "S", "group.split"),
+    (G, "Alt+Right", "group.move_next"), (G, "Alt+Left", "group.move_prev"),
+    (G, "Mod+Shift+G", "group.regroup"),
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

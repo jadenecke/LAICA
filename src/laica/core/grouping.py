@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
 
-from laica.core.models import Group, GroupOrigin, Item
+from laica.core.models import Group, GroupingChange, GroupOrigin, Item, validate_group_name
 from laica.core.similarity import Descriptor, similarity
 
 GROUPING_VERSION = 1
@@ -140,6 +140,29 @@ class Grouping:
 
     def same_as(self, other: Grouping | None) -> bool:
         return other is not None and other.groups == self.groups
+
+    def replaced(self, removed_ids: Iterable[str], groups: Iterable[Group]) -> Grouping:
+        """This grouping with ``removed_ids`` deleted and ``groups`` added or replaced (by id)."""
+        gone = set(removed_ids)
+        records = list(groups)
+        updated = {g.id: g for g in records}
+        result = [updated.pop(g.id, g) for g in self.groups if g.id not in gone]
+        result.extend(updated.values())
+        # Members claimed by the new records leave any other group (keeps "exactly one group").
+        claimed = {k for g in records for k in g.members}
+        cleaned = []
+        new_ids = {g.id for g in records}
+        for g in result:
+            if g.id in new_ids:
+                cleaned.append(g)
+                continue
+            keys = tuple(k for k in g.members if k not in claimed)
+            if keys:
+                cleaned.append(g if keys == g.members else replace(g, members=keys))
+        return Grouping(cleaned, self.items)
+
+    def day_of(self, key: str) -> date | None:
+        return _day(self._time.get(key))
 
 
 # --------------------------------------------------------------------------------------------
@@ -265,3 +288,93 @@ def _stored_segments(free: Sequence[Item], keep: Grouping) -> list[list[Item]] |
         seen.add(g.id)
         result.append([by_key[k] for k in g.members])
     return result
+
+
+# --------------------------------------------------------------------------------------------
+# User edits (US2, data-model.md Group transitions); each returns the new grouping and the
+# GroupingChange for the shared history.
+# --------------------------------------------------------------------------------------------
+
+
+def _user(g: Group, **changes: object) -> Group:
+    return replace(g, origin=GroupOrigin.USER, **changes)  # type: ignore[arg-type]
+
+
+def _apply(grouping: Grouping, before: Sequence[Group], after: Sequence[Group], label: str
+           ) -> tuple[Grouping, GroupingChange]:
+    after_ids = {g.id for g in after}
+    removed = [g.id for g in before if g.id not in after_ids]
+    change = GroupingChange(tuple(before), tuple(after), label)
+    return grouping.replaced(removed, after), change
+
+
+def merge(grouping: Grouping, a: Group, b: Group) -> tuple[Grouping, GroupingChange]:
+    """One group from two; the earlier keeps its id, and its name unless only the later has one."""
+    if grouping.index(b) < grouping.index(a):
+        a, b = b, a
+    keys = sorted({*a.members, *b.members}, key=grouping.sort_key)
+    name = a.name if a.name is not None or b.name is None else b.name
+    merged = _user(a, members=tuple(keys), name=name, day=grouping.day_of(keys[0]))
+    return _apply(grouping, (a, b), (merged,), "Merge groups")
+
+
+def split(grouping: Grouping, group: Group, at_key: str,
+          new_id: Callable[[], str] = _new_id) -> tuple[Grouping, GroupingChange]:
+    """Two groups: the members before ``at_key`` keep the group, the rest form a new one."""
+    if at_key not in group.members:
+        raise ValueError(f"{at_key!r} is not in the group")
+    i = group.members.index(at_key)
+    if i == 0:
+        raise ValueError("cannot split a group before its first photo")
+    first = _user(group, members=group.members[:i])
+    second = Group(new_id(), group.folder, None, GroupOrigin.USER, group.members[i:], grouping.day_of(at_key))
+    return _apply(grouping, (group,), (first, second), "Split group")
+
+
+def move(grouping: Grouping, keys: Sequence[str], target: Group | None,
+         new_id: Callable[[], str] = _new_id) -> tuple[Grouping, GroupingChange] | None:
+    """Move photos into ``target`` (``None``: into a new group). ``None`` if nothing changes."""
+    keys = [k for k in dict.fromkeys(keys) if grouping.find(k) is not None]
+    if target is not None:
+        keys = [k for k in keys if k not in target.members]
+    if not keys:
+        return None
+    sources: dict[str, Group] = {}
+    for k in keys:
+        g = grouping.group_of(k)
+        sources.setdefault(g.id, g)
+    if target is None and len(sources) == 1:
+        (only,) = sources.values()
+        if set(only.members) == set(keys):
+            return None  # the whole group would just become a new group
+    moving = set(keys)
+    before: list[Group] = list(sources.values())
+    after: list[Group] = []
+    for g in sources.values():
+        rest = tuple(k for k in g.members if k not in moving)
+        if rest:
+            after.append(_user(g, members=rest, day=grouping.day_of(rest[0])))
+    if target is not None:
+        before.append(target)
+        members = tuple(sorted({*target.members, *keys}, key=grouping.sort_key))
+        after.append(_user(target, members=members, day=grouping.day_of(members[0])))
+    else:
+        members = tuple(sorted(keys, key=grouping.sort_key))
+        folder = next(iter(sources.values())).folder
+        after.append(Group(new_id(), folder, None, GroupOrigin.USER, members, grouping.day_of(members[0])))
+    return _apply(grouping, before, after, "Move to group")
+
+
+def rename(grouping: Grouping, group: Group, name: str | None) -> tuple[Grouping, GroupingChange]:
+    """Set the group's name (data-model.md Group.name); empty text restores the suggestion."""
+    renamed = _user(group, name=validate_group_name(name))
+    return _apply(grouping, (group,), (renamed,), "Rename group")
+
+
+def regroup_all(grouping: Grouping, descriptors: Mapping[str, Descriptor | None]
+                ) -> tuple[Grouping, GroupingChange]:
+    """Discard every manual change and name and suggest anew (the user confirmed)."""
+    folder = grouping.groups[0].folder if grouping.groups else ""
+    fresh = suggest(grouping.items, descriptors, keep=None, folder=folder)
+    change = GroupingChange(tuple(grouping.groups), tuple(fresh.groups), "Regroup")
+    return fresh, change
