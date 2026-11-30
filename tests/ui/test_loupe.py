@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtWidgets import QApplication
 
-from laica.core.models import DevelopState, Mark, ZoomLevel
+from laica.core.models import DevelopState, Mark
 from laica.ui.main_window import GALLERY_PAGE, LOUPE_PAGE, MainWindow
 from tests.helpers.raw_fixtures import ExifInfo, make_dng, write_jpeg
 from tests.ui.conftest import open_and_wait, press
@@ -76,16 +76,16 @@ def test_zoom_levels_and_pan(qtbot, window: MainWindow, tmp_path: Path) -> None:
     window.resize(1200, 800)
     _open_loupe(qtbot, window, 0)
     lv = window.loupe
-    assert lv.levels() == [ZoomLevel.FIT, ZoomLevel.Z50, ZoomLevel.Z75, ZoomLevel.Z100]
+    assert lv.fit() < 0.5  # all stops are larger than fit
     press(qtbot, window, Qt.Key.Key_Plus)
-    assert lv.state.zoom is ZoomLevel.Z50
+    assert lv.state.scale == 0.5
     press(qtbot, window, Qt.Key.Key_Equal)
-    assert lv.state.zoom is ZoomLevel.Z75
+    assert lv.state.scale == 0.75
     press(qtbot, window, Qt.Key.Key_Minus)
     press(qtbot, window, Qt.Key.Key_Minus)
-    assert lv.state.zoom is ZoomLevel.FIT
+    assert lv.state.scale is None
     press(qtbot, window, Qt.Key.Key_Z)
-    assert lv.state.zoom is ZoomLevel.Z100
+    assert lv.state.scale == 1.0
     before = lv.state.center
     press(qtbot, window, Qt.Key.Key_Right, SHIFT)
     assert lv.state.center[0] > before[0]
@@ -94,11 +94,11 @@ def test_zoom_levels_and_pan(qtbot, window: MainWindow, tmp_path: Path) -> None:
     center = lv.state.center
     press(qtbot, window, Qt.Key.Key_Right)
     assert lv.key == window.proxy.key_at(1)
-    assert lv.state.zoom is ZoomLevel.Z100 and lv.state.center == center
+    assert lv.state.scale == 1.0 and lv.state.center == center
     # Full-resolution previews arrive for the zoomed view.
     qtbot.waitUntil(lambda: lv.key in window.full_cache, timeout=5000)
     press(qtbot, window, Qt.Key.Key_Z)
-    assert lv.state.zoom is ZoomLevel.FIT
+    assert lv.state.scale is None
 
 
 def test_zoom_centers_on_pointer(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
@@ -143,7 +143,7 @@ def test_full_raw_processing_when_enabled(qtbot, window: MainWindow, tmp_path: P
     qtbot.waitUntil(lambda: lv.state.develop_state is DevelopState.READY, timeout=60000)
     assert lv.state.source_is_full_resolution
     assert lv.image is not None and lv.image.width() == 2400
-    assert lv.state.zoom is ZoomLevel.Z100 and lv.state.center == center
+    assert lv.state.scale == 1.0 and lv.state.center == center
 
 
 def test_settings_dialog_toggles(qtbot, window: MainWindow) -> None:  # noqa: ANN001

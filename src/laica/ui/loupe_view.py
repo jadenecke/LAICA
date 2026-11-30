@@ -1,35 +1,70 @@
-"""Large single-item view with zoom and pan (US3: FR-010–FR-010d, research R14).
+"""Large single-item view with zoom and pan (US3: FR-010–FR-010d, research R14; feature 002 US2).
 
 Painting only re-draws from an already decoded ``QImage``, so changing zoom never decodes
 (SC-002a). The view keeps zoom and a relative centre between items, for comparing bursts.
+
+Zoom is continuous from fit to 200 % (``core.zoom``). The mouse wheel and trackpad pinch zoom at
+the pointer; a two-finger trackpad swipe pans when zoomed in (contracts/pointer-input.md,
+research H5). While zooming, frames are painted with fast scaling and one smooth frame follows
+150 ms after the last change (research H6).
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QImage,
+    QInputDevice,
     QMouseEvent,
+    QNativeGestureEvent,
     QPainter,
     QPainterPath,
     QPaintEvent,
     QPen,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import QWidget
 
-from laica.core.models import DevelopState, Item, Mark, ViewerState, ZoomLevel
-from laica.core.zoom import available_levels, carry_over, fit_scale, step, toggle
+from laica.core.models import DevelopState, Item, Mark, ViewerState
+from laica.core.zoom import (
+    carry_over,
+    centred_on,
+    clamp_center,
+    fit_scale,
+    image_rect,
+    next_stop,
+    toggle,
+    zoom_to,
+)
 from laica.ui import theme
 
 PAN_FRACTION = 0.10
 QUALITY_THUMB, QUALITY_SCREEN, QUALITY_FULL, QUALITY_DEVELOPED = 1, 2, 3, 4
-ZOOM_LABELS = {ZoomLevel.FIT: "Fit", ZoomLevel.Z50: "50%", ZoomLevel.Z75: "75%", ZoomLevel.Z100: "100%"}
+WHEEL_STEP = 2 ** 0.25  # zoom factor per 15° mouse-wheel notch (≈ ×1.19)
+TRACKPAD_ZOOM_PX = 400.0  # pixels of Mod+trackpad scroll per doubling of the zoom
+NO_PIXEL_PAN_PX = 40.0  # pan per notch for trackpads that report no pixel delta
+SETTLE_MS = 150  # smooth repaint this long after the last zoom change
+ZOOM_LABEL_MS = 1000
+
+
+def is_trackpad(event: QWheelEvent) -> bool:
+    """Trackpad scrolling, as opposed to a mouse wheel (research H5)."""
+    dev = event.pointingDevice()
+    if dev is not None and dev.type() == QInputDevice.DeviceType.TouchPad:
+        return True
+    return event.phase() != Qt.ScrollPhase.NoScrollPhase or not event.pixelDelta().isNull()
+
+
+def zoom_percent(scale: float) -> str:
+    return f"{scale * 100:.0f}%"
 
 
 class LoupeView(QWidget):
+    zoom_changed = Signal()  # scale or position changed by the user (not by switching photos)
+
     def __init__(self) -> None:
         super().__init__()
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -46,6 +81,15 @@ class LoupeView(QWidget):
         self._spinner = QTimer(self)
         self._spinner.setInterval(80)
         self._spinner.timeout.connect(self._tick)
+        self.interacting = False  # fast painting while zooming
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(SETTLE_MS)
+        self._settle.timeout.connect(self._on_settled)
+        self._zoom_label = QTimer(self)
+        self._zoom_label.setSingleShot(True)
+        self._zoom_label.setInterval(ZOOM_LABEL_MS)
+        self._zoom_label.timeout.connect(self.update)
 
     # -- content -------------------------------------------------------------------------
 
@@ -61,7 +105,7 @@ class LoupeView(QWidget):
         self.full_preview_known = False
         self.message = None
         self.state = carry_over(replace(self.state, develop_state=DevelopState.IDLE,
-                                        source_is_full_resolution=True), self.levels())
+                                        source_is_full_resolution=True), self.fit())
         self._clamp_center()
         self._update_spinner()
         self.update()
@@ -110,50 +154,31 @@ class LoupeView(QWidget):
     def viewport_size(self) -> tuple[int, int]:
         return max(1, self.width()), max(1, self.height())
 
-    def levels(self) -> list[ZoomLevel]:
-        return available_levels(self.full_size(), self.viewport_size())
+    def fit(self) -> float:
+        return fit_scale(self.full_size(), self.viewport_size())
 
     def scale(self) -> float:
-        s = self.state.zoom.scale
-        if s is None:
-            return fit_scale(self.full_size(), self.viewport_size())
-        return s
+        """The scale the photo is shown at (fit resolved)."""
+        return self.fit() if self.state.scale is None else self.state.scale
 
     def image_rect(self) -> QRectF:
         """Where the whole photo is drawn, in widget coordinates."""
-        fw, fh = self.full_size()
-        s = self.scale()
-        dw, dh = fw * s, fh * s
-        vw, vh = self.viewport_size()
-        if self.state.zoom is ZoomLevel.FIT:
-            return QRectF((vw - dw) / 2, (vh - dh) / 2, dw, dh)
-        cx, cy = self.state.center
-        x = (vw - dw) / 2 if dw <= vw else vw / 2 - cx * dw
-        y = (vh - dh) / 2 if dh <= vh else vh / 2 - cy * dh
-        return QRectF(x, y, dw, dh)
+        return QRectF(*image_rect(self.state, self.full_size(), self.viewport_size()))
 
     def _clamp_center(self) -> None:
-        fw, fh = self.full_size()
-        s = self.scale()
-        dw, dh = fw * s, fh * s
-        vw, vh = self.viewport_size()
-        cx, cy = self.state.center
+        if self.state.scale is None:
+            return
+        self.state.center = clamp_center(self.state.center, self.state.scale, self.full_size(),
+                                         self.viewport_size())
 
-        def clamp(c: float, d: float, v: float) -> float:
-            if d <= v:
-                return 0.5
-            half = v / (2 * d)
-            return max(half, min(1 - half, c))
-
-        self.state.center = (clamp(cx, dw, vw), clamp(cy, dh, vh))
+    def needs_more_pixels(self) -> bool:
+        """The shown scale needs more pixels than the current image has (full-RAW trigger)."""
+        if self.image is None or self.image.isNull():
+            return True
+        fw = self.full_size()[0]
+        return self.scale() > self.image.width() / max(1, fw) * 1.01
 
     # -- zoom / pan ----------------------------------------------------------------------
-
-    def _relative_point(self, pos: QPointF | None) -> tuple[float, float]:
-        rect = self.image_rect()
-        if pos is None or not rect.contains(pos) or rect.width() <= 0:
-            return 0.5, 0.5
-        return (pos.x() - rect.x()) / rect.width(), (pos.y() - rect.y()) / rect.height()
 
     def _pointer(self) -> QPointF | None:
         from PySide6.QtGui import QCursor
@@ -161,47 +186,105 @@ class LoupeView(QWidget):
         p = self.mapFromGlobal(QCursor.pos())
         return QPointF(p) if self.rect().contains(p) else None
 
-    def set_zoom(self, zoom: ZoomLevel, anchor: QPointF | None = None) -> None:
-        levels = self.levels()
-        if zoom not in levels:
-            return
-        if self.state.zoom is ZoomLevel.FIT and zoom is not ZoomLevel.FIT:
-            self.state.center = self._relative_point(anchor if anchor is not None else self._pointer())
-        self.state.zoom = zoom
-        self._clamp_center()
+    def _apply(self, state: ViewerState, interactive: bool = False) -> None:
+        changed = (state.scale, state.center) != (self.state.scale, self.state.center)
+        self.state = state
+        if interactive:
+            self.interacting = True
+            self._settle.start()
+        if changed:
+            self._zoom_label.start()
         self.update()
+        if changed:
+            self.zoom_changed.emit()
+
+    def set_scale(self, scale: float | None, anchor: QPointF | None = None) -> None:
+        """Zoom to ``scale``; from fit, centre on ``anchor`` (or the pointer) as Z does."""
+        pos = anchor if anchor is not None else self._pointer()
+        point = (pos.x(), pos.y()) if pos is not None and self.image_rect().contains(pos) else None
+        self._apply(centred_on(self.state, scale, point, self.full_size(), self.viewport_size()))
+
+    def zoom_at(self, factor: float, pos: QPointF) -> None:
+        """Gesture/wheel zoom by ``factor``; the photo point under ``pos`` stays put."""
+        if self.item is None or factor <= 0:
+            return
+        target = self.scale() * factor
+        new = zoom_to(self.state, target, (pos.x(), pos.y()), self.full_size(), self.viewport_size())
+        self._apply(new, interactive=True)
 
     def toggle_zoom(self, anchor: QPointF | None = None) -> None:
-        target = toggle(self.state.zoom)
-        if target not in self.levels():
+        target = toggle(self.state.scale, self.fit())
+        if target is None and self.state.scale is None:
             return  # fit is already ≥ 100 %
-        self.set_zoom(target, anchor)
+        self.set_scale(target, anchor)
 
     def step_zoom(self, direction: int) -> None:
-        self.set_zoom(step(self.levels(), self.state.zoom, 1 if direction > 0 else -1))
+        self.set_scale(next_stop(self.state.scale, self.fit(), 1 if direction > 0 else -1))
 
     def pan(self, dx: float, dy: float) -> None:
         """Pan by fractions of the view (Shift+arrow = 10 %)."""
-        if self.state.zoom is ZoomLevel.FIT:
+        vw, vh = self.viewport_size()
+        self.pan_pixels(-dx * vw, -dy * vh)
+
+    def pan_pixels(self, dx: float, dy: float) -> None:
+        """Move the photo by (dx, dy) screen pixels (drag, trackpad swipe)."""
+        if self.state.scale is None:
             return
         fw, fh = self.full_size()
-        s = self.scale()
-        vw, vh = self.viewport_size()
+        s = self.state.scale
         cx, cy = self.state.center
-        self.state.center = (cx + dx * vw / (fw * s), cy + dy * vh / (fh * s))
-        self._clamp_center()
-        self.update()
+        center = clamp_center((cx - dx / (fw * s), cy - dy / (fh * s)), s, self.full_size(),
+                              self.viewport_size())
+        self._apply(replace(self.state, center=center))
 
     @property
     def zoomed(self) -> bool:
-        return self.state.zoom is not ZoomLevel.FIT
+        return self.state.scale is not None
+
+    @property
+    def zoom_label_visible(self) -> bool:
+        return self._zoom_label.isActive()
+
+    def _on_settled(self) -> None:
+        self.interacting = False
+        self.update()
 
     # -- events --------------------------------------------------------------------------
 
     def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
         super().resizeEvent(event)
-        self.state = carry_over(self.state, self.levels())
+        self.state = carry_over(self.state, self.fit())
         self._clamp_center()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        event.accept()
+        if self.item is None:
+            return
+        mod = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if is_trackpad(event):
+            px = event.pixelDelta()
+            if mod:  # Mod + two-finger scroll zooms proportionally
+                dy = px.y() if not px.isNull() else event.angleDelta().y() / 120 * NO_PIXEL_PAN_PX
+                self.zoom_at(2 ** (dy / TRACKPAD_ZOOM_PX), event.position())
+            elif self.zoomed:  # two-finger swipe pans; nothing at fit
+                if px.isNull():
+                    a = event.angleDelta()
+                    self.pan_pixels(a.x() / 120 * NO_PIXEL_PAN_PX, a.y() / 120 * NO_PIXEL_PAN_PX)
+                else:
+                    self.pan_pixels(px.x(), px.y())
+            return
+        notches = event.angleDelta().y() / 120
+        if notches:
+            self.zoom_at(WHEEL_STEP ** notches, event.position())
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.NativeGesture:
+            assert isinstance(event, QNativeGestureEvent)
+            if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                self.zoom_at(1 + event.value(), event.position())
+            event.accept()
+            return True
+        return super().event(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self.zoomed:
@@ -213,12 +296,7 @@ class LoupeView(QWidget):
             return
         delta = event.position() - self._drag_from
         self._drag_from = event.position()
-        fw, fh = self.full_size()
-        s = self.scale()
-        cx, cy = self.state.center
-        self.state.center = (cx - delta.x() / (fw * s), cy - delta.y() / (fh * s))
-        self._clamp_center()
-        self.update()
+        self.pan_pixels(delta.x(), delta.y())
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self._drag_from = None
@@ -233,7 +311,7 @@ class LoupeView(QWidget):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.BG))
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, not self.interacting)
         if self.item is None:
             return
         rect = self.image_rect()
@@ -283,8 +361,15 @@ class LoupeView(QWidget):
         if it.rating:
             self._note(p, QPointF(x, y), "★" * it.rating + "☆" * (5 - it.rating), theme.STAR)
         # Name and zoom, bottom-left.
-        label = f"{it.display_name}   {ZOOM_LABELS[self.state.zoom]}"
+        level = "Fit" if self.state.scale is None else zoom_percent(self.state.scale)
+        label = f"{it.display_name}   {level}"
         self._note(p, QPointF(14, self.height() - 44), label, theme.TEXT)
+        if self.zoom_label_visible:  # large percentage while zooming (FR-015)
+            p.save()
+            p.setFont(theme.resized_font(p.font(), 4))
+            self._note(p, QPointF(self.width() / 2, self.height() / 2),
+                       zoom_percent(self.scale()), theme.TEXT, center=True)
+            p.restore()
         # Notices, top-right.
         notices: list[tuple[str, str]] = []
         if self.zoomed and self.full_preview_known and not self.state.source_is_full_resolution:

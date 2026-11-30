@@ -1,18 +1,38 @@
-"""The virtualised thumbnail gallery with an adjustable size (FR-007, FR-009)."""
+"""The virtualised thumbnail gallery with an adjustable size (FR-007, FR-009).
+
+Feature 002 (FR-018): trackpad pinch and Mod+wheel resize the thumbnails smoothly; the plain wheel
+and two-finger swipe keep scrolling. Gesture sizes are applied at most once per frame and saved
+when the gesture pauses.
+"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtCore import (
+    QEvent,
+    QItemSelectionModel,
+    QModelIndex,
+    QPoint,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import QNativeGestureEvent, QResizeEvent, QWheelEvent
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QListView, QSlider, QWidget
 
 from laica.core.models import THUMBNAIL_MAX, THUMBNAIL_MIN, THUMBNAIL_STEP, clamp_thumbnail_size
 from laica.ui.gallery_delegate import GalleryDelegate
 from laica.ui.gallery_model import GalleryFilterProxy, KeyRole
 
+WHEEL_STEP = 2 ** 0.25  # thumbnail size factor per Mod+wheel notch (as the large view's zoom)
+TRACKPAD_ZOOM_PX = 400.0
+FRAME_MS = 16
+SAVE_DELAY_MS = 300
+
 
 class GalleryList(QListView):
     visible_changed = Signal()
+    zoom_requested = Signal(float)  # thumbnail size factor from a pinch or Mod+wheel
 
     def __init__(self, delegate: GalleryDelegate) -> None:
         super().__init__()
@@ -44,6 +64,26 @@ class GalleryList(QListView):
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._visible_timer.start()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            px = event.pixelDelta()
+            if not px.isNull():
+                self.zoom_requested.emit(2 ** (px.y() / TRACKPAD_ZOOM_PX))
+            elif event.angleDelta().y():
+                self.zoom_requested.emit(WHEEL_STEP ** (event.angleDelta().y() / 120))
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def viewportEvent(self, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.NativeGesture:
+            assert isinstance(event, QNativeGestureEvent)
+            if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                self.zoom_requested.emit(1 + event.value())
+            event.accept()
+            return True
+        return super().viewportEvent(event)
 
     def visible_rows(self) -> range:
         """Rows currently on screen (first visible row + one page of cells)."""
@@ -119,12 +159,42 @@ class GalleryView(QWidget):
         self.size_slider.valueChanged.connect(self.set_thumb_size)
         self.size_label = QLabel("Size")
         self.size_label.setObjectName("dim")
+        # Gesture resizing: sizes accumulate as floats, are applied once per frame, saved later.
+        self._zoom_size: float | None = None
+        self._zoom_frame = QTimer(self)
+        self._zoom_frame.setSingleShot(True)
+        self._zoom_frame.setInterval(FRAME_MS)
+        self._zoom_frame.timeout.connect(self.flush_zoom)
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(SAVE_DELAY_MS)
+        self._save_timer.timeout.connect(lambda: self.size_changed.emit(self.thumb_size))
+        self.list.zoom_requested.connect(self.zoom_by)
 
     @property
     def thumb_size(self) -> int:
         return self.delegate.thumb_size
 
-    def set_thumb_size(self, size: int) -> None:
+    def zoom_by(self, factor: float) -> None:
+        """Pinch / Mod+wheel: scale the thumbnail size; applied at most once per frame."""
+        base = self._zoom_size if self._zoom_size is not None else float(self.thumb_size)
+        self._zoom_size = max(float(THUMBNAIL_MIN), min(float(THUMBNAIL_MAX), base * factor))
+        if not self._zoom_frame.isActive():
+            self.flush_zoom()
+            self._zoom_frame.start()
+
+    def flush_zoom(self) -> None:
+        """Apply a pending gesture size now (also used by tests)."""
+        if self._zoom_size is None:
+            return
+        size = round(self._zoom_size)
+        if size != self.thumb_size:
+            self.set_thumb_size(size, save=False)
+            self._save_timer.start()
+
+    def set_thumb_size(self, size: int, save: bool = True) -> None:
+        if save:
+            self._zoom_size = None
         size = clamp_thumbnail_size(int(size))
         if size == self.delegate.thumb_size:
             return
@@ -138,7 +208,8 @@ class GalleryView(QWidget):
             self.size_slider.blockSignals(False)
         if current.isValid():
             self.list.scrollTo(current, QAbstractItemView.ScrollHint.PositionAtCenter)
-        self.size_changed.emit(size)
+        if save:
+            self.size_changed.emit(size)
         self.list.visible_changed.emit()
 
     def step_size(self, direction: int) -> None:

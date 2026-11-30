@@ -71,6 +71,7 @@ from laica.ui.toast import Toast
 EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE = 0, 1, 2
 META_BATCH = 25  # items per metadata job (one process round trip, one GUI delivery)
 FIRST_PAINT_GRACE_MS = 100  # background work waits for the gallery's first paint
+DEVELOP_DELAY_MS = 300  # full RAW processing starts this long after the last zoom change
 
 
 class InfoBanner(QFrame):
@@ -169,7 +170,14 @@ class MainWindow(QMainWindow):
         self.gallery.list.selectionModel().currentChanged.connect(self._on_current_changed)
         self.stack.addWidget(self.gallery)
         self.loupe = LoupeView()
+        self.loupe.zoom_changed.connect(self._on_loupe_zoom_changed)
         self.stack.addWidget(self.loupe)
+        self._last_zoomed = False
+        # Full RAW processing waits until zooming has paused (data-model.md ViewerState).
+        self._develop_timer = QTimer(self)
+        self._develop_timer.setSingleShot(True)
+        self._develop_timer.setInterval(DEVELOP_DELAY_MS)
+        self._develop_timer.timeout.connect(self._maybe_develop)
         self.screen_cache: ByteLRU[str, tuple[QImage, bool]] = ByteLRU(
             320 * 1024 * 1024, lambda v: int(v[0].sizeInBytes())
         )
@@ -310,7 +318,7 @@ class MainWindow(QMainWindow):
         r.register("loupe.first", "First item", ["Home"], [L], lambda: self.loupe_jump(0), group="Large view")
         r.register("loupe.last", "Last item", ["End"], [L], lambda: self.loupe_jump(-1), group="Large view")
         r.register("zoom.toggle", "Zoom: fit ↔ 100% (at pointer)", ["Z"], [L], self.zoom_toggle, group="Zoom")
-        r.register("zoom.in", "Zoom in one step (50 / 75 / 100%)", ["Plus"], [L], lambda: self.zoom_step(+1),
+        r.register("zoom.in", "Zoom in one step (50 / 75 / 100 / 200%)", ["Plus"], [L], lambda: self.zoom_step(+1),
                    group="Zoom")
         r.register("zoom.out", "Zoom out one step", ["Minus"], [L], lambda: self.zoom_step(-1), group="Zoom")
         for name, key, dx, dy in (("left", "Left", -1, 0), ("right", "Right", 1, 0), ("up", "Up", 0, -1),
@@ -814,6 +822,7 @@ class MainWindow(QMainWindow):
         if it.preview_state in (PreviewState.ERROR, PreviewState.NO_PREVIEW) and img is None:
             self.loupe.set_message("No preview in this RAW file" if it.preview_state is PreviewState.NO_PREVIEW
                                    else "This file cannot be read")
+        self._last_zoomed = self.loupe.zoomed
         self._prefetch_viewer()
         self._maybe_develop()
         self.update_info_for(it)
@@ -906,11 +915,18 @@ class MainWindow(QMainWindow):
 
     def zoom_toggle(self) -> None:
         self.loupe.toggle_zoom()
-        self._after_zoom()
 
     def zoom_step(self, direction: int) -> None:
         self.loupe.step_zoom(direction)
-        self._after_zoom()
+
+    def _on_loupe_zoom_changed(self) -> None:
+        """Keys, wheel and gestures: switch sources when entering or leaving zoom at once; full
+        RAW processing only once zooming pauses."""
+        if self.loupe.zoomed != self._last_zoomed:
+            self._last_zoomed = self.loupe.zoomed
+            self._after_zoom()
+        if self.loupe.zoomed:
+            self._develop_timer.start()
 
     def _after_zoom(self) -> None:
         key = self.loupe.key
@@ -920,7 +936,6 @@ class MainWindow(QMainWindow):
             img, flag = self.full_cache[key]
             self.loupe.offer_image(key, img, QUALITY_FULL, flag)
         self._prefetch_viewer()
-        self._maybe_develop()
 
     # -- optional full RAW processing (FR-010d) --------------------------------------------
 
@@ -940,6 +955,7 @@ class MainWindow(QMainWindow):
             return
         needs = no_preview or (
             self.loupe.zoomed and self.loupe.full_preview_known and not self.loupe.state.source_is_full_resolution
+            and self.loupe.needs_more_pixels()
         )
         if not needs:
             return

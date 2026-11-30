@@ -141,6 +141,38 @@ def test_p5_p6_zoom_change_and_next_at_100(qtbot, perf_window: MainWindow, big_f
     assert p95_next <= 100
 
 
+def test_zoom_wheel_updates(qtbot, perf_window: MainWindow, big_folder: Path) -> None:  # noqa: ANN001
+    """Feature 002 SC-003: wheel zoom on a 24 MP photo, ≤ 100 ms per update, anchor drift ≤ 2 px."""
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+
+    w = perf_window
+    _open_loupe_warm(qtbot, w, big_folder)
+    _wait_until(lambda: w.loupe.quality >= QUALITY_SCREEN)
+    lv = w.loupe
+    pos = QPointF(lv.width() * 0.4, lv.height() * 0.45)
+    r = lv.image_rect()
+    rel = ((pos.x() - r.x()) / r.width(), (pos.y() - r.y()) / r.height())
+    samples, drift = [], 0.0
+    for i in range(30):
+        notches = 1 if i < 15 else -1
+        ev = QWheelEvent(pos, lv.mapToGlobal(pos), QPoint(), QPoint(0, 120 * notches),
+                         Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                         Qt.ScrollPhase.NoScrollPhase, False)
+        t0 = time.perf_counter()
+        QApplication.sendEvent(lv, ev)
+        lv.repaint()
+        samples.append((time.perf_counter() - t0) * 1000)
+        if lv.state.scale is not None:
+            r = lv.image_rect()
+            px, py = r.x() + rel[0] * r.width(), r.y() + rel[1] * r.height()
+            drift = max(drift, abs(px - pos.x()), abs(py - pos.y()))
+    p95 = _p95(samples)
+    RESULTS["Wheel zoom update p95 (002 SC-003)"] = f"{p95:.0f} ms, drift {drift:.1f} px"
+    assert p95 <= 100
+    assert drift <= 2
+
+
 def test_p3_keypress_to_visible_mark(qtbot, perf_window: MainWindow, big_folder: Path) -> None:  # noqa: ANN001
     w = perf_window
     w.open_folder(big_folder)

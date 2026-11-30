@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 from laica.core.models import PairType, PreviewState, SortOrder
 from laica.core.session_store import SessionStore
@@ -106,3 +107,66 @@ def test_store_independent_windows(tmp_path: Path) -> None:
     s = SessionStore(tmp_path / "x.sqlite3")
     assert s.get_int("thumbnail_size") == 192
     s.close()
+
+
+# -- feature 002: pinch and Mod+wheel resize thumbnails (US2, FR-018; T020) -----------------
+
+
+def _gallery_wheel(window: MainWindow, notches: float, mods: Qt.KeyboardModifier) -> None:
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+
+    vp = window.gallery.list.viewport()
+    pos = QPointF(vp.width() / 2, vp.height() / 2)
+    ev = QWheelEvent(pos, vp.mapToGlobal(pos), QPoint(), QPoint(0, int(120 * notches)),
+                     Qt.MouseButton.NoButton, mods, Qt.ScrollPhase.NoScrollPhase, False)
+    QApplication.sendEvent(vp, ev)
+
+
+def _gallery_pinch(window: MainWindow, value: float) -> None:
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QNativeGestureEvent, QPointingDevice
+
+    vp = window.gallery.list.viewport()
+    pos = QPointF(vp.width() / 2, vp.height() / 2)
+    ev = QNativeGestureEvent(Qt.NativeGestureType.ZoomNativeGesture, QPointingDevice.primaryPointingDevice(),
+                             2, pos, pos, vp.mapToGlobal(pos), value, QPointF(), 0)
+    QApplication.sendEvent(vp, ev)
+
+
+def test_mod_wheel_and_pinch_resize(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
+    open_and_wait(qtbot, window, sample_folder)
+    g = window.gallery
+    g.set_thumb_size(200)
+    _gallery_wheel(window, 1, Qt.KeyboardModifier.ControlModifier)
+    g.flush_zoom()
+    assert 200 < g.thumb_size < 260  # about ×1.19 per notch
+    size = g.thumb_size
+    _gallery_pinch(window, -0.2)
+    g.flush_zoom()
+    assert g.thumb_size < size
+    for _ in range(50):
+        _gallery_pinch(window, 0.5)
+        g.flush_zoom()
+    assert g.thumb_size == 512
+    qtbot.waitUntil(lambda: window.store.get_int("thumbnail_size") == 512, timeout=2000)
+
+
+def test_mod_wheel_keeps_selection_visible(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
+    open_and_wait(qtbot, window, sample_folder)
+    lst = window.gallery.list
+    lst.select_row(window.proxy.rowCount() - 1)
+    for _ in range(6):
+        _gallery_wheel(window, 1, Qt.KeyboardModifier.ControlModifier)
+        window.gallery.flush_zoom()
+    QApplication.processEvents()
+    assert lst.viewport().rect().intersects(lst.visualRect(lst.currentIndex()))
+
+
+def test_plain_wheel_scrolls(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
+    open_and_wait(qtbot, window, sample_folder)
+    window.gallery.set_thumb_size(512)
+    size = window.gallery.thumb_size
+    _gallery_wheel(window, -3, Qt.KeyboardModifier.NoModifier)
+    window.gallery.flush_zoom()
+    assert window.gallery.thumb_size == size

@@ -1,56 +1,113 @@
-"""Zoom logic (T063): FR-010a/b, research R14."""
+"""Continuous zoom model (feature 002 US2: FR-014–FR-017, research H4; T018).
+
+``ViewerState.scale`` is ``None`` for fit-to-window, otherwise the scale relative to the photo's
+full size, at most ``MAX_SCALE`` (data-model.md ViewerState).
+"""
 
 from __future__ import annotations
 
-from laica.core.models import ViewerState, ZoomLevel
-from laica.core.zoom import available_levels, carry_over, fit_scale, step, toggle
+import pytest
 
-FIT, Z50, Z75, Z100 = ZoomLevel.FIT, ZoomLevel.Z50, ZoomLevel.Z75, ZoomLevel.Z100
+from laica.core.models import MAX_SCALE, ViewerState
+from laica.core.zoom import (
+    carry_over,
+    clamp_scale,
+    effective_scale,
+    fit_scale,
+    image_rect,
+    next_stop,
+    toggle,
+    zoom_to,
+)
 
-
-def test_all_levels_when_fit_is_small() -> None:
-    # 6000x4000 photo in a 1200x800 view: fit = 20 %
-    assert available_levels((6000, 4000), (1200, 800)) == [FIT, Z50, Z75, Z100]
-
-
-def test_skips_levels_not_larger_than_fit() -> None:
-    # 2000x1000 in 1200x900: fit = 60 % → 50 % is skipped
-    assert available_levels((2000, 1000), (1200, 900)) == [FIT, Z75, Z100]
-    # fit = 80 % → only 100 %
-    assert available_levels((1000, 500), (800, 900)) == [FIT, Z100]
-
-
-def test_only_fit_when_fit_is_at_least_100_percent() -> None:
-    assert available_levels((640, 480), (1920, 1080)) == [FIT]
-    assert available_levels((800, 600), (800, 600)) == [FIT]
+FULL = (6000, 4000)
+VIEW = (1200, 800)  # fit = 20 %
 
 
 def test_fit_scale() -> None:
-    assert fit_scale((6000, 4000), (1200, 800)) == 0.2
+    assert fit_scale(FULL, VIEW) == 0.2
+    assert fit_scale((4000, 6000), (1200, 800)) == pytest.approx(800 / 6000)
 
 
-def test_step_up_and_down() -> None:
-    levels = [FIT, Z75, Z100]
-    assert step(levels, FIT, +1) is Z75
-    assert step(levels, Z75, +1) is Z100
-    assert step(levels, Z100, +1) is Z100
-    assert step(levels, Z100, -1) is Z75
-    assert step(levels, FIT, -1) is FIT
-    assert step(levels, Z50, +1) is Z75  # unavailable current level: move from its position
+def test_clamp_scale_limits_and_snap_to_fit() -> None:
+    fit = 0.2
+    assert clamp_scale(0.1, fit) is None  # below fit → fit
+    assert clamp_scale(0.2015, fit) is None  # within 1 % of fit → fit
+    assert clamp_scale(0.5, fit) == 0.5
+    assert clamp_scale(3.0, fit) == MAX_SCALE == 2.0
+    assert clamp_scale(3.0, 2.5) is None  # fit already above 200 %: no zoom
+
+
+def test_effective_scale() -> None:
+    assert effective_scale(None, 0.2) == 0.2
+    assert effective_scale(0.63, 0.2) == 0.63
+
+
+def _point_at(state: ViewerState, rel: tuple[float, float]) -> tuple[float, float]:
+    x, y, w, h = image_rect(state, FULL, VIEW)
+    return x + rel[0] * w, y + rel[1] * h
+
+
+@pytest.mark.parametrize("factor", [1.19, 1.5, 3.0, 0.8])
+@pytest.mark.parametrize("anchor", [(600.0, 400.0), (450.0, 380.0), (700.0, 430.0)])
+def test_zoom_keeps_anchor_in_place(factor: float, anchor: tuple[float, float]) -> None:
+    """SC-003: the point under the pointer stays within 2 px (away from the image edges)."""
+    state = ViewerState(scale=0.5, center=(0.5, 0.5))
+    x, y, w, h = image_rect(state, FULL, VIEW)
+    rel = ((anchor[0] - x) / w, (anchor[1] - y) / h)
+    new = zoom_to(state, 0.5 * factor, anchor, FULL, VIEW)
+    px, py = _point_at(new, rel)
+    assert abs(px - anchor[0]) <= 2 and abs(py - anchor[1]) <= 2
+
+
+def test_zoom_from_fit_keeps_anchor() -> None:
+    state = ViewerState()
+    anchor = (300.0, 200.0)  # a quarter into the photo
+    new = zoom_to(state, 0.6, anchor, FULL, VIEW)
+    assert new.scale == 0.6
+    px, py = _point_at(new, (0.25, 0.25))
+    assert abs(px - anchor[0]) <= 2 and abs(py - anchor[1]) <= 2
+
+
+def test_zoom_clamps_centre_at_edges() -> None:
+    state = ViewerState(scale=1.0, center=(0.5, 0.5))
+    new = zoom_to(state, 2.0, (0.0, 0.0), FULL, VIEW)  # anchor at the very corner
+    x, y, w, h = image_rect(new, FULL, VIEW)
+    assert x <= 0 and y <= 0 and x + w >= VIEW[0] and y + h >= VIEW[1]
+
+
+def test_zoom_out_past_fit_returns_to_fit() -> None:
+    new = zoom_to(ViewerState(scale=0.3), 0.05, (600.0, 400.0), FULL, VIEW)
+    assert new.scale is None
+
+
+def test_next_stop_from_any_scale() -> None:
+    fit = 0.2
+    assert next_stop(0.63, fit, +1) == 0.75
+    assert next_stop(0.63, fit, -1) == 0.5
+    assert next_stop(None, fit, +1) == 0.5
+    assert next_stop(0.5, fit, -1) is None
+    assert next_stop(1.0, fit, +1) == 2.0
+    assert next_stop(2.0, fit, +1) == 2.0  # top stays
+    assert next_stop(1.4, fit, +1) == 2.0
+
+
+def test_next_stop_skips_stops_not_above_fit() -> None:
+    fit = 0.6  # 50 % is not larger than fit
+    assert next_stop(None, fit, +1) == 0.75
+    assert next_stop(0.75, fit, -1) is None
+    assert next_stop(None, 2.5, +1) is None  # fit above 200 %: nothing to zoom to
 
 
 def test_toggle() -> None:
-    assert toggle(FIT) is Z100
-    assert toggle(Z50) is FIT
-    assert toggle(Z100) is FIT
+    assert toggle(None, 0.2) == 1.0
+    assert toggle(0.63, 0.2) is None
+    assert toggle(None, 1.2) is None  # 100 % is not larger than fit
 
 
-def test_carry_over_clamps_to_lower_level_and_keeps_center() -> None:
-    state = ViewerState(zoom=Z75, center=(0.3, 0.7))
-    out = carry_over(state, [FIT, Z100])  # 75 % not available for the next photo
-    assert out.zoom is FIT
-    assert out.center == (0.3, 0.7)
-    out = carry_over(ViewerState(zoom=Z100, center=(0.1, 0.2)), [FIT, Z50, Z75, Z100])
-    assert out.zoom is Z100 and out.center == (0.1, 0.2)
-    out = carry_over(ViewerState(zoom=Z100), [FIT, Z75])
-    assert out.zoom is Z75
+def test_carry_over() -> None:
+    state = ViewerState(scale=0.63, center=(0.3, 0.7))
+    kept = carry_over(state, 0.2)
+    assert kept.scale == 0.63 and kept.center == (0.3, 0.7)
+    assert carry_over(state, 0.7).scale is None  # next photo's fit is larger than the scale
+    assert carry_over(ViewerState(), 0.2).scale is None

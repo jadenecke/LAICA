@@ -49,24 +49,10 @@ class PreviewState(StrEnum):
     ERROR = "ERROR"
 
 
-class ZoomLevel(StrEnum):
-    FIT = "FIT"
-    Z50 = "Z50"
-    Z75 = "Z75"
-    Z100 = "Z100"
-
-    @property
-    def scale(self) -> float | None:
-        """Scale relative to the photo's full size; ``None`` for fit-to-window."""
-        return _ZOOM_SCALES[self]
-
-
-_ZOOM_SCALES: dict[ZoomLevel, float | None] = {
-    ZoomLevel.FIT: None,
-    ZoomLevel.Z50: 0.5,
-    ZoomLevel.Z75: 0.75,
-    ZoomLevel.Z100: 1.0,
-}
+# Zoom (feature 002, data-model.md ViewerState): a continuous scale relative to the photo's full
+# size; ``None`` means fit-to-window. The keys step through these stops.
+MAX_SCALE = 2.0
+ZOOM_STOPS: tuple[float, ...] = (0.5, 0.75, 1.0, 2.0)
 
 
 class RestoreDecision(StrEnum):
@@ -272,7 +258,7 @@ class FolderSession:
 class ViewerState:
     """The large view's state; carries over between items (FR-010b)."""
 
-    zoom: ZoomLevel = ZoomLevel.FIT
+    scale: float | None = None  # None = fit to window (follows resizes); else ≤ MAX_SCALE
     center: tuple[float, float] = (0.5, 0.5)
     source_is_full_resolution: bool = True
     develop_state: DevelopState = DevelopState.IDLE
