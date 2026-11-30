@@ -1,4 +1,9 @@
-"""Paints one gallery cell: thumbnail, pair-type badge, mark and rating markers, states."""
+"""Paints one gallery cell: thumbnail, pair-type badge, mark and rating markers, states.
+
+Feature 003 (research G7): a faint band behind each multi-photo group, joined across neighbouring
+cells and rounded at the group's ends, a small name pill on the group's first photo, and the date
+plus a thin accent mark on the first photo of each day.
+"""
 
 from __future__ import annotations
 
@@ -9,10 +14,12 @@ from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 from laica.core.models import Item, Mark, PairType, PreviewState
 from laica.imaging.thumbnail_cache import ByteLRU
 from laica.ui import theme
-from laica.ui.gallery_model import ItemRole, ThumbRole
+from laica.ui.gallery_model import GroupInfo, GroupRole, ItemRole, ThumbRole
 
 CELL_PAD = 6
 CAPTION_MIN_SIZE = 160
+BAND_RADIUS = 7
+BAND_GAP = 3  # px kept free at a group's ends, so neighbouring groups read as separate
 
 PAIR_LABELS = {PairType.JPEG_RAW: "RAW+JPG", PairType.RAW_ONLY: "RAW", PairType.JPEG_ONLY: "JPG"}
 
@@ -79,6 +86,11 @@ class GalleryDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)  # type: ignore[attr-defined]
         current = bool(option.state & QStyle.StateFlag.State_HasFocus)  # type: ignore[attr-defined]
 
+        group = index.data(GroupRole)
+        prev_info, next_info = self._neighbour_info(index, -1), self._neighbour_info(index, +1)
+        if isinstance(group, GroupInfo):
+            self._paint_band(painter, self.grid_rect(option), group, prev_info, next_info)
+
         bg = QRectF(cell.adjusted(2, 2, -2, -2))
         if selected:
             painter.setPen(Qt.PenStyle.NoPen)
@@ -110,6 +122,8 @@ class GalleryDelegate(QStyledItemDelegate):
         self.paint_rating(painter, image_rect, it)
         if it.missing:
             self._paint_center_note(painter, image_rect, "Missing on disk", theme.REJECT)
+        if isinstance(group, GroupInfo):
+            self._paint_group_marks(painter, self.grid_rect(option), image_rect, group, prev_info)
 
         if self.caption_height():
             painter.setPen(QColor(theme.TEXT if selected else theme.TEXT_DIM))
@@ -122,6 +136,109 @@ class GalleryDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor(theme.ACCENT), 2 if selected else 1))
             painter.drawRoundedRect(bg, 6, 6)
+        painter.restore()
+
+    # -- groups (feature 003) ------------------------------------------------------------
+
+    @staticmethod
+    def grid_rect(option: QStyleOptionViewItem) -> QRect:
+        """The whole grid cell around the item (Qt centres the item in it), so bands join."""
+        rect = QRect(option.rect)  # type: ignore[attr-defined]
+        view = option.widget  # type: ignore[attr-defined]
+        grid = view.gridSize() if view is not None and hasattr(view, "gridSize") else None
+        if grid is None or not grid.isValid() or grid.width() <= rect.width():
+            return rect
+        return QRect(rect.center().x() + 1 - grid.width() // 2, rect.y(), grid.width(), rect.height())
+
+    @staticmethod
+    def _neighbour_info(index: QModelIndex | QPersistentModelIndex, step: int) -> GroupInfo | None:
+        model = index.model()
+        row = index.row() + step
+        if model is None or not 0 <= row < model.rowCount():
+            return None
+        info = model.index(row, 0).data(GroupRole)
+        return info if isinstance(info, GroupInfo) else None
+
+    def _paint_band(self, painter: QPainter, rect: QRect, g: GroupInfo, prev: GroupInfo | None,
+                    nxt: GroupInfo | None) -> None:
+        """The group's band, joined with the neighbouring cells of the same group."""
+        if g.tint is None:
+            return
+        starts = prev is None or prev.group_id != g.group_id
+        ends = nxt is None or nxt.group_id != g.group_id
+        band = QRectF(rect.adjusted(0, 1, 0, -1))
+        left = band.left() + BAND_GAP if starts else band.left() - 2 * BAND_RADIUS
+        right = band.right() - BAND_GAP if ends else band.right() + 2 * BAND_RADIUS
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(left, band.top(), right - left, band.height()), BAND_RADIUS, BAND_RADIUS)
+        painter.save()
+        painter.setClipRect(rect)
+        painter.fillPath(path, QColor(theme.GROUP_TINT_A if g.tint == 0 else theme.GROUP_TINT_B))
+        painter.restore()
+
+    @staticmethod
+    def day_text(g: GroupInfo, prev: GroupInfo | None) -> str | None:
+        """The date, on the first shown photo of each day."""
+        if g.day is None or (prev is not None and prev.day == g.day):
+            return None
+        return g.day.strftime("%a %d %b %Y")
+
+    @staticmethod
+    def pill_text(g: GroupInfo, prev: GroupInfo | None) -> str | None:
+        """The group's name on its first shown photo (multi-photo groups only).
+
+        A suggested name starts with the date, which the day's first photo already shows; the
+        pill leaves it out ("09-41 Series 3").
+        """
+        if g.size < 2 or (prev is not None and prev.group_id == g.group_id):
+            return None
+        day = g.day.isoformat() if g.day is not None else ""
+        if day and g.name.startswith(day + " "):
+            return g.name[len(day) + 1:]
+        return g.name
+
+    def pill_rect(self, font: QFont, image_rect: QRect, text: str, row: int = 0) -> QRectF:
+        """Geometry of a pill in the image's top-right corner (``row`` 1 sits below row 0)."""
+        from PySide6.QtGui import QFontMetrics
+
+        fm = QFontMetrics(font)
+        avail = max(24, image_rect.width() - 36)
+        shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, avail - 8)
+        w = fm.horizontalAdvance(shown) + 8
+        h = fm.height() + 2
+        return QRectF(image_rect.right() - 4 - w, image_rect.top() + 4 + row * (h + 2), w, h)
+
+    def name_pill_rect(self, painter_font: QFont, image_rect: QRect, g: GroupInfo,
+                       prev: GroupInfo | None) -> QRectF | None:
+        text = self.pill_text(g, prev)
+        if not text:
+            return None
+        return self.pill_rect(painter_font, image_rect, text, 1 if self.day_text(g, prev) else 0)
+
+    def _draw_pill(self, painter: QPainter, r: QRectF, text: str, fg: str) -> None:
+        shown = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, int(r.width()) - 7)
+        path = QPainterPath()
+        path.addRoundedRect(r, 3, 3)
+        painter.fillPath(path, QColor(0, 0, 0, 150))
+        painter.setPen(QColor(fg))
+        painter.drawText(r, Qt.AlignmentFlag.AlignCenter, shown)
+
+    def _paint_group_marks(self, painter: QPainter, rect: QRect, image_rect: QRect, g: GroupInfo,
+                           prev: GroupInfo | None) -> None:
+        day = self.day_text(g, prev)
+        if day:
+            painter.fillRect(QRect(rect.left() + 1, rect.top() + 6, 2, rect.height() - 12), QColor(theme.ACCENT))
+        name = self.pill_text(g, prev)
+        if not day and not name:
+            return
+        painter.save()
+        font = self._badge_font(painter)
+        painter.setFont(font)
+        if day:
+            self._draw_pill(painter, self.pill_rect(font, image_rect, day), day, theme.TEXT)
+        if name:
+            self._draw_pill(painter, self.pill_rect(font, image_rect, name, 1 if day else 0), name,
+                            theme.TEXT_DIM)
         painter.restore()
 
     # -- parts ---------------------------------------------------------------------------

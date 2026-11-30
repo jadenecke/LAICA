@@ -1,0 +1,164 @@
+"""Grouped gallery (feature 003): US1 display and navigation (T012), US2 edits (T023),
+US5 names (T051)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import Qt
+
+from laica.core.models import SortOrder
+from laica.ui.gallery_model import GroupInfo, GroupRole
+from laica.ui.main_window import MainWindow
+from tests.helpers import scenes
+from tests.ui.conftest import open_and_wait, press
+
+ALT = Qt.KeyboardModifier.AltModifier
+DAY1 = datetime(2026, 6, 1, 9, 0, 0)
+DAY2 = datetime(2026, 6, 2, 15, 0, 0)
+
+# Expected groups of ``groups_folder`` (refined): a burst, a different subject half a second
+# later (time alone would join them), a lone shot, and a burst on the next day.
+EXPECTED = [
+    ("a_0000", "a_0001", "a_0002", "a_0003", "a_0004"),
+    ("b_0000", "b_0001", "b_0002", "b_0003"),
+    ("s_0000",),
+    ("d_0000", "d_0001", "d_0002"),
+]
+
+
+def groups_folder(tmp_path: Path) -> Path:
+    shots = [
+        *scenes.shots("a", scenes.burst(5, seed=1, kind="bird"), DAY1, 0.3),
+        *scenes.shots("b", scenes.burst(4, seed=2, kind="person"), DAY1 + timedelta(seconds=1.7), 0.3,
+                      raw=True),
+        *scenes.shots("s", [scenes.scene("forest", 3)], DAY1 + timedelta(minutes=10), 1),
+        *scenes.shots("d", scenes.burst(3, seed=4, kind="water"), DAY2, 0.5),
+    ]
+    return scenes.write_series(tmp_path / "groups", shots)
+
+
+def open_grouped(qtbot, window: MainWindow, folder: Path) -> None:  # noqa: ANN001
+    open_and_wait(qtbot, window, folder)
+    qtbot.waitUntil(lambda: window.grouping_settled, timeout=20000)
+
+
+def shown_groups(window: MainWindow) -> list[tuple[str, ...]]:
+    """Groups as the gallery shows them, from GroupRole in display order."""
+    result: list[list[str]] = []
+    last = None
+    for row in range(window.proxy.rowCount()):
+        idx = window.proxy.index(row, 0)
+        info = idx.data(GroupRole)
+        assert isinstance(info, GroupInfo)
+        if info.group_id != last:
+            result.append([])
+            last = info.group_id
+        result[-1].append(window.proxy.key_at(row) or "")
+    return [tuple(g) for g in result]
+
+
+def current(window: MainWindow) -> str | None:
+    return window.gallery.list.current_key()
+
+
+@pytest.fixture
+def grouped(qtbot, window: MainWindow, tmp_path: Path) -> MainWindow:  # noqa: ANN001
+    open_grouped(qtbot, window, groups_folder(tmp_path))
+    return window
+
+
+# -- US1 -------------------------------------------------------------------------------------------
+
+
+def test_groups_are_suggested_and_shown(grouped: MainWindow) -> None:
+    assert shown_groups(grouped) == EXPECTED
+    infos = [grouped.proxy.index(r, 0).data(GroupRole) for r in range(grouped.proxy.rowCount())]
+    assert infos[0].name == "2026-06-01 09-00 Series 1"
+    assert infos[0].day_start and infos[10].day_start  # first photo of each day carries the date
+    assert not infos[1].day_start
+    # Faint bands alternate between multi-photo groups; singles have none.
+    assert infos[0].tint != infos[5].tint and infos[0].tint is not None
+    assert infos[9].tint is None
+    assert grouped.store.load_groups(grouped.session.folder_path)  # persisted
+
+
+def test_descriptors_only_after_metadata_settled(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    seen: list[bool] = []
+    original = window.queue_descriptors
+
+    def spy() -> None:
+        seen.append(window.metadata_settled)
+        original()
+
+    window.queue_descriptors = spy  # type: ignore[method-assign]
+    open_grouped(qtbot, window, groups_folder(tmp_path))
+    assert seen and all(seen)
+
+
+def test_selection_is_kept_while_groups_appear(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = groups_folder(tmp_path)
+    window.open_folder(folder)
+    qtbot.waitUntil(lambda: window.session is not None and window.proxy.rowCount() == 13, timeout=10000)
+    window.gallery.list.select_row(7)
+    key = current(window)
+    qtbot.waitUntil(lambda: window.grouping_settled, timeout=20000)
+    assert current(window) == key
+
+
+def test_reopen_shows_stored_grouping_at_once(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = groups_folder(tmp_path)
+    open_grouped(qtbot, window, folder)
+    open_grouped(qtbot, window, tmp_path)  # another folder (empty of photos)
+    calls: list[int] = []
+    original = window.queue_descriptors
+    window.queue_descriptors = lambda: (calls.append(len(window.descriptors_missing())), original())  # type: ignore[method-assign]
+    window.open_folder(folder)
+    qtbot.waitUntil(lambda: window.session is not None and window.proxy.rowCount() == 13, timeout=10000)
+    qtbot.waitUntil(lambda: window.metadata_settled, timeout=10000)
+    assert shown_groups(window) == EXPECTED
+    qtbot.waitUntil(lambda: window.grouping_settled, timeout=20000)
+    assert calls == [0]  # nothing analysed again (FR-006)
+
+
+def test_group_navigation(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    grouped.gallery.list.select_row(2)
+    press(qtbot, grouped, Qt.Key.Key_Down, ALT)
+    assert current(grouped) == "b_0000"
+    press(qtbot, grouped, Qt.Key.Key_Down, ALT)
+    assert current(grouped) == "s_0000"
+    grouped.gallery.list.select_row(7)  # b_0002
+    press(qtbot, grouped, Qt.Key.Key_Up, ALT)
+    assert current(grouped) == "b_0000"  # start of the current group first
+    press(qtbot, grouped, Qt.Key.Key_Up, ALT)
+    assert current(grouped) == "a_0000"
+    # In the large view too.
+    grouped.open_loupe()
+    press(qtbot, grouped, Qt.Key.Key_Down, ALT)
+    assert grouped.loupe.key == "b_0000"
+
+
+def test_show_groups_toggle_is_remembered(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    press(qtbot, grouped, Qt.Key.Key_G)
+    assert not grouped.store.get_bool("view.groups")
+    assert grouped.proxy.index(0, 0).data(GroupRole) is None
+    press(qtbot, grouped, Qt.Key.Key_G)
+    assert grouped.store.get_bool("view.groups")
+    assert shown_groups(grouped) == EXPECTED
+
+
+def test_sorting_by_name_hides_groups(grouped: MainWindow) -> None:
+    grouped.set_sort_order(SortOrder.FILE_NAME)
+    assert grouped.proxy.index(0, 0).data(GroupRole) is None
+    assert "capture time" in grouped.sidebar.group_note.text()
+    grouped.set_sort_order(SortOrder.CAPTURE_TIME)
+    assert shown_groups(grouped) == EXPECTED
+
+
+def test_sidebar_shows_the_group(grouped: MainWindow) -> None:
+    grouped.gallery.list.select_row(6)  # b_0001
+    grouped.update_photo_info()
+    assert grouped.sidebar.group_name.full_text() == "2026-06-01 09-00 Series 2"
+    assert grouped.sidebar.group_position.text() == "Photo 2 of 4"

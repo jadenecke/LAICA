@@ -1,9 +1,14 @@
-"""Gallery model over the session's items, plus the filter proxy (FR-005, FR-019)."""
+"""Gallery model over the session's items, plus the filter proxy (FR-005, FR-019).
+
+Feature 003: when grouping is shown, the items are in group order (groups by start time, members
+by capture time) and ``GroupRole`` describes each item's group for the delegate's bands.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime
 
 from PySide6.QtCore import (
     QAbstractListModel,
@@ -14,12 +19,27 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QImage
 
+from laica.core.grouping import Grouping
 from laica.core.models import Item, Mark, PreviewState, SortOrder
 from laica.imaging.thumbnail_cache import ByteLRU
 
 ItemRole = Qt.ItemDataRole.UserRole + 1
 ThumbRole = Qt.ItemDataRole.UserRole + 2
 KeyRole = Qt.ItemDataRole.UserRole + 3
+GroupRole = Qt.ItemDataRole.UserRole + 4
+
+
+@dataclass(frozen=True)
+class GroupInfo:
+    """An item's group as the gallery shows it (feature 003, research G7)."""
+
+    group_id: str
+    name: str  # display name: the user's or the suggested one
+    tint: int | None  # 0 / 1 alternating among multi-photo groups; None for singles
+    size: int
+    position: int  # 0-based index of the item within its group
+    day: date | None
+    day_start: bool  # first photo of its day in gallery order
 
 _MAX_TIME = datetime.max
 
@@ -28,10 +48,27 @@ def _qimage_bytes(img: QImage) -> int:
     return int(img.sizeInBytes())
 
 
+def _time_key(it: Item) -> tuple[datetime, str]:
+    t = it.capture_time
+    if t is not None and t.tzinfo is not None:
+        t = t.replace(tzinfo=None)
+    return (t or _MAX_TIME, it.base_key)
+
+
 def sort_items(items: list[Item], order: SortOrder) -> list[Item]:
     if order is SortOrder.FILE_NAME:
         return sorted(items, key=lambda it: it.base_key)
-    return sorted(items, key=lambda it: (it.capture_time or _MAX_TIME, it.base_key))
+    return sorted(items, key=_time_key)
+
+
+def sort_items_into(ordered: list[Item], rest: list[Item]) -> list[Item]:
+    """Insert ``rest`` (photos not grouped yet) into the grouped order by capture time."""
+    result = list(ordered)
+    for it in rest:
+        key = _time_key(it)
+        pos = next((i for i, o in enumerate(result) if _time_key(o) > key), len(result))
+        result.insert(pos, it)
+    return result
 
 
 class GalleryModel(QAbstractListModel):
@@ -41,6 +78,10 @@ class GalleryModel(QAbstractListModel):
         self._rows: dict[str, int] = {}
         self.thumbs: ByteLRU[str, QImage] = ByteLRU(memory_bytes, _qimage_bytes)
         self.request_thumbnail: Callable[[str], None] = lambda _key: None
+        self.sort_order = SortOrder.CAPTURE_TIME
+        self.grouping: Grouping | None = None
+        self.groups_enabled = True
+        self._group_info: dict[str, GroupInfo] = {}
 
     # -- Qt model API --------------------------------------------------------------------
 
@@ -55,6 +96,8 @@ class GalleryModel(QAbstractListModel):
             return it
         if role == KeyRole:
             return it.base_key
+        if role == GroupRole:
+            return self._group_info.get(it.base_key)
         if role == ThumbRole:
             img = self.thumbs.get(it.base_key)
             if img is None and it.preview_state in (PreviewState.PENDING, PreviewState.READY):
@@ -75,24 +118,88 @@ class GalleryModel(QAbstractListModel):
 
     # -- content -------------------------------------------------------------------------
 
-    def set_items(self, items: list[Item]) -> None:
+    def set_items(self, items: list[Item], order: SortOrder | None = None) -> None:
+        if order is not None:
+            self.sort_order = order
         self.beginResetModel()
-        self.items = list(items)
+        self.items = self._arranged(list(items))
         self._reindex()
+        self._update_group_info()
         self.endResetModel()
 
     def _reindex(self) -> None:
         self._rows = {it.base_key: i for i, it in enumerate(self.items)}
 
-    def sort_by(self, order: SortOrder) -> None:
+    @property
+    def groups_shown(self) -> bool:
+        """Groups are shown when enabled, known, and the gallery is sorted by capture time."""
+        return (self.groups_enabled and self.grouping is not None
+                and self.sort_order is SortOrder.CAPTURE_TIME)
+
+    def _arranged(self, items: list[Item]) -> list[Item]:
+        if self.groups_shown:
+            assert self.grouping is not None
+            by_key = {it.base_key: it for it in items}
+            ordered = [by_key[k] for k in self.grouping.ordered_items() if k in by_key]
+            if len(ordered) == len(by_key):
+                return ordered
+            seen = {it.base_key for it in ordered}
+            rest = sort_items([it for it in items if it.base_key not in seen], self.sort_order)
+            return sort_items_into(ordered, rest)
+        return sort_items(items, self.sort_order)
+
+    def _rearrange(self) -> None:
+        """Re-order in place, keeping persistent indexes (selection, current item)."""
+        new = self._arranged(self.items)
+        if [it.base_key for it in new] == [it.base_key for it in self.items]:
+            self._update_group_info()
+            self.refresh_all()
+            return
         self.layoutAboutToBeChanged.emit()
         old_keys = [it.base_key for it in self.items]
-        self.items = sort_items(self.items, order)
+        self.items = new
         self._reindex()
+        self._update_group_info()
         for idx in self.persistentIndexList():
             if 0 <= idx.row() < len(old_keys):
                 self.changePersistentIndex(idx, self.index(self._rows[old_keys[idx.row()]]))
         self.layoutChanged.emit()
+
+    def sort_by(self, order: SortOrder) -> None:
+        self.sort_order = order
+        self._rearrange()
+
+    def set_grouping(self, grouping: Grouping | None, enabled: bool | None = None) -> None:
+        """Show ``grouping`` (feature 003); ``enabled`` switches the grouped display."""
+        self.grouping = grouping
+        if enabled is not None:
+            self.groups_enabled = enabled
+        self._rearrange()
+
+    def _update_group_info(self) -> None:
+        self._group_info = {}
+        if not self.groups_shown:
+            return
+        g = self.grouping
+        assert g is not None
+        tint = 0
+        last_day: date | None = None
+        first_day = True
+        for grp in g.groups:
+            shade: int | None = None
+            if not grp.is_single:
+                shade = tint
+                tint ^= 1
+            name = g.display_name(grp)
+            for i, key in enumerate(grp.members):
+                day_start = i == 0 and (first_day or grp.day != last_day)
+                self._group_info[key] = GroupInfo(grp.id, name, shade, len(grp.members), i, grp.day,
+                                                  day_start)
+            first_day = False
+            last_day = grp.day
+
+    def group_info(self, key: str) -> GroupInfo | None:
+        return self._group_info.get(key)
 
     def row_of(self, key: str) -> int | None:
         return self._rows.get(key)

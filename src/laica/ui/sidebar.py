@@ -1,4 +1,4 @@
-"""The information sidebar: folder, progress, filter, the current photo and the view.
+"""The information sidebar: folder, progress, filter, group, the current photo and the view.
 
 Everything LAICA knows about the shoot and the selected photo is shown here, in one place at the
 right of the window, instead of in the status bar or as an overlay on the photo. The sidebar never
@@ -156,6 +156,22 @@ class Sidebar(QScrollArea):
         self.filter_box.hide()
         lay.addWidget(self.filter_box)
 
+        # Group (feature 003, FR-038)
+        lay.addSpacing(8)
+        lay.addWidget(_rule())
+        lay.addSpacing(6)
+        lay.addWidget(_heading("Group"))
+        self.group_name = ElidedLabel("—")
+        self.group_name.setObjectName("sidebarTitle")
+        self.group_position = QLabel("")
+        self.group_counts = QLabel("")
+        self.group_counts.setObjectName("dim")
+        self.group_note = QLabel("")
+        self.group_note.setObjectName("dim")
+        self.group_note.setWordWrap(True)
+        for w in (self.group_name, self.group_position, self.group_counts, self.group_note):
+            lay.addWidget(w)
+
         # Photo
         lay.addSpacing(8)
         lay.addWidget(_rule())
@@ -227,6 +243,16 @@ class Sidebar(QScrollArea):
         values = dict(info.rows) if info is not None else {}
         for name, label in self.photo_values.items():
             label.set_full_text(values.get(name, "—"))
+
+    def set_group(self, name: str | None, position: str = "", counts: str = "", note: str = "") -> None:
+        """The current photo's group (``name`` None: no group shown, ``note`` says why)."""
+        self.group_name.set_full_text(name or "—")
+        self.group_position.setText(position)
+        self.group_position.setVisible(bool(position))
+        self.group_counts.setText(counts)
+        self.group_counts.setVisible(bool(counts))
+        self.group_note.setText(note)
+        self.group_note.setVisible(bool(note))
 
     def set_view(self, text: str, gallery: bool) -> None:
         self.view_label.setText(text)

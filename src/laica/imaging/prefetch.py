@@ -29,6 +29,7 @@ class Priority(IntEnum):
     METADATA = 3  # before off-screen thumbnails: the capture-time re-order waits for it
     OFFSCREEN = 4
     BACKGROUND = 5
+    ANALYSIS = 6  # similarity descriptors for grouping (feature 003): after every thumbnail
 
 
 @dataclass(order=True)

@@ -35,8 +35,9 @@ from PIL import Image
 from laica.core.fingerprint import fingerprint
 from laica.core.metadata import read_exposure, read_metadata
 from laica.core.models import ExposureInfo, Fingerprint, Item, ItemMetadata, PreviewState
+from laica.core.similarity import compute_descriptor
 from laica.imaging.previews import PreviewFailure, load_preview
-from laica.imaging.thumbnail_cache import THUMB_EDGE, ThumbnailCache
+from laica.imaging.thumbnail_cache import THUMB_EDGE, ThumbnailCache, cache_key
 
 T = TypeVar("T")
 log = logging.getLogger(__name__)
@@ -122,6 +123,43 @@ def metadata_batch_task(
 def exposure_task(item: Item, folder: Path) -> ExposureInfo:
     """Lens and exposure data for the large view's information panel (feature 002 US4)."""
     return read_exposure(item, folder)
+
+
+def descriptor_signature(item: Item) -> str:
+    """data-model.md Descriptor.signature: primary file name, size and mtime."""
+    src = item.preview_source
+    return f"{src.name}:{src.size_bytes}:{src.mtime_ns}"
+
+
+def descriptor_batch_task(
+    items: list[Item], folder: Path, cache_dir: str
+) -> list[tuple[str, str, bytes | None]]:
+    """Similarity descriptors (feature 003, research G4) from the cached 512 px thumbnails.
+
+    A thumbnail that is not cached yet is generated (and cached) first. Returns
+    ``(item key, signature, descriptor bytes)`` per item; ``None`` if the photo cannot be read.
+    Never raises for a single item.
+    """
+    cache = _cache(cache_dir)
+    out: list[tuple[str, str, bytes | None]] = []
+    for it in items:
+        sig = descriptor_signature(it)
+        try:
+            src = it.preview_source
+            key = cache_key(folder / src.name, src.size_bytes, src.mtime_ns)
+            img = cache.get(key)
+            if img is None:
+                res = load_preview(it, folder, THUMB_EDGE)
+                if isinstance(res, PreviewFailure):
+                    out.append((it.base_key, sig, None))
+                    continue
+                img = res.image
+                cache.put(key, img)
+            out.append((it.base_key, sig, compute_descriptor(img).to_bytes()))  # thumbnails are upright
+        except Exception:  # noqa: BLE001 - one bad file must not fail the batch
+            log.debug("descriptor failed for %s", it.base_key, exc_info=True)
+            out.append((it.base_key, sig, None))
+    return out
 
 
 def _init_worker() -> None:

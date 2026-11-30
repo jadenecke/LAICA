@@ -58,6 +58,10 @@ CONTRACT = [
     (G, "Tab", "view.chrome"), (L, "Tab", "view.chrome"),
     (G, "Mod+Shift+F", "file.reveal"), (L, "Mod+Shift+F", "file.reveal"),
     (G, "Mod+Shift+C", "file.copy_path"), (L, "Mod+Shift+C", "file.copy_path"),
+    # Feature 003 (specs/003-photo-groups/contracts/keyboard-shortcuts.md)
+    *[(ctx, "Alt+Down", "group.next") for ctx in (G, L)],
+    *[(ctx, "Alt+Up", "group.prev") for ctx in (G, L)],
+    *[(ctx, "G", "view.groups") for ctx in (G, L)],
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),
@@ -137,3 +141,13 @@ def test_new_key_names() -> None:
     assert chord_from_event(_event(Qt.Key.Key_N, "N", shift)) == chord("Shift+N")
     assert chord_from_event(_event(Qt.Key.Key_I, "i")) == chord("I")
     assert chord_from_event(_event(Qt.Key.Key_F, "F", mod | shift)) == chord("Mod+Shift+F")
+
+
+def test_feature_003_key_names() -> None:
+    """T013: Alt+arrows and F2 (feature 003 research, contracts/keyboard-shortcuts.md)."""
+    alt = Qt.KeyboardModifier.AltModifier
+    assert chord_from_event(_event(Qt.Key.Key_Down, "", alt)) == chord("Alt+Down")
+    assert chord_from_event(_event(Qt.Key.Key_Up, "", alt)) == chord("Alt+Up")
+    assert chord_from_event(_event(Qt.Key.Key_Right, "", alt)) == chord("Alt+Right")
+    assert chord_from_event(_event(Qt.Key.Key_F2, "")) == chord("F2")
+    assert chord("F2").label() == "F2"

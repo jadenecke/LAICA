@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core import recent
+from laica.core.grouping import Grouping, suggest
 from laica.core.history import DecisionHistory, mark_change, rating_change
 from laica.core.metadata import format_exposure
 from laica.core.models import (
@@ -46,8 +47,11 @@ from laica.core.navigation import find_unmarked
 from laica.core.recent import RecentFolder
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
+from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor
 from laica.imaging.decode_pool import (
     ThumbnailResult,
+    descriptor_batch_task,
+    descriptor_signature,
     exposure_task,
     metadata_batch_task,
     shared_pool,
@@ -60,7 +64,7 @@ from laica.imaging.thumbnail_cache import DEFAULT_MEMORY_BYTES, THUMB_EDGE, Byte
 from laica.platform import reveal
 from laica.platform.paths import app_cache_dir
 from laica.ui.folder_watcher import FolderWatcher
-from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel, sort_items
+from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel
 from laica.ui.gallery_view import GalleryView
 from laica.ui.help_dialogs import AboutDialog, QuickStartDialog
 from laica.ui.loupe_view import (
@@ -85,6 +89,18 @@ FIRST_PAINT_GRACE_MS = 100  # background work waits for the gallery's first pain
 EXPOSURE_CACHE_SIZE = 2000
 DEVELOP_DELAY_MS = 300  # full RAW processing starts this long after the last zoom change
 EXPOSURE_DELAY_MS = 150  # gallery: exposure data for the sidebar once navigation pauses
+DESC_BATCH = 32  # photos per similarity-descriptor job (feature 003, research G3)
+REGROUP_DELAY_MS = 250  # new descriptors are applied to the grouping in bursts, not one by one
+
+
+def valid_descriptors(items: list[Item], stored: dict[str, tuple[str, Descriptor]]) -> dict[str, Descriptor | None]:
+    """Stored descriptors whose photo is unchanged and whose version is current (FR-006)."""
+    result: dict[str, Descriptor | None] = {}
+    for it in items:
+        row = stored.get(it.base_key)
+        if row is not None and row[0] == descriptor_signature(it) and row[1].version == DESCRIPTOR_VERSION:
+            result[it.base_key] = row[1]
+    return result
 
 
 class InfoBanner(QFrame):
@@ -152,10 +168,20 @@ class MainWindow(QMainWindow):
             "preview": self._on_preview_result,
             "meta": self._on_metadata_result,
             "info": self._on_exposure_result,
+            "desc": self._on_descriptor_result,
         }
         # Exposure data for the sidebar: read on demand, kept in memory (H7).
         self.exposure_cache: OrderedDict[str, ExposureInfo] = OrderedDict()
         self.exposure_requests = 0
+        # Photo groups (feature 003): the folder's grouping and the similarity descriptors.
+        self.grouping: Grouping | None = None
+        self.descriptors: dict[str, Descriptor | None] = {}  # analysed photos (None: unreadable)
+        self._desc_pending: set[str] = set()
+        self._desc_batches: dict[str, list[str]] = {}
+        self._desc_buffer: list[tuple[str, str, Descriptor]] = []
+        self._grouping_busy = False
+        self._grouping_again = False
+        self._grouping_epoch = 0  # bumped by user edits: a suggestion computed before is dropped
 
         # -- layout ------------------------------------------------------------------------
         central = QWidget(self)
@@ -183,6 +209,7 @@ class MainWindow(QMainWindow):
 
         self.model = GalleryModel()
         self.model.request_thumbnail = self._request_thumbnail
+        self.model.groups_enabled = self.store.get_bool("view.groups")
         self.proxy = GalleryFilterProxy()
         self.proxy.setSourceModel(self.model)
         self.gallery = GalleryView(self.proxy, self.store.get_int("thumbnail_size"))
@@ -230,13 +257,18 @@ class MainWindow(QMainWindow):
         self._meta_flush.setInterval(150)
         self._meta_flush.timeout.connect(self.flush_metadata)
 
+        self._regroup_timer = QTimer(self)
+        self._regroup_timer.setSingleShot(True)
+        self._regroup_timer.setInterval(REGROUP_DELAY_MS)
+        self._regroup_timer.timeout.connect(self._resegment)
+
         self._save_view_timer = QTimer(self)
         self._save_view_timer.setSingleShot(True)
         self._save_view_timer.setInterval(500)
         self._save_view_timer.timeout.connect(self._save_view_state)
 
         self.menus: dict[str, QMenu] = {}
-        for name in ("&File", "&Edit", "&View", "&Cull", "&Help"):
+        for name in ("&File", "&Edit", "&View", "&Cull", "&Group", "&Help"):
             self.menus[name.replace("&", "")] = self.menuBar().addMenu(name)
         self._register_actions()
         self.registry.attach(self)
@@ -365,6 +397,12 @@ class MainWindow(QMainWindow):
                    ["Tab"], [G, L], self.toggle_chrome, group="View")
         r.register("view.sidebar", "Sidebar (photo info, progress) on / off", ["I"], [G, L], self.toggle_sidebar,
                    group="View")
+        # Photo groups (feature 003, contracts/keyboard-shortcuts.md)
+        r.register("view.groups", "Show groups on / off", ["G"], [G, L], self.toggle_groups, group="View")
+        r.register("group.next", "Next group", ["Alt+Down"], [G, L], lambda: self.group_step(+1),
+                   group="Group")
+        r.register("group.prev", "Previous group", ["Alt+Up"], [G, L], lambda: self.group_step(-1),
+                   group="Group")
 
         self.add_menu_action("File", "file.open")
         self.recent_menu = self.menus["File"].addMenu("Open Recent")
@@ -376,7 +414,10 @@ class MainWindow(QMainWindow):
         self.add_menu_action("View", "loupe.toggle")
         self.add_menu_action("View", "zoom.toggle")
         self.add_menu_action("View", "view.sidebar")
+        self.add_menu_action("View", "view.groups")
         self.menus["View"].addSeparator()
+        self.add_menu_action("Group", "group.next")
+        self.add_menu_action("Group", "group.prev")
         self.add_menu_action("Edit", "edit.undo")
         self.add_menu_action("Edit", "edit.redo")
         self.menus["Edit"].addSeparator()
@@ -523,15 +564,27 @@ class MainWindow(QMainWindow):
         self.watcher.stop()
         self._pending_meta.clear()
         self._meta_batches.clear()
+        self._reset_grouping_work()
         self.notify(f"Opening {folder} …", 0)
         store = self.store
+        extra: dict[str, Any] = {}
 
         def work() -> FolderSession:
-            return store.open(folder, scan_folder(folder))
+            session = store.open(folder, scan_folder(folder))
+            # Stored groups and descriptors (feature 003, SC-003): shown with the gallery.
+            descs = valid_descriptors(session.items, store.load_descriptors(folder))
+            stored = store.load_groups(folder)
+            extra["descriptors"] = descs
+            extra["stored"] = Grouping(stored, session.items) if stored else None
+            if stored:
+                extra["grouping"] = suggest(session.items, descs, keep=extra["stored"],
+                                            folder=SessionStore.key(folder))
+            return session
 
-        run_in_thread(self.bridge, work, lambda res: self._on_session_loaded(gen, folder, res))
+        run_in_thread(self.bridge, work, lambda res: self._on_session_loaded(gen, folder, res, extra))
 
-    def _on_session_loaded(self, gen: int, folder: Path, result: object) -> None:
+    def _on_session_loaded(self, gen: int, folder: Path, result: object,
+                           extra: dict[str, Any] | None = None) -> None:
         if gen != self._generation:
             return
         self.statusBar().clearMessage()
@@ -561,7 +614,13 @@ class MainWindow(QMainWindow):
         self.loupe.clear()
         self.proxy.clear_filters()
         self.update_filter_label()
-        self.model.set_items(sort_items(session.items, self._initial_order(session)))
+        extra = extra or {}
+        self.descriptors = dict(extra.get("descriptors", {}))
+        self.grouping = extra.get("grouping")
+        self.model.grouping = self.grouping
+        self.model.set_items(session.items, self._initial_order(session))
+        if self.grouping is not None:
+            self._persist_grouping(extra.get("stored"), self.grouping)
         self.watcher.watch(session.folder_path)
         if not session.items:
             self.set_empty_message(
@@ -698,6 +757,207 @@ class MainWindow(QMainWindow):
         self.after_metadata_pass()
         self.metadata_settled = True
         self.update_photo_info()
+        self.start_grouping()
+
+    # -- photo groups (feature 003, research G3) -----------------------------------------------
+
+    def _reset_grouping_work(self) -> None:
+        self._regroup_timer.stop()
+        self._desc_pending.clear()
+        self._desc_batches.clear()
+        self._flush_descriptors()
+        self._grouping_epoch += 1
+        self._grouping_again = False
+
+    @property
+    def grouping_settled(self) -> bool:
+        """Metadata read, every photo analysed and the latest suggestion applied."""
+        return (self.session is not None and self.metadata_settled and not self._desc_pending
+                and not self._grouping_busy and not self._regroup_timer.isActive())
+
+    def start_grouping(self) -> None:
+        """After the metadata pass: group by time now, then refine as photos are analysed."""
+        if self.session is None or self._shut_down:
+            return
+        self.request_regroup(immediate=True)
+        self.queue_descriptors()
+
+    def descriptors_missing(self) -> list[Item]:
+        return [it for it in self.model.items
+                if not it.missing and it.base_key not in self.descriptors and it.base_key not in self._desc_pending]
+
+    def queue_descriptors(self) -> None:
+        """Similarity descriptors for photos without a valid one, after all thumbnail work (P4)."""
+        if self.session is None:
+            return
+        folder, gen, cache_dir = self.session.folder_path, self._generation, self.thumb_cache_dir
+        todo = self.descriptors_missing()
+        for start in range(0, len(todo), DESC_BATCH):
+            batch = todo[start:start + DESC_BATCH]
+            keys = [it.base_key for it in batch]
+            self._desc_pending.update(keys)
+            self._desc_batches[keys[0]] = keys
+            self.jobs.submit(("desc", keys[0]), Priority.ANALYSIS,
+                             lambda batch=batch: (gen, self.decode_pool.run(descriptor_batch_task, batch, folder,
+                                                                            cache_dir)))
+
+    def _on_descriptor_result(self, key: Hashable, result: Any) -> None:
+        assert isinstance(key, tuple)
+        keys = self._desc_batches.pop(str(key[1]), [str(key[1])])
+        if isinstance(result, Exception):
+            rows: list[tuple[str, str, bytes | None]] = [(k, "", None) for k in keys]
+        else:
+            gen, rows = result
+            if gen != self._generation:
+                return
+        for item_key, sig, data in rows:
+            desc = None
+            if data:
+                try:
+                    desc = Descriptor.from_bytes(data)
+                except ValueError:
+                    desc = None
+            self.descriptors[item_key] = desc
+            if desc is not None and sig:
+                self._desc_buffer.append((item_key, sig, desc))
+            self._desc_pending.discard(item_key)
+        if not self._desc_pending or len(self._desc_buffer) >= 256:
+            self._flush_descriptors()
+        self.request_regroup(immediate=not self._desc_pending)
+
+    def _flush_descriptors(self) -> None:
+        rows, self._desc_buffer = self._desc_buffer, []
+        if not rows or self.session is None:
+            return
+        folder, store = self.session.folder_path, self.store
+        if self._shut_down:
+            store.save_descriptors(folder, rows)
+        else:
+            run_in_thread(self.bridge, lambda: store.save_descriptors(folder, rows), lambda _r: None)
+
+    def request_regroup(self, immediate: bool = False) -> None:
+        self._regroup_timer.start(0 if immediate else REGROUP_DELAY_MS)
+
+    def _resegment(self) -> None:
+        """Run ``suggest`` on a worker thread; the result is applied on the GUI thread."""
+        if self.session is None or self._shut_down:
+            return
+        if self._grouping_busy:
+            self._grouping_again = True
+            return
+        items = list(self.model.items)
+        descs: dict[str, Descriptor | None] = dict(self.descriptors)
+        for it in items:
+            if it.missing:
+                descs.setdefault(it.base_key, None)  # no file to analyse: counts as analysed
+        keep, epoch, gen = self.grouping, self._grouping_epoch, self._generation
+        fkey = SessionStore.key(self.session.folder_path)
+        self._grouping_busy = True
+        run_in_thread(self.bridge, lambda: suggest(items, descs, keep=keep, folder=fkey),
+                      lambda res: self._on_suggested(gen, epoch, res))
+
+    def _on_suggested(self, gen: int, epoch: int, result: object) -> None:
+        self._grouping_busy = False
+        if gen != self._generation or self._shut_down or self.session is None:
+            return
+        if epoch != self._grouping_epoch or self._grouping_again:
+            self._grouping_again = False
+            self.request_regroup(immediate=True)
+            return
+        if not isinstance(result, Grouping):
+            return  # an error: keep the current grouping
+        if result.same_as(self.grouping):
+            return
+        old = self.grouping
+        self.show_grouping(result)
+        self._persist_grouping(old, result)
+
+    def _persist_grouping(self, old: Grouping | None, new: Grouping) -> None:
+        """Write the groups that differ from ``old`` (the catalog's state)."""
+        if self.session is None or self.store.read_only:
+            return
+        before = {g.id: g for g in old.groups} if old is not None else {}
+        changed = [g for g in new.groups if before.get(g.id) != g]
+        keep_ids = {g.id for g in new.groups}
+        removed = [gid for gid in before if gid not in keep_ids]
+        if changed or removed:
+            self.store.save_groups(self.session.folder_path, changed, removed, replace_all=old is None)
+
+    def show_grouping(self, grouping: Grouping | None, enabled: bool | None = None) -> None:
+        """Show a grouping in the gallery; the current photo and the selection stay (FR-005)."""
+        lst = self.gallery.list
+        current = lst.current_key()
+        selected = set(lst.selected_keys())
+        before = self.model.keys()
+        self.grouping = grouping
+        self.model.set_grouping(grouping, enabled)
+        if self.model.keys() != before:
+            self.proxy.invalidate()
+            self._restore_selection(current, selected)
+            shown = self.loupe.key if self.stack.currentIndex() == LOUPE_PAGE else None
+            row = self.proxy.row_of(shown) if shown else None
+            if row is not None:
+                self._loupe_row = row
+        self.update_sidebar_view()
+        self.update_photo_info()
+
+    @property
+    def groups_visible(self) -> bool:
+        return self.model.groups_shown
+
+    def toggle_groups(self) -> None:
+        on = not self.model.groups_enabled
+        if not self.store.read_only:
+            self.store.set_setting("view.groups", "true" if on else "false")
+        self.show_grouping(self.grouping, enabled=on)
+        if on and self.session is not None and self.session.sort_order is not SortOrder.CAPTURE_TIME:
+            self.notify("Groups are shown when sorted by capture time", 3000)
+        else:
+            self.notify("Groups shown" if on else "Groups hidden", 2000)
+
+    def _group_id(self, key: str) -> str | None:
+        info = self.model.group_info(key)
+        return info.group_id if info is not None else None
+
+    def group_step(self, direction: int) -> None:
+        """First photo of the next / previous group (or of the current one), within the filter."""
+        if self.session is None or self.proxy.rowCount() == 0:
+            return
+        if not self.groups_visible:
+            self.notify("Groups are hidden", 2500)
+            return
+        in_loupe = self.stack.currentIndex() == LOUPE_PAGE
+        cur = self.loupe.key if in_loupe else self.gallery.list.current_key()
+        row = self.proxy.row_of(cur) if cur else None
+        keys = self.proxy.visible_keys()
+        if row is None:
+            row = 0
+        gid = self._group_id(keys[row])
+        target: int | None = None
+        if direction > 0:
+            target = next((r for r in range(row + 1, len(keys)) if self._group_id(keys[r]) != gid), None)
+            if target is None:
+                self.notify("This is the last group", 2000)
+                return
+        else:
+            start = row
+            while start > 0 and self._group_id(keys[start - 1]) == gid:
+                start -= 1
+            if start < row:
+                target = start
+            elif start == 0:
+                self.notify("This is the first group", 2000)
+                return
+            else:
+                prev = self._group_id(keys[start - 1])
+                target = start - 1
+                while target > 0 and self._group_id(keys[target - 1]) == prev:
+                    target -= 1
+        if in_loupe:
+            self._loupe_row = target
+            self.show_in_loupe(keys[target])
+        else:
+            self.gallery.list.select_row(target)
 
     def after_metadata_pass(self) -> None:
         self._maybe_offer_restore()
@@ -1180,6 +1440,7 @@ class MainWindow(QMainWindow):
             return
         if self.sidebar.isHidden():
             return
+        self._update_group_section(it)
         if self.stack.currentIndex() == LOUPE_PAGE:
             self._request_exposure([it.base_key, *self._neighbour_keys(1)])
         elif self.metadata_settled and it.base_key not in self.exposure_cache:
@@ -1209,6 +1470,26 @@ class MainWindow(QMainWindow):
             ("Mark", mark),
             ("Rating", rating),
         )))
+
+    def _update_group_section(self, it: Item) -> None:
+        """The sidebar's Group section (FR-038)."""
+        if not self.model.groups_enabled:
+            label = self.registry.action("view.groups").shortcut_label()
+            self.sidebar.set_group(None, note=f"Groups are off ({label} shows them)")
+            return
+        if self.model.sort_order is not SortOrder.CAPTURE_TIME:
+            self.sidebar.set_group(None, note="Groups are shown when sorted by capture time")
+            return
+        g = self.grouping.find(it.base_key) if self.grouping is not None else None
+        if g is None:
+            self.sidebar.set_group(None, note="" if self.grouping_settled else "Finding groups …")
+            return
+        assert self.grouping is not None
+        items = [self.model.item(k) for k in g.members]
+        kept = sum(1 for m in items if m is not None and m.mark is Mark.KEEP)
+        rejected = sum(1 for m in items if m is not None and m.mark is Mark.REJECT)
+        position = f"Photo {g.members.index(it.base_key) + 1} of {len(g.members)}"
+        self.sidebar.set_group(self.grouping.display_name(g), position, f"✓ {kept} kept  ·  ✕ {rejected} rejected")
 
     def _request_selected_exposure(self) -> None:
         if self._shut_down or not self.metadata_settled or self.stack.currentIndex() != GALLERY_PAGE:
@@ -1495,6 +1776,7 @@ class MainWindow(QMainWindow):
         self.model.sort_by(order)
         self.proxy.invalidate()
         self._restore_selection(current, selected)
+        self.update_photo_info()  # the Group section depends on the order (groups need capture time)
 
     def _restore_selection(self, current: str | None, selected: set[str]) -> None:
         lst = self.gallery.list
@@ -1627,7 +1909,7 @@ class MainWindow(QMainWindow):
         current = self.gallery.list.current_key()
         selected = set(self.gallery.list.selected_keys())
         self.session.items = merged
-        self.model.set_items(sort_items(merged, self.session.sort_order))
+        self.model.set_items(merged, self.session.sort_order)
         for key in changed | missing_now:
             self.model.invalidate_thumbnail(key)
         self._restore_selection(current, selected)
@@ -1725,6 +2007,8 @@ class MainWindow(QMainWindow):
         self._save_view_timer.stop()
         self._develop_timer.stop()
         self._exposure_timer.stop()
+        self._regroup_timer.stop()
+        self._flush_descriptors()
         self.gallery.flush_pending_save()
         self.flush_metadata(background=False)
         self._save_view_state()

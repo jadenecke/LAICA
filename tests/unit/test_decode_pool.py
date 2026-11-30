@@ -77,3 +77,24 @@ def test_packed_pixels_are_qt_rgb32(qapp) -> None:  # noqa: ANN001
     q = packed_to_qimage(pack_rgb32(img))
     assert (q.width(), q.height()) == (3, 2)
     assert q.pixel(2, 1) == 0xFF0A141E
+
+
+def test_descriptor_batch_task(tmp_path: Path) -> None:
+    """Feature 003 (T016): descriptors from cached thumbnails; unreadable photos give None."""
+    from laica.core.similarity import Descriptor
+    from laica.imaging.decode_pool import descriptor_batch_task, descriptor_signature
+    from tests.helpers.files import item_from_files
+    from tests.helpers.scenes import scene
+
+    folder = tmp_path / "shoot"
+    folder.mkdir()
+    scene("bird", 1).save(folder / "good.jpg", quality=90)
+    (folder / "bad.jpg").write_bytes(b"\xff\xd8broken")
+    good, bad = item_from_files(folder, "good"), item_from_files(folder, "bad")
+    rows = descriptor_batch_task([good, bad], folder, str(tmp_path / "cache"))
+    assert [r[0] for r in rows] == ["good", "bad"]
+    assert rows[0][1] == descriptor_signature(good)
+    assert isinstance(Descriptor.from_bytes(rows[0][2] or b""), Descriptor)
+    assert rows[1][2] is None
+    # The thumbnail was cached: a second run gives the same descriptor.
+    assert descriptor_batch_task([good], folder, str(tmp_path / "cache"))[0][2] == rows[0][2]

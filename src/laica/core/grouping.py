@@ -1,0 +1,267 @@
+"""Photo groups: suggestions and the folder's grouping (feature 003, research G2–G5).
+
+The rules are in ``specs/003-photo-groups/contracts/grouping-rules.md``. In short: within one
+day, photos in capture order join the previous photo's group only if they were taken close
+together **and** look alike, and they must still look like the group's first photo (the anchor),
+so a slow pan does not chain unrelated frames. Until a day's photos are analysed, only photos
+taken within ``BURST_GAP`` of each other are joined. Groups the user edited (``USER``) are never
+re-segmented and never receive new photos.
+
+Pure Python, no Qt.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
+from datetime import date, datetime
+
+from laica.core.models import Group, GroupOrigin, Item
+from laica.core.similarity import Descriptor, similarity
+
+GROUPING_VERSION = 1
+
+BURST_GAP = 2.0  # s: photos this close may join with the lower similarity bar
+HARD_GAP = 120.0  # s: a larger gap always starts a new group
+S_BURST = 0.70  # similarity to the previous photo needed within BURST_GAP
+S_NEAR = 0.85  # similarity to the previous photo needed above BURST_GAP
+S_ANCHOR = 0.70  # similarity to the group's first photo needed always
+
+_LATEST = datetime.max
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex
+
+
+def _day(t: datetime | None) -> date | None:
+    if t is None:
+        return None
+    if t.tzinfo is not None:
+        t = t.astimezone()  # local calendar day
+    return t.date()
+
+
+def _seconds(a: datetime, b: datetime) -> float:
+    if (a.tzinfo is None) != (b.tzinfo is None):  # mixed sources: compare wall-clock times
+        a, b = a.replace(tzinfo=None), b.replace(tzinfo=None)
+    return abs((b - a).total_seconds())
+
+
+def _time_key(t: datetime | None) -> datetime:
+    if t is None:
+        return _LATEST
+    return t.replace(tzinfo=None) if t.tzinfo is not None else t
+
+
+class Grouping:
+    """All groups of one folder, in gallery order, plus the ``item key → group`` lookup.
+
+    Members are kept in capture order (then file name); groups are ordered by their first
+    member. Groups whose members are all gone are dropped; unknown keys are ignored.
+    """
+
+    def __init__(self, groups: Iterable[Group], items: Sequence[Item]) -> None:
+        self.items = list(items)
+        self._time = {it.base_key: it.capture_time for it in self.items}
+        present = set(self._time)
+        ordered: list[Group] = []
+        for g in groups:
+            keys = sorted((k for k in dict.fromkeys(g.members) if k in present), key=self.sort_key)
+            if keys:
+                ordered.append(g if tuple(keys) == g.members else replace(g, members=tuple(keys)))
+        ordered.sort(key=lambda g: (self.sort_key(g.members[0]), g.id))
+        self.groups: list[Group] = ordered
+        self._by_id = {g.id: g for g in ordered}
+        self._of: dict[str, str] = {}
+        for g in ordered:
+            for k in g.members:
+                self._of.setdefault(k, g.id)  # an item is in exactly one group
+
+    # -- lookups -------------------------------------------------------------------------
+
+    def sort_key(self, key: str) -> tuple[datetime, str]:
+        return _time_key(self._time.get(key)), key
+
+    def group_of(self, key: str) -> Group:
+        return self._by_id[self._of[key]]
+
+    def find(self, key: str) -> Group | None:
+        gid = self._of.get(key)
+        return self._by_id[gid] if gid is not None else None
+
+    def by_id(self, gid: str) -> Group | None:
+        return self._by_id.get(gid)
+
+    def index(self, group: Group) -> int:
+        return next(i for i, g in enumerate(self.groups) if g.id == group.id)
+
+    def neighbour(self, group: Group, step: int) -> Group | None:
+        i = self.index(group) + step
+        return self.groups[i] if 0 <= i < len(self.groups) else None
+
+    def ordered_items(self) -> list[str]:
+        """Grouped item keys in gallery order: groups by start time, members by capture time.
+
+        Photos not in a group yet (e.g. just added) are not listed; the gallery places them by
+        capture time.
+        """
+        return [k for g in self.groups for k in g.members]
+
+    def start_time(self, group: Group) -> datetime | None:
+        return self._time.get(group.members[0])
+
+    def covers(self, keys: Iterable[str]) -> bool:
+        return all(k in self._of for k in keys)
+
+    # -- names (data-model.md Group.name) -----------------------------------------------
+
+    def index_in_day(self, group: Group) -> int:
+        """1-based position of ``group`` among the groups of its day."""
+        n = 0
+        for g in self.groups:
+            if g.day == group.day:
+                n += 1
+            if g.id == group.id:
+                return n
+        return n
+
+    def suggested_name(self, group: Group) -> str:
+        start = self.start_time(group)
+        if start is None:
+            return "Undated" if group.is_single else f"Undated Series {self.index_in_day(group)}"
+        if group.is_single:
+            return start.strftime("%Y-%m-%d %H-%M-%S")
+        return f"{start.strftime('%Y-%m-%d %H-%M')} Series {self.index_in_day(group)}"
+
+    def display_name(self, group: Group) -> str:
+        return group.name or self.suggested_name(group)
+
+    def same_as(self, other: Grouping | None) -> bool:
+        return other is not None and other.groups == self.groups
+
+
+# --------------------------------------------------------------------------------------------
+# Suggesting groups (contracts/grouping-rules.md rules 1–8)
+# --------------------------------------------------------------------------------------------
+
+
+def _segment(
+    run: Sequence[Item], descriptors: Mapping[str, Descriptor | None], refined: bool
+) -> list[list[Item]]:
+    """Split a run of photos (one day, capture order, no user groups) into groups."""
+    segments: list[list[Item]] = []
+    current: list[Item] = []
+    for it in run:
+        if not current:
+            current = [it]
+            continue
+        prev, anchor = current[-1], current[0]
+        assert prev.capture_time is not None and it.capture_time is not None
+        dt = _seconds(prev.capture_time, it.capture_time)
+        joins = dt <= BURST_GAP  # rule 3 (time only)
+        if refined:
+            a, b, first = (descriptors.get(prev.base_key), descriptors.get(it.base_key),
+                           descriptors.get(anchor.base_key))
+            if a is not None and b is not None and first is not None:  # rule 4
+                s = similarity(a, b)
+                joins = (
+                    dt <= HARD_GAP
+                    and similarity(b, first) >= S_ANCHOR
+                    and ((dt <= BURST_GAP and s >= S_BURST) or s >= S_NEAR)
+                )
+        if joins:
+            current.append(it)
+        else:
+            segments.append(current)
+            current = [it]
+    if current:
+        segments.append(current)
+    return segments
+
+
+def suggest(
+    items: Sequence[Item],
+    descriptors: Mapping[str, Descriptor | None],
+    keep: Grouping | None = None,
+    folder: str = "",
+    new_id: Callable[[], str] = _new_id,
+) -> Grouping:
+    """Suggest a grouping of ``items``.
+
+    ``descriptors`` maps each analysed item to its descriptor (``None``: analysed but unreadable);
+    a day is refined (rule 4) only when all its photos outside user groups are analysed,
+    otherwise it is grouped by time (rule 3), or keeps ``keep``'s suggestion if that covers all
+    of them. ``keep``'s user groups stay as they are (rule 5); suggested groups whose members
+    are unchanged keep their ids (rule 6).
+    """
+    by_key = {it.base_key: it for it in items}
+    ordered = sorted(by_key.values(), key=lambda it: (_time_key(it.capture_time), it.base_key))
+    user_groups: list[Group] = []
+    in_user: set[str] = set()
+    old_ids: dict[frozenset[str], Group] = {}
+    if keep is not None:
+        for g in keep.groups:
+            if g.is_user:
+                keys = tuple(k for k in g.members if k in by_key)
+                if keys:
+                    user_groups.append(replace(g, members=keys))
+                    in_user.update(keys)
+            else:
+                old_ids[frozenset(g.members)] = g
+
+    days: dict[date | None, list[Item]] = {}
+    for it in ordered:
+        days.setdefault(_day(it.capture_time), []).append(it)
+
+    segments: list[list[Item]] = []
+    for day, day_items in days.items():
+        if day is None:  # no capture time at all: every photo on its own
+            segments.extend([it] for it in day_items if it.base_key not in in_user)
+            continue
+        free = [it for it in day_items if it.base_key not in in_user]
+        if not free:
+            continue
+        refined = all(it.base_key in descriptors for it in free)
+        if not refined and keep is not None:
+            stored = _stored_segments(free, keep)
+            if stored is not None:
+                segments.extend(stored)
+                continue
+        run: list[Item] = []
+        for it in day_items:
+            if it.base_key in in_user:  # a user group is a hard boundary
+                segments.extend(_segment(run, descriptors, refined))
+                run = []
+            else:
+                run.append(it)
+        segments.extend(_segment(run, descriptors, refined))
+
+    groups: list[Group] = list(user_groups)
+    for seg in segments:
+        keys = tuple(it.base_key for it in seg)
+        old = old_ids.get(frozenset(keys))
+        gid = old.id if old is not None else new_id()
+        name = old.name if old is not None else None
+        groups.append(Group(gid, folder, name, GroupOrigin.SUGGESTED, keys, _day(seg[0].capture_time)))
+    return Grouping(groups, list(by_key.values()))
+
+
+def _stored_segments(free: Sequence[Item], keep: Grouping) -> list[list[Item]] | None:
+    """``keep``'s suggested groups for these photos, if they cover exactly these photos."""
+    keys = {it.base_key for it in free}
+    result: list[list[Item]] = []
+    seen: set[str] = set()
+    by_key = {it.base_key: it for it in free}
+    for it in free:
+        g = keep.find(it.base_key)
+        if g is None or g.is_user:
+            return None
+        if g.id in seen:
+            continue
+        if not set(g.members) <= keys:
+            return None
+        seen.add(g.id)
+        result.append([by_key[k] for k in g.members])
+    return result
