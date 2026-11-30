@@ -43,7 +43,7 @@ overview at the end, and every decision can be undone.</p>
 
 <h3>1. Open a folder</h3>
 <p>{key:file.open} opens a folder (or drop one on the window). A JPG and a RAW with the same
-name are shown as one photo.</p>
+name are shown as one photo. {key:file.open_recent} lists recent folders.</p>
 
 <h3>2. Move through the photos</h3>
 <p>Arrow keys move the selection. {key:view.larger} / {key:view.smaller} change the thumbnail

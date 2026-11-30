@@ -1,4 +1,5 @@
-"""Settings screen (FR-010e): auto-advance and optional full RAW processing for zoom."""
+"""Settings screen (FR-010e): auto-advance, optional full RAW processing for zoom, and
+(feature 002) reopening the last folder at start."""
 
 from __future__ import annotations
 
@@ -41,6 +42,17 @@ class SettingsDialog(QDialog):
         hint2.setWordWrap(True)
         hint2.setContentsMargins(28, 0, 0, 10)
         lay.addWidget(hint2)
+
+        self.reopen_last = QCheckBox("Reopen the last folder at start")
+        self.reopen_last.setChecked(store.get_bool("startup.reopen_last"))
+        self.reopen_last.toggled.connect(
+            lambda v: store.set_setting("startup.reopen_last", "true" if v else "false"))
+        lay.addWidget(self.reopen_last)
+        hint3 = QLabel("Recent folders are also in File ▸ Open Recent (Shortcut: Mod+Shift+O).")
+        hint3.setObjectName("dim")
+        hint3.setWordWrap(True)
+        hint3.setContentsMargins(28, 0, 0, 10)
+        lay.addWidget(hint3)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)

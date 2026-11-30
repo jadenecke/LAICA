@@ -174,16 +174,16 @@ folder away, restart with the setting on (spec US5).
 
 ### Tests for User Story 5
 
-- [ ] T044 [P] [US5] Write tests in tests/unit/test_recent.py: add moves an existing folder to the top (same `SessionStore.key`), list capped at 10, invalid JSON or entries ignored, remove and clear (data-model.md RecentFolders.path, RecentFolders.opened)
-- [ ] T045 [P] [US5] Write tests in tests/ui/test_qol_actions.py::test_recent*: menu lists folders most recent first; choosing one opens it; a missing folder shows the message with "Remove from list"; Mod+Shift+O pops up the menu; `startup.reopen_last` opens the last folder at start and shows the note when it is missing
+- [X] T044 [P] [US5] Write tests in tests/unit/test_recent.py: add moves an existing folder to the top (same `SessionStore.key`), list capped at 10, invalid JSON or entries ignored, remove and clear (data-model.md RecentFolders.path, RecentFolders.opened)
+- [X] T045 [P] [US5] Write tests in tests/ui/test_qol_actions.py::test_recent*: menu lists folders most recent first; choosing one opens it; a missing folder shows the message with "Remove from list"; Mod+Shift+O pops up the menu; `startup.reopen_last` opens the last folder at start and shows the note when it is missing
 
 ### Implementation for User Story 5
 
-- [ ] T046 [P] [US5] Implement the recent-folder list (parse, add, remove, clear, serialise) in src/laica/core/recent.py (research H9; data-model.md RecentFolders.path, RecentFolders.opened)
-- [ ] T047 [US5] Add File ▸ Open Recent to src/laica/ui/main_window.py: built on `aboutToShow` without disk access, availability checked on a worker thread when chosen, remove/keep dialog, "Clear list", update `recent.folders` after each successful open; register `file.open_recent` (Mod+Shift+O) popping up the menu
-- [ ] T048 [P] [US5] Add the "Reopen last folder at start" checkbox (`startup.reopen_last`, data-model.md Preferences) to src/laica/ui/settings_dialog.py
-- [ ] T049 [US5] Reopen the last folder at start in src/laica/app.py when no folder is given on the command line and the setting is on; show "Last folder not available: <path>" on the empty page if missing (research H9, H12)
-- [ ] T050 [US5] Add the US5 row to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T044, T045 until green
+- [X] T046 [P] [US5] Implement the recent-folder list (parse, add, remove, clear, serialise) in src/laica/core/recent.py (research H9; data-model.md RecentFolders.path, RecentFolders.opened)
+- [X] T047 [US5] Add File ▸ Open Recent to src/laica/ui/main_window.py: built on `aboutToShow` without disk access, availability checked on a worker thread when chosen, remove/keep dialog, "Clear list", update `recent.folders` after each successful open; register `file.open_recent` (Mod+Shift+O) popping up the menu
+- [X] T048 [P] [US5] Add the "Reopen last folder at start" checkbox (`startup.reopen_last`, data-model.md Preferences) to src/laica/ui/settings_dialog.py
+- [X] T049 [US5] Reopen the last folder at start in src/laica/app.py when no folder is given on the command line and the setting is on; show "Last folder not available: <path>" on the empty page if missing (research H9, H12)
+- [X] T050 [US5] Add the US5 row to `CONTRACT` in tests/ui/test_shortcut_contract.py and run T044, T045 until green
 
 **Checkpoint**: US5 works on its own.
 

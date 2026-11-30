@@ -47,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     window = create_window()
     window.show()
     folder = next((a for a in argv[1:] if not a.startswith("-")), None)
-    if folder and hasattr(window, "open_folder"):
+    if folder:
         window.open_folder(Path(folder))
+    elif window.store.get_bool("startup.reopen_last"):
+        window.reopen_last_folder()
     return app.exec()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,12 +18,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMenu,
+    QMessageBox,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from laica.core import recent
 from laica.core.history import DecisionHistory, mark_change, rating_change
 from laica.core.metadata import format_exposure
 from laica.core.models import (
@@ -40,6 +43,7 @@ from laica.core.models import (
     SortOrder,
 )
 from laica.core.navigation import find_unmarked
+from laica.core.recent import RecentFolder
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
 from laica.imaging.decode_pool import (
@@ -252,6 +256,8 @@ class MainWindow(QMainWindow):
                    self.open_quick_start, group="Help", global_=True)
         r.register("help.about", "About LAICA", [], [], self.open_about, group="Help")
         r.register("file.open", "Open folder…", ["Mod+O"], [G, L], self.choose_folder, group="File")
+        r.register("file.open_recent", "Open recent folder…", ["Mod+Shift+O"], [G, L], self.popup_recent,
+                   group="File")
         # Native gallery navigation (handled by the list view itself; listed for the overview).
         r.register("nav.next_prev", "Next / previous item", ["Right", "Left"], [G], group="Navigate")
         r.register("nav.rows", "Row down / up", ["Down", "Up"], [G], group="Navigate")
@@ -343,6 +349,9 @@ class MainWindow(QMainWindow):
         r.register("settings.open", "Settings…", ["Mod+Comma"], [G, L], self.open_settings, group="Edit")
 
         self.add_menu_action("File", "file.open")
+        self.recent_menu = self.menus["File"].addMenu("Open Recent")
+        self.recent_menu.setToolTipsVisible(True)
+        self.recent_menu.aboutToShow.connect(self._build_recent_menu)
         self.add_menu_action("View", "loupe.toggle")
         self.add_menu_action("View", "zoom.toggle")
         self.add_menu_action("View", "loupe.info")
@@ -518,6 +527,7 @@ class MainWindow(QMainWindow):
         self.history.on_change = self._on_history_change
         self._close_restore_banner()
         self.setWindowTitle(f"{session.folder_path.name} — LAICA")
+        self._remember_recent(session.folder_path)
         self.model.thumbs.clear()
         self.exposure_cache.clear()
         self.screen_cache.clear()
@@ -954,6 +964,81 @@ class MainWindow(QMainWindow):
         self.screen_cache.put(key, (img, is_full))
         if key == self.loupe.key:
             self.loupe.offer_image(key, img, QUALITY_SCREEN)
+
+    # -- recent folders (US5) ------------------------------------------------------------
+
+    def recent_folders(self) -> list[RecentFolder]:
+        return recent.parse(self.store.get_setting("recent.folders"))
+
+    def _save_recent(self, entries: list[RecentFolder]) -> None:
+        self.store.set_setting("recent.folders", recent.serialise(entries))
+
+    def _remember_recent(self, folder: Path) -> None:
+        if not self.store.read_only:
+            self._save_recent(recent.add(self.recent_folders(), str(folder), datetime.now(), SessionStore.key))
+
+    def _build_recent_menu(self) -> None:
+        """Built when shown, from the stored list only: no disk access (slow drives)."""
+        menu = self.recent_menu
+        menu.clear()
+        entries = self.recent_folders()
+        names = [Path(e.path).name or e.path for e in entries]
+        for entry, name in zip(entries, names, strict=True):
+            text = name if names.count(name) == 1 else f"{name} — {Path(entry.path).parent}"
+            act = menu.addAction(text)
+            act.setToolTip(entry.path)
+            act.setStatusTip(entry.path)
+            act.triggered.connect(lambda _=False, p=entry.path: self.open_recent(p))
+        if not entries:
+            menu.addAction("No recent folders").setEnabled(False)
+        menu.addSeparator()
+        clear = menu.addAction("Clear list")
+        clear.setEnabled(bool(entries))
+        clear.triggered.connect(lambda: self._save_recent([]))
+
+    def popup_recent(self) -> None:
+        self._build_recent_menu()
+        self.recent_menu.popup(self.mapToGlobal(self.rect().center()))
+
+    def open_recent(self, path: str) -> None:
+        """Open a recent folder; if it is gone, offer to remove it from the list (FR-024)."""
+        folder = Path(path)
+
+        def done(available: object) -> None:
+            if self._shut_down:
+                return
+            if available is True:
+                self.open_folder(folder)
+            elif self.ask_remove_recent(path):
+                self._save_recent(recent.remove(self.recent_folders(), path, SessionStore.key))
+
+        run_in_thread(self.bridge, folder.is_dir, done)
+
+    def ask_remove_recent(self, path: str) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Warning, "Folder not available",
+                          f"The folder is not available:\n{path}\n\nIt may have been moved, renamed or "
+                          "be on a drive that is not connected.", parent=self)
+        remove_btn = box.addButton("Remove from list", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Keep", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is remove_btn
+
+    def reopen_last_folder(self) -> None:
+        """At start (setting "Reopen last folder at start"): open the most recent folder."""
+        entries = self.recent_folders()
+        if not entries:
+            return
+        folder = Path(entries[0].path)
+
+        def done(available: object) -> None:
+            if self._shut_down or self.session is not None:
+                return
+            if available is True:
+                self.open_folder(folder)
+            else:
+                self.set_empty_message(f"{self.welcome_text()}\n\nLast folder not available:\n{folder}")
+
+        run_in_thread(self.bridge, folder.is_dir, done)
 
     # -- information panel (US4) ----------------------------------------------------------
 
