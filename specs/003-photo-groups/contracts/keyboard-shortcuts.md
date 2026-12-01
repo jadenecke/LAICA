@@ -54,6 +54,8 @@ overview, E = export overview (new), R = restore banner, all = everywhere.
 | Action id | Action | Default key(s) | Context | Effect |
 |-----------|--------|----------------|---------|--------|
 | `file.export` | Export kept photos by group… | Mod+E | G, L | Opens the export overview (nothing moves until confirmed) |
+| `file.reset_folder` | Clear culling progress for this folder… | Mod+Shift+Backspace | G, L | After a confirmation: marks, ratings, groups, analysis, export log and cached thumbnails of the folder are removed; the folder reopens fresh (photo files untouched) |
+| `settings.reset` | Reset all settings and shortcuts to defaults… | — (Edit menu, Settings) | G, L | After a confirmation; culling progress and recent folders are kept |
 | `filter.unrated` | Show unrated | Mod+4 | G, L | Only photos without stars; clears a minimum-star filter |
 
 The export overview is a dialog with its own shortcut context **E** ("Export overview"):
@@ -61,6 +63,14 @@ The export overview is a dialog with its own shortcut context **E** ("Export ove
 `export.cancel` Esc = Cancel (while moving: stop after the current photo), `export.rename` F2 =
 rename the selected folder row (and its group), `export.show_unmarked` Mod+U = "Show unmarked
 photos" (closes the overview and applies the unmarked filter).
+
+## Custom shortcuts
+
+Every action LAICA handles itself can get other keys in Help ▸ Keyboard Shortcuts (select,
+Change… or double-click, press the keys; a key in use where the action applies is offered to be
+taken over; Reset / Reset all). Custom keys are stored in the preference `keys.custom` and
+restored at start; the tables above are the defaults. Keys handled by the gallery list itself
+(arrows, Home/End, PageUp/Down, Mod+A) cannot be changed.
 
 ## Menus
 

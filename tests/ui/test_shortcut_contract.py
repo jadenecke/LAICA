@@ -68,6 +68,7 @@ CONTRACT = [
     *[(ctx, "Shift+X", "group.reject_rest") for ctx in (G, L)],
     *[(ctx, "Mod+Shift+X", "group.reject_all") for ctx in (G, L)],
     *[(ctx, "H", "view.key_hints") for ctx in (G, L, C)],
+    *[(ctx, "Mod+Shift+Backspace", "file.reset_folder") for ctx in (G, L)],
     (G, "M", "group.merge_next"), (G, "Shift+M", "group.merge_prev"), (G, "S", "group.split"),
     (G, "Alt+Right", "group.move_next"), (G, "Alt+Left", "group.move_prev"),
     (G, "Mod+Shift+G", "group.regroup"),
@@ -181,3 +182,47 @@ def test_feature_003_key_names() -> None:
     assert chord_from_event(_event(Qt.Key.Key_Right, "", alt)) == chord("Alt+Right")
     assert chord_from_event(_event(Qt.Key.Key_F2, "")) == chord("F2")
     assert chord("F2").label() == "F2"
+
+
+# -- custom shortcuts (registry) --------------------------------------------------------------
+
+
+def _registry() -> ActionRegistry:
+    r = ActionRegistry()
+    r.register("a.keep", "Keep", ["P"], [G, L], lambda: None)
+    r.register("a.reject", "Reject", ["X"], [G, L], lambda: None)
+    r.register("a.native", "Arrows", ["Right"], [G])
+    return r
+
+
+def test_rebind_and_overrides_round_trip() -> None:
+    r = _registry()
+    r.rebind("a.keep", [chord("K")])
+    assert r.binding(G, chord("K")).id == "a.keep" and r.binding(G, chord("P")) is None
+    assert r.overrides() == {"a.keep": ["K"]}
+    with pytest.raises(ShortcutClashError):
+        r.rebind("a.keep", [chord("X")])
+    r.rebind("a.keep", [chord("Mod+Shift+X")])
+    assert chord("Mod+Shift+X").spec() == "Mod+Shift+X"
+    fresh = _registry()
+    assert fresh.apply_overrides(r.overrides()) == []
+    assert fresh.binding(L, chord("Mod+Shift+X")).id == "a.keep"
+    fresh.reset_all()
+    assert fresh.binding(G, chord("P")).id == "a.keep" and fresh.overrides() == {}
+
+
+def test_take_over_moves_the_key() -> None:
+    r = _registry()
+    assert [a.id for _c, a in r.conflicts("a.keep", chord("X"))] == ["a.reject", "a.reject"]
+    r.rebind("a.keep", [chord("X")], take_over=True)
+    assert r.binding(G, chord("X")).id == "a.keep"
+    assert r.action("a.reject").chords == []
+    r.reset("a.reject")  # the old key comes back, taken from the other action again
+    assert r.binding(G, chord("X")).id == "a.reject"
+
+
+def test_native_actions_cannot_be_changed() -> None:
+    r = _registry()
+    with pytest.raises(ValueError):
+        r.rebind("a.native", [chord("Q")])
+    assert r.apply_overrides({"a.native": ["Q"], "unknown": ["Q"]}) == ["a.native", "unknown"]

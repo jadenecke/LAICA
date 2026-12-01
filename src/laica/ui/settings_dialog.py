@@ -1,9 +1,21 @@
 """Settings screen (FR-010e): auto-advance, optional full RAW processing for zoom, and
-(feature 002) reopening the last folder at start."""
+(feature 002) reopening the last folder at start; your own keyboard shortcuts and resetting
+everything to the defaults."""
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QLabel, QVBoxLayout, QWidget
+from collections.abc import Callable
+
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from laica.core.session_store import SessionStore
 
@@ -11,7 +23,8 @@ from laica.core.session_store import SessionStore
 class SettingsDialog(QDialog):
     shortcut_context = None  # widgets handle their own keys (Space toggles, Esc closes)
 
-    def __init__(self, parent: QWidget, store: SessionStore) -> None:
+    def __init__(self, parent: QWidget, store: SessionStore, on_reset: Callable[[], None] | None = None,
+                 on_shortcuts: Callable[[], None] | None = None) -> None:
         super().__init__(parent)
         self.store = store
         self.setWindowTitle("Settings")
@@ -54,7 +67,29 @@ class SettingsDialog(QDialog):
         hint3.setContentsMargins(28, 0, 0, 10)
         lay.addWidget(hint3)
 
+        row = QHBoxLayout()
+        self.shortcuts_button = QPushButton("Keyboard shortcuts…")
+        self.shortcuts_button.setToolTip("Change any shortcut to your own keys")
+        if on_shortcuts is not None:
+            self.shortcuts_button.clicked.connect(lambda: (self.accept(), on_shortcuts()))
+        row.addWidget(self.shortcuts_button)
+        row.addStretch(1)
+        self.reset_button = QPushButton("Reset everything to defaults…")
+        self.reset_button.setToolTip("All settings and keyboard shortcuts; culling progress is kept")
+        if on_reset is not None:
+            self.reset_button.clicked.connect(lambda: (on_reset(), self._reload()))
+        row.addWidget(self.reset_button)
+        lay.addLayout(row)
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
         lay.addWidget(buttons)
+
+    def _reload(self) -> None:
+        """Show the values after a reset."""
+        for box, key in ((self.auto_advance, "auto_advance"), (self.full_raw, "full_raw_zoom"),
+                         (self.reopen_last, "startup.reopen_last")):
+            box.blockSignals(True)
+            box.setChecked(self.store.get_bool(key))
+            box.blockSignals(False)

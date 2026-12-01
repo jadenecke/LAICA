@@ -74,6 +74,11 @@ Press `?` for a quick sheet of all keyboard shortcuts, or **Help ▸ Keyboard Sh
 | Compare the group's candidates (2×2) | C — then X rejects, Enter keeps the rest, Esc leaves |
 | Export kept photos by group | Ctrl/⌘+E |
 | Finalize (review and remove rejected files) | Ctrl/⌘+Enter |
+| Clear culling progress for this folder (asks first) | Ctrl/⌘+Shift+Backspace |
+
+Every shortcut can be changed: **Help ▸ Keyboard Shortcuts**, select an action, **Change…**, and
+press the new keys (**Reset** / **Reset all** go back). **Settings ▸ Reset everything to defaults**
+resets all settings and shortcuts (your culling progress and recent folders stay).
 
 ### Groups, comparison and export
 

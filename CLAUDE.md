@@ -41,7 +41,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   `core/grouping.py` (`suggest`, `Grouping`, merge/split/move/rename/regroup), `core/export.py`
   (plan → `ExportConfirmation` → execute) with `platform/fs_move.py` (no-clobber, verified moves),
   `ui/compare_view.py` (2×2 comparison, context C), `ui/export_dialog.py` (context E),
-  `ui/key_hints.py` (bottom-left key panel). The group gallery (G) is a mode of `GalleryList`
+  `ui/key_hints.py` (bottom-left key panel). Custom shortcuts: `ActionRegistry.rebind` /
+  `overrides` / `apply_overrides`, stored in the preference `keys.custom`; the contract tests check
+  the defaults. The group gallery (G) is a mode of `GalleryList`
   (`group_rows`: free item positions recomputed in `doItemsLayout`, painted headers). Catalog
   schema v2 adds `photo_group`, `group_member`, `item_descriptor`, `export_log`. Grouping edits and
   decisions share one undo history; group writes go through `MainWindow._persist_queue` (ordered,

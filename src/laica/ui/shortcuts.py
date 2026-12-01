@@ -21,7 +21,7 @@ import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -62,6 +62,12 @@ class Chord:
         parts.append(_KEY_LABELS.get(self.key, self.key))
         return "".join(parts) if IS_MAC else "+".join(parts)
 
+    def spec(self) -> str:
+        """``"Mod+Shift+Z"``-style text (stored for custom shortcuts; ``chord(spec)`` reads it)."""
+        mods = [name for name, on in (("Meta", self.meta), ("Mod", self.mod), ("Shift", self.shift),
+                                      ("Alt", self.alt)) if on]
+        return "+".join([*mods, self.key])
+
 
 _KEY_LABELS = {
     "Left": "←", "Right": "→", "Up": "↑", "Down": "↓", "Plus": "+", "Minus": "−",
@@ -87,6 +93,11 @@ class Action:
     callback: Callable[[], None] | None = None
     enabled: Callable[[], bool] = field(default=lambda: True)
     group: str = "General"
+    default_chords: list[Chord] = field(default_factory=list)
+
+    @property
+    def customised(self) -> bool:
+        return self.chords != self.default_chords
 
     @property
     def native(self) -> bool:
@@ -188,7 +199,13 @@ class ShortcutClashError(ValueError):
 
 
 class ActionRegistry(QObject):
-    """Holds every action and dispatches key presses to the active context."""
+    """Holds every action and dispatches key presses to the active context.
+
+    Users may change the keys of any action that LAICA handles itself (``rebind``); the changes
+    are kept as ``overrides()`` and restored with ``apply_overrides``.
+    """
+
+    bindings_changed = Signal()
 
     def __init__(self, context_provider: Callable[[], list[str]] | None = None) -> None:
         super().__init__()
@@ -222,6 +239,7 @@ class ActionRegistry(QObject):
             enabled=enabled or (lambda: True),
             group=group,
         )
+        action.default_chords = list(action.chords)
         for ctx in action.contexts:
             for ch in action.chords:
                 other = self._bindings.get((ctx, ch))
@@ -236,6 +254,78 @@ class ActionRegistry(QObject):
         if global_:
             self.global_actions.add(id)
         return action
+
+    # -- custom shortcuts ------------------------------------------------------------------
+
+    def conflicts(self, id: str, ch: Chord) -> list[tuple[str, Action]]:
+        """(context, other action) pairs that already use ``ch`` where action ``id`` applies."""
+        action = self._actions[id]
+        result = []
+        for ctx in action.contexts:
+            other = self._bindings.get((ctx, ch))
+            if other is not None and other != id:
+                result.append((ctx, self._actions[other]))
+        return result
+
+    def _unbind(self, action: Action) -> None:
+        for ctx in action.contexts:
+            for ch in action.chords:
+                if self._bindings.get((ctx, ch)) == action.id:
+                    del self._bindings[(ctx, ch)]
+
+    def _bind(self, action: Action) -> None:
+        for ctx in action.contexts:
+            for ch in action.chords:
+                self._bindings[(ctx, ch)] = action.id
+
+    def rebind(self, id: str, chords: Iterable[Chord], *, take_over: bool = False, notify: bool = True) -> None:
+        """Give action ``id`` new keys. A key used by another action where this one applies
+        raises ``ShortcutClashError``, or with ``take_over`` is removed from that action."""
+        action = self._actions[id]
+        if action.native:
+            raise ValueError(f"{id!r} is handled by the view itself and cannot be changed")
+        new = list(dict.fromkeys(chords))
+        clashes = [(ctx, other) for ch in new for ctx, other in self.conflicts(id, ch)]
+        if clashes and not take_over:
+            ctx, other = clashes[0]
+            raise ShortcutClashError(f"already used by {other.id!r} in context {ctx}")
+        for _ctx, other in clashes:
+            self._unbind(other)
+            other.chords = [c for c in other.chords if c not in new]
+            self._bind(other)
+        self._unbind(action)
+        action.chords = new
+        self._bind(action)
+        if notify:
+            self.bindings_changed.emit()
+
+    def reset(self, id: str) -> None:
+        self.rebind(id, self._actions[id].default_chords, take_over=True)
+
+    def reset_all(self) -> None:
+        for action in self._actions.values():
+            self._unbind(action)
+        for action in self._actions.values():
+            action.chords = list(action.default_chords)
+            self._bind(action)
+        self.bindings_changed.emit()
+
+    def overrides(self) -> dict[str, list[str]]:
+        return {a.id: [c.spec() for c in a.chords] for a in self._actions.values() if a.customised}
+
+    def apply_overrides(self, data: dict[str, list[str]]) -> list[str]:
+        """Restore saved custom keys; returns the ids that could not be applied."""
+        skipped = []
+        for aid, specs in data.items():
+            if aid not in self._actions or self._actions[aid].native:
+                skipped.append(aid)
+                continue
+            try:
+                self.rebind(aid, [chord(sp) for sp in specs], take_over=True, notify=False)
+            except (ValueError, ShortcutClashError):
+                skipped.append(aid)
+        self.bindings_changed.emit()
+        return skipped
 
     def set_callback(self, id: str, callback: Callable[[], None]) -> None:
         self._actions[id].callback = callback

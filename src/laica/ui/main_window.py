@@ -297,9 +297,12 @@ class MainWindow(QMainWindow):
         self._save_view_timer.timeout.connect(self._save_view_state)
 
         self.menus: dict[str, QMenu] = {}
+        self._menu_actions: list[tuple[str, QAction]] = []
         for name in ("&File", "&Edit", "&View", "&Cull", "&Group", "&Help"):
             self.menus[name.replace("&", "")] = self.menuBar().addMenu(name)
         self._register_actions()
+        self._load_custom_shortcuts()
+        self.registry.bindings_changed.connect(self._on_bindings_changed)
         self.registry.attach(self)
         self.set_empty_message(self.welcome_text())
         self._was_maximized = False
@@ -437,6 +440,10 @@ class MainWindow(QMainWindow):
             r.register(f"zoom.pan_{name}", f"Pan {name} (or drag)", [f"Shift+{key}"], [L],
                        lambda dx=dx, dy=dy: self.loupe.pan(0.1 * dx, 0.1 * dy), group="Zoom")
         r.register("settings.open", "Settings…", ["Mod+Comma"], [G, L], self.open_settings, group="Edit")
+        r.register("settings.reset", "Reset all settings and shortcuts to defaults…", [], [G, L],
+                   self.reset_all_settings, group="Edit")
+        r.register("file.reset_folder", "Clear culling progress for this folder…", ["Mod+Shift+Backspace"], [G, L],
+                   self.reset_folder, group="File")
         r.register("view.fullscreen", "Full screen on / off", ["F", "Meta+Mod+F" if IS_MAC else "F11"], [G, L, C],
                    self.toggle_fullscreen, group="View")
         r.register("view.chrome", "Hide / show menu and status bar" if not IS_MAC else "Hide / show status bar",
@@ -510,6 +517,7 @@ class MainWindow(QMainWindow):
         self.recent_menu.aboutToShow.connect(self._build_recent_menu)
         self.menus["File"].addSeparator()
         self.add_menu_action("File", "file.export")
+        self.add_menu_action("File", "file.reset_folder")
         self.menus["File"].addSeparator()
         self.add_menu_action("File", "file.reveal")
         self.add_menu_action("File", "file.copy_path")
@@ -536,6 +544,7 @@ class MainWindow(QMainWindow):
         self.add_menu_action("Edit", "edit.redo")
         self.menus["Edit"].addSeparator()
         self.add_menu_action("Edit", "settings.open")
+        self.add_menu_action("Edit", "settings.reset")
         self.add_menu_action("Cull", "cull.keep")
         self.add_menu_action("Cull", "cull.reject")
         self.add_menu_action("Cull", "cull.clear")
@@ -582,7 +591,112 @@ class MainWindow(QMainWindow):
         qa.setToolTip(f"{action.title} ({label})" if label else action.title)
         qa.triggered.connect(lambda _=False, aid=action_id: self.registry.trigger(aid))
         self.menus[menu].addAction(qa)
+        self._menu_actions.append((action_id, qa))
         return qa
+
+    # -- custom shortcuts ----------------------------------------------------------------------
+
+    def _load_custom_shortcuts(self) -> None:
+        import json
+
+        try:
+            data = json.loads(self.store.get_setting("keys.custom") or "{}")
+        except ValueError:
+            data = {}
+        if isinstance(data, dict) and data:
+            self.registry.apply_overrides({str(k): [str(x) for x in v] for k, v in data.items()
+                                           if isinstance(v, list)})
+
+    def _on_bindings_changed(self) -> None:
+        """Keys changed (Help ▸ Keyboard Shortcuts): save them and refresh every label."""
+        import json
+
+        if not self.store.read_only:
+            self.store.set_setting("keys.custom", json.dumps(self.registry.overrides()))
+        for aid, qa in self._menu_actions:
+            action = self.registry.action(aid)
+            label = action.shortcut_label()
+            qa.setText(f"{action.title}\t{label}" if label else action.title)
+            qa.setToolTip(f"{action.title} ({label})" if label else action.title)
+        self.overlay.rebuild()
+        self.update_key_hints()
+        self.gallery.list.viewport().update()  # group-gallery header buttons show keys
+
+    # -- starting over -----------------------------------------------------------------------
+
+    def ask_reset_folder(self, folder: Path) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Warning, "Clear culling progress",
+                          f"Clear everything LAICA knows about “{folder.name}”?\n\n"
+                          "Marks, ratings, groups and group names, the image analysis, the export log and "
+                          "the cached thumbnails of this folder are removed, and the folder starts fresh. "
+                          "Your photo files are not changed. This cannot be undone.", parent=self)
+        ok = box.addButton("Clear progress", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def reset_folder(self) -> None:
+        """Forget this folder's culling state and caches, then open it again fresh."""
+        if self.session is None:
+            return
+        if self.store.read_only:
+            self.notify("The catalog is read-only: nothing can be cleared in this window", 4000)
+            return
+        folder = self.session.folder_path
+        if not self.ask_reset_folder(folder):
+            return
+        self._generation += 1  # late results of this folder are ignored
+        self.jobs.clear()
+        self._regroup_timer.stop()
+        self._meta_buffer.clear()
+        self._desc_buffer.clear()
+        self._persist_queue.submit(lambda: None).result()  # queued group saves first
+        keys = []
+        for it in self.model.items:
+            src = it.preview_source
+            keys.append(cache_key(folder / src.name, src.size_bytes, src.mtime_ns))
+        from laica.imaging.thumbnail_cache import ThumbnailCache
+
+        ThumbnailCache(Path(self.thumb_cache_dir), memory_bytes=0).discard(keys)
+        for k in keys:
+            self.thumb_memory.discard(k)
+        self.store.forget_folder(folder)
+        self.session = None  # nothing of the old session is saved again
+        self.history = None
+        self.grouping = None
+        self.descriptors.clear()
+        if self.stack.currentIndex() == COMPARE_PAGE:
+            self.compare.stop()
+        self.open_folder(folder)
+        self.notify(f"Culling progress for {folder.name} cleared", 4000)
+
+    def reset_all_settings(self) -> None:
+        box = QMessageBox(QMessageBox.Icon.Question, "Reset settings",
+                          "Set all settings and keyboard shortcuts back to LAICA's defaults?\n\n"
+                          "Your culling progress and the list of recent folders are kept.", parent=self)
+        ok = box.addButton("Reset", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not ok:
+            return
+        self.apply_default_settings()
+
+    def apply_default_settings(self) -> None:
+        """Reset preferences and shortcuts in the catalog and apply them to this window."""
+        if self.store.read_only:
+            return
+        self.store.reset_settings()
+        self.registry.reset_all()
+        self.gallery.set_thumb_size(self.store.get_int("thumbnail_size"), save=False)
+        self.set_chrome_hidden(self.store.get_bool("view.chrome_hidden"))
+        self.set_sidebar_visible(self.sidebar_on)
+        self.model.groups_enabled = self.store.get_bool("view.groups")
+        if self.gallery.list.group_rows != self.store.get_bool("view.group_gallery"):
+            self.model.group_rows = self.store.get_bool("view.group_gallery")
+            self.gallery.list.set_group_rows(self.model.group_rows)
+        self.show_grouping(self.grouping)
+        self.update_key_hints()
+        self.notify("Settings and shortcuts reset to defaults", 3000)
 
     # -- contexts ------------------------------------------------------------------------
 
@@ -2163,7 +2277,8 @@ class MainWindow(QMainWindow):
     def open_settings(self) -> None:
         from laica.ui.settings_dialog import SettingsDialog
 
-        dialog = SettingsDialog(self, self.store)
+        dialog = SettingsDialog(self, self.store, on_reset=self.reset_all_settings,
+                                on_shortcuts=self.open_shortcut_reference)
         self.registry.attach(dialog)
         dialog.exec()
         if self.stack.currentIndex() == LOUPE_PAGE:

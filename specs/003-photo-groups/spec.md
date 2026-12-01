@@ -72,6 +72,11 @@ Terms used in this spec:
 - Follow-up (2026-12-01): the name must not be cut off at one photo but run across the group's
   photos; slightly larger font; band only as high as the name needs above the photos (cells follow
   the photos' shape); a slightly bigger horizontal gap at group boundaries.
+- Follow-up (2026-12-01): rows justified like block text (gaps at group boundaries have a minimum
+  and grow to fill the line); group names that looked wrong after scrolling fixed; an option to
+  clear the current folder's culling progress (marks, ratings, groups, analysis, export log,
+  cached thumbnails); an option to reset all settings to defaults; user-defined keyboard
+  shortcuts (Help ▸ Keyboard Shortcuts).
 
 ## User Scenarios & Testing *(mandatory)*
 

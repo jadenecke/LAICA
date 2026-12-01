@@ -761,6 +761,21 @@ class SessionStore:
                 (last_selected_key, SortOrder(sort_order).value, fkey),
             )
 
+    # -- starting over ---------------------------------------------------------------------
+
+    def forget_folder(self, folder: Path) -> None:
+        """Remove everything LAICA knows about ``folder``: its session, marks, ratings, groups,
+        descriptors and export log (cascades). The photo files are not touched."""
+        fkey = self.key(folder)
+        with self._tx() as c:
+            c.execute("DELETE FROM folder_session WHERE folder_path=?", (fkey,))
+
+    def reset_settings(self, keep: Sequence[str] = ("recent.folders",)) -> None:
+        """All preferences (and custom shortcuts) back to their defaults, except ``keep``."""
+        with self._tx() as c:
+            marks = ",".join("?" * len(keep))
+            c.execute(f"DELETE FROM preference WHERE key NOT IN ({marks})", tuple(keep))  # noqa: S608
+
     # -- settings ------------------------------------------------------------------------
 
     def get_setting(self, key: str) -> str | None:

@@ -14,7 +14,7 @@ import os
 import tempfile
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TypeVar
 
@@ -110,6 +110,16 @@ class ThumbnailCache:
             return None
         self.memory.put(key, img)
         return img
+
+    def discard(self, keys: Iterable[str]) -> int:
+        """Delete cached thumbnails (memory and disk; this cache's own directory only)."""
+        count = 0
+        for key in keys:
+            self.memory.discard(key)
+            with contextlib.suppress(OSError):
+                os.unlink(self._path(key))
+                count += 1
+        return count
 
     def put(self, key: str, img: Image.Image) -> None:
         if max(img.size) > THUMB_EDGE:
