@@ -53,11 +53,11 @@ def test_burst_frames_are_alike(seed: int) -> None:
 def test_different_scenes_are_not_alike() -> None:
     ds = [compute_descriptor(scenes.scene(k, s)) for k in scenes.KINDS for s in range(2)]
     for a, b in itertools.combinations(ds, 2):
-        assert similarity(a, b) < S_ANCHOR
+        assert similarity(a, b) < S_BURST  # not joined even when shot seconds apart
 
 
 def test_slow_pan_neighbours_alike_but_drift_from_the_start() -> None:
-    frames = [compute_descriptor(f) for f in scenes.pan(12)]
+    frames = [compute_descriptor(f) for f in scenes.pan(30, step=10)]
     for a, b in itertools.pairwise(frames):
         assert similarity(a, b) >= S_NEAR
     assert similarity(frames[0], frames[-1]) < S_ANCHOR

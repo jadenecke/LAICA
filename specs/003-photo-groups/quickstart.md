@@ -11,8 +11,8 @@
 
 The `--groups` option (added by this feature) writes synthetic JPG and JPG+RAW photos with
 capture times and image content laid out as: three bursts (12, 6 and 4 frames), a scene change
-within one second, the same scene again after 3 minutes, a slow pan, eight singles, and a second
-day. A `groups.json` next to it lists the expected groups.
+within one second, the same scene again after 3 minutes, a slow pan (32 frames, split where the
+view has drifted), eight singles, and a second day. A `groups.json` next to it lists the expected groups.
 
 ## Automated checks
 

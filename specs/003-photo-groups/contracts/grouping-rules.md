@@ -10,15 +10,21 @@ calibrated on the reference set (SC-001); any change bumps `GROUPING_VERSION` (a
   optionally a descriptor.
 - The stored grouping (USER and SUGGESTED groups).
 
-## Constants (version 1)
+## Constants (version 2, calibrated 2026-12-02)
 
 | Name | Value | Meaning |
 |------|-------|---------|
-| `BURST_GAP` | 2.0 s | Photos this close may join with the lower similarity bar |
+| `BURST_GAP` | 10 s | Photos this close may join with the lower similarity bar |
 | `HARD_GAP` | 120 s | A larger gap always starts a new group |
-| `S_BURST` | 0.70 | Similarity to the previous photo needed within `BURST_GAP` |
-| `S_NEAR` | 0.85 | Similarity to the previous photo needed above `BURST_GAP` |
-| `S_ANCHOR` | 0.70 | Similarity to the group's first photo needed always |
+| `S_BURST` | 0.50 | Similarity to the previous photo needed within `BURST_GAP` |
+| `S_NEAR` | 0.75 | Similarity to the previous photo needed above `BURST_GAP` |
+| `S_ANCHOR` | 0.30 | Similarity to the group's first photo needed always |
+
+Version 1 (2 s, 120 s, 0.70, 0.85, 0.70) was tuned on synthetic images and split real shoots
+about five times too often. Version 2 comes from `tests/tools/grouping_report.py --sweep` on two
+real shoots labelled by the user (340 photos, 47 series): corrections 167 → 66, wrong joins 1.8 %.
+On those shoots time separated series far better than similarity (see validation.md); content
+recognition is expected to improve this later.
 | Weights | pHash 0.40, colour grid 0.35, histogram 0.25 | `similarity()` composition |
 
 ## Rules

@@ -90,8 +90,8 @@ def pan(n: int, step: int = 6, seed: int = 0, noise: float = 3.0,
         size: tuple[int, int] = SIZE) -> list[Image.Image]:
     """``n`` frames of a pan over a long scene whose colours change along the way.
 
-    With the default step, neighbouring frames score ≥ ``S_NEAR`` while the similarity to the
-    first frame drops below ``S_ANCHOR`` after about five frames (the anchor rule).
+    Neighbouring frames score ≥ ``S_NEAR``; with ``step=10`` the similarity to the first frame
+    drops below ``S_ANCHOR`` after about 30 frames (the anchor rule).
     """
     width = size[0] + step * n
     rng = np.random.default_rng(seed + 77)

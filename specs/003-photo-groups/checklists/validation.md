@@ -52,10 +52,31 @@ slow pan split into 5 + 5 by the anchor rule; 8 singles; a 5-photo burst on the 
 
 - Quickstart scenarios Q1–Q14 by hand on macOS (trackpad swipe/pinch in the comparison, real
   drag and drop, how subtle the bands look). All are covered by offscreen UI tests.
-- SC-001 on 1–2 real shoots labelled by the user — how: open the shoot, let grouping finish,
+- ~~SC-001 on real shoots~~ done 2026-12-02 (section above). How it was done: open the shoot, let grouping finish,
   correct the groups until each is one series, close LAICA, run
   `python -m tests.tools.grouping_report /path/to/shoot` and record its output here: wrongly joined groups ≤ 2 %, series in one group
   or repairable by merges ≥ 80 %; tune `core/grouping.py` constants if needed (bump
   `GROUPING_VERSION`).
 - Windows and Linux runs; export to a second volume (`LAICA_SECOND_VOLUME`), incl. FAT/exFAT.
 - 002 SC-003 wheel-zoom anchor drift (see above).
+
+## SC-001 on real shoots (2026-12-02)
+
+Two shoots labelled by the user (grouped by hand in LAICA), checked with
+`python -m tests.tools.grouping_report <shoot 1> <shoot 2> --sweep`:
+
+| Shoot | Photos | User's series | v1 groups | v1 wrong joins | v1 kept/repairable |
+|-------|--------|---------------|-----------|----------------|--------------------|
+| Private sample shoot A | 276 | 34 | 182 | 0.0 % | 94.1 % |
+| Private sample shoot B | 64 | 13 | 32 | 0.0 % | 100 % |
+
+Neighbouring photos inside a series: similarity median 0.77 (10 %: 0.56), gap median 3 s (90 %:
+20 s); across a series boundary: similarity median 0.55 (90 %: 0.64), gap median 71 s (10 %: 24 s).
+Time separates the user's series much better than the descriptors do.
+
+Chosen (version 2): `BURST_GAP` 10 s, `HARD_GAP` 120 s, `S_BURST` 0.50, `S_NEAR` 0.75, `S_ANCHOR`
+0.30 → 104–109 groups for 47 series, wrong joins 1.8 % (≤ 2 % ✅), kept/repairable 87.2 % (≥ 80 %
+✅), corrections still needed 66 (was 167). Not chosen: time alone within 10 s (61 corrections,
+but joins different subjects shot seconds apart, against US1-2) and a 15 s window (39
+corrections, wrong joins 3.8 %). The user closed the tuning here; content recognition is the next
+lever.

@@ -89,7 +89,7 @@ def make_groups_folder(folder: Path, size: tuple[int, int] = (1200, 800)) -> Pat
         ("same scene again after 3 minutes", scenes.shots("trees", scenes.burst(3, seed=13, kind="forest", size=size),
                                                           day1 + timedelta(minutes=4, seconds=2), 0.4, first=4)),
         ("slow pan (splits where the view has drifted)",
-         scenes.shots("pan", scenes.pan(10, step=6 * size[0] // 240, size=size), day1 + timedelta(minutes=10), 5)),
+         scenes.shots("pan", scenes.pan(32, step=10 * size[0] // 240, size=size), day1 + timedelta(minutes=10), 5)),
     ]
     singles = [scenes.Shot(f"single_{i:04d}", scenes.scene(scenes.KINDS[i % 6], 100 + i, size=size),
                            day1 + timedelta(minutes=20 + i)) for i in range(8)]

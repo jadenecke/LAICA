@@ -20,13 +20,13 @@ from datetime import date, datetime
 from laica.core.models import Group, GroupingChange, GroupOrigin, Item, validate_group_name
 from laica.core.similarity import Descriptor, similarity
 
-GROUPING_VERSION = 1
+GROUPING_VERSION = 2  # 2: thresholds calibrated on two real shoots (validation.md)
 
-BURST_GAP = 2.0  # s: photos this close may join with the lower similarity bar
+BURST_GAP = 10.0  # s: photos this close may join with the lower similarity bar
 HARD_GAP = 120.0  # s: a larger gap always starts a new group
-S_BURST = 0.70  # similarity to the previous photo needed within BURST_GAP
-S_NEAR = 0.85  # similarity to the previous photo needed above BURST_GAP
-S_ANCHOR = 0.70  # similarity to the group's first photo needed always
+S_BURST = 0.50  # similarity to the previous photo needed within BURST_GAP
+S_NEAR = 0.75  # similarity to the previous photo needed above BURST_GAP
+S_ANCHOR = 0.30  # similarity to the group's first photo needed always
 
 
 @dataclass(frozen=True)

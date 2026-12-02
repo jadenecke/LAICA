@@ -69,7 +69,7 @@ def test_sweep_scores_thresholds(tmp_path: Path, capsys) -> None:  # noqa: ANN00
     pan_pieces = sum(1 for g in expected if g[0].startswith("pan"))
     assert current.wrong == 1 and current.splits_needed == 1
     assert current.merges_needed == pan_pieces - 1  # joining the pan pieces (the heron needs a split)
-    loose = score(cat, Thresholds(s_anchor=0.3))  # no anchor check to speak of: the pan stays together
+    loose = score(cat, Thresholds(s_anchor=0.0))  # no anchor check: the pan stays together
     assert loose.merges_needed < current.merges_needed
     assert main([str(folder), "--db", str(db), "--sweep"]) == 0
     out = capsys.readouterr().out

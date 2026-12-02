@@ -43,7 +43,7 @@ OTHER = compute_descriptor(scenes.scene("person", 2))
 
 
 def test_time_only_joins_within_burst_gap() -> None:
-    its = items_at([0, 1, 1 + BURST_GAP, 10, 10.5])
+    its = items_at([0, 1, 1 + BURST_GAP, 2 * BURST_GAP + 6, 2 * BURST_GAP + 6.5])
     g = suggest(its, {}, folder=FOLDER)
     assert members(g) == [("i000", "i001", "i002"), ("i003", "i004")]
     assert all(grp.origin is GroupOrigin.SUGGESTED for grp in g.groups)
@@ -93,8 +93,8 @@ def test_day_boundary_always_splits() -> None:
 
 
 def test_anchor_stops_a_slow_pan_from_chaining() -> None:
-    frames = [compute_descriptor(f) for f in scenes.pan(12)]
-    its = items_at([i * 5 for i in range(12)])
+    frames = [compute_descriptor(f) for f in scenes.pan(30, step=10)]
+    its = items_at([i * 5 for i in range(30)])
     descs = {it.base_key: d for it, d in zip(its, frames, strict=True)}
     g = suggest(its, descs, folder=FOLDER)
     assert len(g.groups) > 1
@@ -153,11 +153,11 @@ def test_missing_items_leave_their_user_group() -> None:
 
 
 def test_unchanged_suggested_groups_keep_their_ids() -> None:
-    its = items_at([0, 1, 10, 11])
+    its = items_at([0, 1, 40, 41])
     first = suggest(its, {}, folder=FOLDER)
     again = suggest(its, {}, keep=first, folder=FOLDER)
     assert [grp.id for grp in again.groups] == [grp.id for grp in first.groups]
-    changed = suggest([*its, item("i9", T0 + timedelta(seconds=12))], {}, keep=first, folder=FOLDER)
+    changed = suggest([*its, item("i9", T0 + timedelta(seconds=42))], {}, keep=first, folder=FOLDER)
     assert changed.groups[0].id == first.groups[0].id
     assert changed.groups[1].id != first.groups[1].id
 
