@@ -129,7 +129,10 @@ def test_merging_by_header_in_the_group_gallery(qtbot, grouped: MainWindow) -> N
     QApplication.processEvents()
     lst = grouped.gallery.list
     d_header = next(h for h in lst.header_rects() if h.group_id == grouped.grouping.group_of("d_0000").id)
+    lst.scrollTo(grouped.proxy.index(d_header.first_row, 0))  # the header must be on screen
+    QApplication.processEvents()
     target = d_header.rect.translated(0, -lst.verticalOffset()).center()
+    assert lst.viewport().rect().contains(target)
     s_id = grouped.grouping.group_of("s_0000").id
     drop(lst, _group_mime(grouped, s_id), target)
     assert grouped.grouping.group_of("s_0000").members == ("s_0000", "d_0000", "d_0001", "d_0002")
