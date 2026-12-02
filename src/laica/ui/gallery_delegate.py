@@ -122,7 +122,7 @@ class GalleryDelegate(QStyledItemDelegate):
         bg = QRectF(cell.adjusted(2, 2 + self.title_height(), -2, -2))
         if selected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(theme.SURFACE_HI))
+            painter.setBrush(QColor(theme.SELECTED_CELL))
             painter.drawRoundedRect(bg, 6, 6)
 
         box = QRect(cell.x() + CELL_PAD, cell.y() + CELL_PAD + self.title_height(), self.thumb_size,

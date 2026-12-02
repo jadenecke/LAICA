@@ -106,6 +106,8 @@ Decisions are numbered G1–G14 and referenced from the plan, data model and con
 - **Revision (2026-12-01)**: bands slightly stronger (`GROUP_TINT_A/B` ~4–6 % lighter); the name
   pill on the image is replaced by a title strip at the top of the band (cells grow by 18 px while
   bands are shown); the current photo's group is drawn in `GROUP_CURRENT` with a bold title.
+- **Revision 3 (2026-12-02)**: bands lighter on request (`GROUP_TINT_A/B` ~11–14 % lighter than the
+  background; current-group and drop blues to match; a selected cell is lighter still).
 - **Revision 2 (2026-12-01)**: the name is drawn by the list over the finished cells, across all of
   the group's photos in that row, directly above the tallest photo, in a slightly larger font; the
   gallery with bands uses free item positions with a `GROUP_HGAP` (20 px) gap at every group

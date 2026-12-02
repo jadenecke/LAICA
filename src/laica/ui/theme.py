@@ -15,11 +15,12 @@ ACCENT = "#4c9aff"
 KEEP = "#3ecf8e"
 REJECT = "#ff5c5c"
 STAR = "#ffc940"
-# Feature 003 (research G7): faint bands behind photo groups, ~4–6 % lighter than BG.
-GROUP_TINT_A = "#1f2125"
-GROUP_TINT_B = "#25282d"
-GROUP_CURRENT = "#26313f"  # band of the group the selected photo belongs to
-GROUP_DROP = "#2e3d52"  # band of the group a drag would drop into
+# Feature 003 (research G7): bands behind photo groups, ~11–14 % lighter than BG.
+GROUP_TINT_A = "#272a2f"
+GROUP_TINT_B = "#2f3238"
+GROUP_CURRENT = "#2d3b4e"  # band of the group the selected photo belongs to
+GROUP_DROP = "#36485f"
+SELECTED_CELL = "#3a3e45"  # a selected photo's cell (lighter than the bands)  # band of the group a drag would drop into
 
 STYLE_SHEET = f"""
 QWidget {{ color: {TEXT}; font-size: 13px; }}
