@@ -52,7 +52,9 @@ slow pan split into 5 + 5 by the anchor rule; 8 singles; a 5-photo burst on the 
 
 - Quickstart scenarios Q1–Q14 by hand on macOS (trackpad swipe/pinch in the comparison, real
   drag and drop, how subtle the bands look). All are covered by offscreen UI tests.
-- SC-001 on 1–2 real shoots labelled by the user: wrongly joined groups ≤ 2 %, series in one group
+- SC-001 on 1–2 real shoots labelled by the user — how: open the shoot, let grouping finish,
+  correct the groups until each is one series, close LAICA, run
+  `python -m tests.tools.grouping_report /path/to/shoot` and record its output here: wrongly joined groups ≤ 2 %, series in one group
   or repairable by merges ≥ 80 %; tune `core/grouping.py` constants if needed (bump
   `GROUPING_VERSION`).
 - Windows and Linux runs; export to a second volume (`LAICA_SECOND_VOLUME`), incl. FAT/exFAT.
