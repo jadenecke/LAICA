@@ -74,3 +74,16 @@ def test_sweep_scores_thresholds(tmp_path: Path, capsys) -> None:  # noqa: ANN00
     assert main([str(folder), "--db", str(db), "--sweep"]) == 0
     out = capsys.readouterr().out
     assert "THRESHOLD SWEEP" in out and "← current" in out and "NEIGHBOURING PHOTOS" in out
+
+
+def test_runs_as_a_command(tmp_path: Path) -> None:
+    """As the user runs it: ``python -m tests.tools.grouping_report … --sweep``."""
+    import subprocess
+    import sys
+
+    folder, db, _expected = _catalog(tmp_path)
+    root = Path(__file__).resolve().parents[2]
+    proc = subprocess.run([sys.executable, "-m", "tests.tools.grouping_report", str(folder), "--db", str(db),
+                           "--sweep"], capture_output=True, text=True, cwd=root)
+    assert proc.returncode == 0, proc.stderr
+    assert "THRESHOLD SWEEP" in proc.stdout

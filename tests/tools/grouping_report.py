@@ -251,9 +251,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     return main_multi(a.folders, db, a.sweep)
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
-
 
 # --------------------------------------------------------------------------------------------
 # Threshold sweep
@@ -399,3 +396,7 @@ def main_multi(folders: Sequence[Path], db: Path, do_sweep: bool) -> int:
         sweep(cats, lines)
     print("\n".join(lines))
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
