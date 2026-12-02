@@ -80,8 +80,9 @@ class GroupNameEdit(QLineEdit):
     """The current group's name, editable in place (feature 003 US5, FR-035).
 
     It takes focus only by F2, a click, or a double-click on the gallery's name pill (never by
-    Tab), so culling keys keep working. Enter emits ``committed`` (empty text: back to the
-    suggested name), Esc restores the name and emits ``cancelled``.
+    Tab), so culling keys keep working. Enter, or leaving the field in any other way (a click
+    elsewhere, Tab, a window switch), emits ``committed`` once if the text changed (empty text:
+    back to the suggested name); Esc restores the name and emits ``cancelled``.
     """
 
     committed = Signal(str)
@@ -94,7 +95,9 @@ class GroupNameEdit(QLineEdit):
         self.setFrame(False)
         self.setToolTip("Group name — F2 or click to rename, Enter saves, Esc cancels")
         self._full = ""
-        self.group_id: str | None = None  # the group being shown / renamed
+        self.group_id: str | None = None  # the group being shown
+        self.editing_group: str | None = None  # the group whose name is being edited
+        self._closing = False
 
     def full_text(self) -> str:
         return self._full
@@ -109,13 +112,28 @@ class GroupNameEdit(QLineEdit):
         self.setFocus(Qt.FocusReason.OtherFocusReason)
         self.selectAll()
 
+    def focusInEvent(self, event: QFocusEvent) -> None:  # noqa: N802
+        super().focusInEvent(event)
+        self.editing_group = self.group_id
+        self._closing = False
+
+    def _commit(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        text = self.text().strip()
+        if text != self._full.strip():
+            self.committed.emit(text)
+        else:
+            self.cancelled.emit()
+
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            text = self.text().strip()
+            self._commit()
             self.clearFocus()
-            self.committed.emit(text)
             return
         if event.key() == Qt.Key.Key_Escape:
+            self._closing = True
             self.setText(self._full)
             self.clearFocus()
             self.cancelled.emit()
@@ -124,8 +142,7 @@ class GroupNameEdit(QLineEdit):
 
     def focusOutEvent(self, event: QFocusEvent) -> None:  # noqa: N802
         super().focusOutEvent(event)
-        if self.text() != self._full and event.reason() != Qt.FocusReason.OtherFocusReason:
-            self.setText(self._full)  # clicking elsewhere does not rename
+        self._commit()  # leaving the field keeps the new name (nothing if Enter/Esc already did)
         self.setCursorPosition(0)
 
 

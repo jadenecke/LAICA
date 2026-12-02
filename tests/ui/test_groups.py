@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 from laica.core.models import Mark, SortOrder
 from laica.ui.gallery_model import GroupInfo, GroupRole
@@ -396,3 +397,29 @@ def test_gap_at_group_boundaries_and_landscape_cells(qtbot, grouped: MainWindow)
     lst.viewport().repaint()
     title = grouped.gallery.delegate.pill_rects["a_0000"]
     assert title.width() > lst.gridSize().width() * 0.5  # the name is not squeezed into one photo
+
+
+def test_rename_is_kept_when_leaving_the_field(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    select_key(grouped, "a_0001")
+    press(qtbot, grouped, Qt.Key.Key_F2)
+    edit = grouped.sidebar.group_name
+    edit.selectAll()
+    _type(qtbot, grouped, "Heron")
+    grouped.gallery.list.setFocus()  # e.g. a click on the gallery
+    QApplication.processEvents()
+    assert grouped.grouping.group_of("a_0001").name == "Heron"
+    # Enter saves once (no second, empty step when the field then loses focus).
+    press(qtbot, grouped, Qt.Key.Key_F2)
+    edit.selectAll()
+    _type(qtbot, grouped, "Grey heron")
+    qtbot.keyClick(edit, Qt.Key.Key_Return)
+    QApplication.processEvents()
+    assert grouped.grouping.group_of("a_0001").name == "Grey heron"
+    press(qtbot, grouped, Qt.Key.Key_Z, MOD)
+    assert grouped.grouping.group_of("a_0001").name == "Heron"
+    # Leaving without a change does nothing.
+    press(qtbot, grouped, Qt.Key.Key_F2)
+    grouped.gallery.list.setFocus()
+    QApplication.processEvents()
+    press(qtbot, grouped, Qt.Key.Key_Z, MOD)
+    assert grouped.grouping.group_of("a_0001").name is None

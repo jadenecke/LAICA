@@ -48,6 +48,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QHBoxLayout,
     QLabel,
     QListView,
@@ -65,6 +66,7 @@ TRACKPAD_ZOOM_PX = 400.0
 FRAME_MS = 16
 SAVE_DELAY_MS = 300
 ITEM_MIME = "application/x-laica-items"
+GROUP_MIME = "application/x-laica-group"  # a whole group dragged by its name: merge on drop
 BOUNDARY = 0.25  # outer quarter of a cell at a group boundary: "new group here"
 AUTOSCROLL_MARGIN = 28
 HEADER_H = 34  # group gallery: header line above each group
@@ -96,6 +98,7 @@ class GalleryList(QListView):
     zoom_requested = Signal(float)  # thumbnail size factor from a pinch or Mod+wheel
     group_drop_requested = Signal(list, object)  # item keys, DropTarget
     rename_requested = Signal(str)  # double-click on a group's name pill (feature 003 US5)
+    group_merge_requested = Signal(str, str)  # (dragged group id, target group id)
     header_action = Signal(str, str)  # group gallery: (group id, "compare" | "reject_rest" | "reject_all")
     open_requested = Signal(str)  # double-click elsewhere on a photo: large view
 
@@ -104,8 +107,10 @@ class GalleryList(QListView):
         self.delegate = delegate
         self.folder_key = ""  # dragged photos are only accepted within the same folder
         self.can_drag_groups: Callable[[], bool] = lambda: False
+        self.can_merge_groups: Callable[[], bool] = lambda: False
         self.group_of_key: Callable[[str], str | None] = lambda _k: None
         self.drop_target: DropTarget | None = None
+        self._group_press: tuple[str, QPoint] | None = None  # pressed on a group's name (drag merges)
         # Group gallery (US7): one group per row block, with headers.
         self.group_rows = False
         self.group_flow = False  # gallery with bands: free layout with a gap at group boundaries
@@ -400,16 +405,88 @@ class GalleryList(QListView):
                 return h, None
         return None, None
 
+    def group_name_at(self, pos: QPoint) -> str | None:
+        """The group whose name (band title, or group-gallery header) is at ``pos``."""
+        if self.group_rows:
+            header, action = self._header_at(pos)
+            return header.group_id if header is not None and action is None else None
+        for key, rect in self.delegate.pill_rects.items():
+            if rect.contains(pos.toPointF()):
+                row = self._key_row(key)
+                info = self.model().index(row, 0).data(GroupRole) if row is not None else None
+                return info.group_id if isinstance(info, GroupInfo) else None
+        return None
+
+    def _key_row(self, key: str) -> int | None:
+        model = self.model()
+        for r in self.visible_rows():
+            if str(model.index(r, 0).data(KeyRole)) == key:
+                return r
+        return None
+
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if self.group_rows and event.button() == Qt.MouseButton.LeftButton:
-            header, action = self._header_at(event.position().toPoint())
-            if header is not None:
-                self.select_row(header.first_row)
-                if action is not None:
-                    self.header_action.emit(header.group_id, action)
+        self._group_press = None
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position().toPoint()
+            gid = self.group_name_at(pos) if self.can_merge_groups() else None
+            if gid is not None:
+                self._group_press = (gid, pos)  # a drag from here moves the whole group
+            if self.group_rows:
+                header, action = self._header_at(pos)
+                if header is not None:
+                    self.select_row(header.first_row)
+                    if action is not None:
+                        self.header_action.emit(header.group_id, action)
+                    event.accept()
+                    return
+            elif gid is not None:
+                self.select_row(self._key_row(next(k for k, r in self.delegate.pill_rects.items()
+                                                   if r.contains(event.position()))) or 0)
                 event.accept()
                 return
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._group_press is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            gid, start = self._group_press
+            if (event.position().toPoint() - start).manhattanLength() >= QApplication.startDragDistance():
+                self._group_press = None
+                drag = QDrag(self)
+                mime = QMimeData()
+                mime.setData(GROUP_MIME, json.dumps({"folder": self.folder_key, "group": gid}).encode())
+                drag.setMimeData(mime)
+                drag.exec(Qt.DropAction.MoveAction)
+                self.set_drop_target(None)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._group_press = None
+        super().mouseReleaseEvent(event)
+
+    # -- merging by dragging a group's name ---------------------------------------------------
+
+    def group_from(self, mime: QMimeData | None) -> str | None:
+        if mime is None or not mime.hasFormat(GROUP_MIME):
+            return None
+        try:
+            data = json.loads(bytes(mime.data(GROUP_MIME).data()).decode())
+        except ValueError:
+            return None
+        return str(data["group"]) if data.get("folder") == self.folder_key and data.get("group") else None
+
+    def group_target_at(self, pos: QPoint, dragged: str) -> str | None:
+        """The other group under ``pos`` (a photo of it, or its header), or None."""
+        gid: str | None = None
+        if self.group_rows:
+            header, _action = self._header_at(pos)
+            gid = header.group_id if header is not None else None
+        if gid is None:
+            row = self._row_at(pos)
+            info = self.model().index(row, 0).data(GroupRole) if row is not None else None
+            gid = info.group_id if isinstance(info, GroupInfo) else None
+        return gid if gid is not None and gid != dragged else None
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:
@@ -512,6 +589,10 @@ class GalleryList(QListView):
             bar.setValue(bar.value() + bar.singleStep())
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if self.group_from(event.mimeData()) is not None:
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+            return
         if self.keys_from(event.mimeData()) is None:
             event.ignore()  # e.g. a folder from the file manager: the main window opens it
             return
@@ -519,6 +600,18 @@ class GalleryList(QListView):
         event.accept()
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
+        dragged = self.group_from(event.mimeData())
+        if dragged is not None:
+            pos = event.position().toPoint()
+            self._autoscroll(pos)
+            target = self.group_target_at(pos, dragged)
+            self.set_drop_target(DropTarget(-1, target, False) if target else None)
+            if target is None:
+                event.ignore()
+            else:
+                event.setDropAction(Qt.DropAction.MoveAction)
+                event.accept()
+            return
         keys = self.keys_from(event.mimeData())
         if keys is None:
             event.ignore()
@@ -538,6 +631,17 @@ class GalleryList(QListView):
         event.accept()
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        dragged = self.group_from(event.mimeData())
+        if dragged is not None:
+            target = self.group_target_at(event.position().toPoint(), dragged)
+            self.set_drop_target(None)
+            if target is None:
+                event.ignore()
+                return
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+            self.group_merge_requested.emit(dragged, target)
+            return
         keys = self.keys_from(event.mimeData())
         if keys is None:
             event.ignore()

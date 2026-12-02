@@ -91,3 +91,45 @@ def test_external_folder_drop_still_opens_it(grouped: MainWindow, tmp_path: Path
     mime.setUrls([QUrl.fromLocalFile(str(other))])
     drop(grouped.gallery.list, mime, cell_point(grouped, "a_0001", 0.5))
     assert opened == [other]
+
+
+# -- dragging a whole group by its name merges (follow-up 2026-12-02) ------------------------------
+
+
+def _group_mime(window: MainWindow, gid: str) -> QMimeData:
+    import json
+
+    from laica.ui.gallery_view import GROUP_MIME
+
+    mime = QMimeData()
+    mime.setData(GROUP_MIME, json.dumps({"folder": window.gallery.list.folder_key, "group": gid}).encode())
+    return mime
+
+
+def test_dropping_a_group_on_another_merges(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001, F811
+    lst = grouped.gallery.list
+    lst.viewport().repaint()
+    # Pressing a group's name grabs the group.
+    title = grouped.gallery.delegate.pill_rects["b_0000"]
+    assert lst.group_name_at(title.center().toPoint()) == grouped.grouping.group_of("b_0000").id
+    a_id = grouped.grouping.group_of("a_0000").id
+    drop(lst, _group_mime(grouped, a_id), cell_point(grouped, "b_0002", 0.5))
+    assert shown_groups(grouped) == [EXPECTED[0] + EXPECTED[1], *EXPECTED[2:]]
+    grouped.undo()
+    assert shown_groups(grouped) == EXPECTED
+    # Onto its own group: nothing.
+    drop(lst, _group_mime(grouped, a_id), cell_point(grouped, "a_0002", 0.5))
+    assert shown_groups(grouped) == EXPECTED
+
+
+def test_merging_by_header_in_the_group_gallery(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001, F811
+    from tests.ui.conftest import press
+
+    press(qtbot, grouped, Qt.Key.Key_G)
+    QApplication.processEvents()
+    lst = grouped.gallery.list
+    d_header = next(h for h in lst.header_rects() if h.group_id == grouped.grouping.group_of("d_0000").id)
+    target = d_header.rect.translated(0, -lst.verticalOffset()).center()
+    s_id = grouped.grouping.group_of("s_0000").id
+    drop(lst, _group_mime(grouped, s_id), target)
+    assert grouped.grouping.group_of("s_0000").members == ("s_0000", "d_0000", "d_0001", "d_0002")

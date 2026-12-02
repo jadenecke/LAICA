@@ -10,6 +10,7 @@ Research: G8, G10.
 | Drag selected photos, drop on a photo | Photos move into that photo's group (US2-3) |
 | Drop on the boundary between two groups (gap between the cells, or the outer quarter of a boundary cell facing the other group) | Photos form a new group at that place |
 | Drop on the dragged photos' own group | No change |
+| Drag a group by its name (band title, or the header in the group gallery) onto a photo or header of another group | The two groups merge (one undoable step; names follow the merge rule) |
 | Drag files from the system file manager | Opens the folder (unchanged, feature 001) |
 | Esc during a drag | Cancels |
 

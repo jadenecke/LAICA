@@ -77,6 +77,10 @@ Terms used in this spec:
   clear the current folder's culling progress (marks, ratings, groups, analysis, export log,
   cached thumbnails); an option to reset all settings to defaults; user-defined keyboard
   shortcuts (Help ▸ Keyboard Shortcuts).
+- Follow-up (2026-12-02): dragging a group by its name (band title or group-gallery header) onto
+  another group merges them, while dragging photos still moves single photos; a renamed group
+  name is kept when the name field is left in any way (click elsewhere, Tab, …), not only with
+  Enter; Esc still cancels.
 
 ## User Scenarios & Testing *(mandatory)*
 

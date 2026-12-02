@@ -111,7 +111,8 @@ Linux; an existing folder of the same name is added to. Undo cannot move exporte
   between fit and 100 %.
 - **Gallery**: pinch, or Ctrl/⌘ + mouse wheel, changes the thumbnail size; the wheel scrolls.
   Drag selected photos onto another group to move them there, or onto the boundary between two
-  groups for a new group. Double-click a group's name to rename it, a photo to open it large.
+  groups for a new group. Drag a group by its name onto another group to merge the two. A new
+  group name is kept as soon as you leave the name field (Esc cancels). Double-click a group's name to rename it, a photo to open it large.
 - **Comparison**: the wheel and a two-finger swipe slide through the candidates; Ctrl/⌘ + wheel
   and pinch zoom all photos at the pointer; when zoomed, swipe or drag to move around.
 

@@ -232,6 +232,8 @@ class MainWindow(QMainWindow):
         self.gallery.list.header_action.connect(self.on_group_header_action)
         self.gallery.list.group_of_key = lambda k: self._group_id(k)
         self.gallery.list.group_drop_requested.connect(self.on_group_drop)
+        self.gallery.list.can_merge_groups = lambda: self.groups_visible and not self.store.read_only
+        self.gallery.list.group_merge_requested.connect(self.on_group_merge_drop)
         self.gallery.list.rename_requested.connect(lambda _key: self.start_rename())
         self.gallery.list.open_requested.connect(lambda _key: self.open_loupe())
         self.stack.addWidget(self.gallery)
@@ -1290,7 +1292,7 @@ class MainWindow(QMainWindow):
         self.sidebar.group_name.start()
 
     def finish_rename(self, text: str) -> None:
-        gid = self._renaming or self.sidebar.group_name.group_id
+        gid = self._renaming or self.sidebar.group_name.editing_group or self.sidebar.group_name.group_id
         self._renaming = None
         g = self.grouping.by_id(gid) if self.grouping is not None and gid else None
         if g is not None and not self.store.read_only and self.grouping is not None:
@@ -1303,6 +1305,18 @@ class MainWindow(QMainWindow):
                 self.notify(f"Not renamed: {exc}", 3500)
         self.update_photo_info()
         self.focus_main_view()
+
+    def on_group_merge_drop(self, dragged_id: str, target_id: str) -> None:
+        """A group dragged by its name onto another group: one merged group (undoable)."""
+        if not self._can_edit_groups():
+            return
+        assert self.grouping is not None
+        a, b = self.grouping.by_id(dragged_id), self.grouping.by_id(target_id)
+        if a is None or b is None or a.id == b.id:
+            return
+        name = self.grouping.display_name(b)
+        if self.apply_grouping_change(merge(self.grouping, a, b)):
+            self.notify(f"Merged into “{name}”", 2500)
 
     def ask_regroup(self) -> bool:
         box = QMessageBox(QMessageBox.Icon.Question, "Regroup folder",
