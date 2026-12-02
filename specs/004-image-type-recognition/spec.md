@@ -46,6 +46,21 @@ Findings that shape this spec (camera documentation and the user's sample files)
   pixel shift / high resolution and in-camera panoramas in their own maker notes, each with
   different names and values.
 
+## Clarifications
+
+### Session 2026-12-02
+
+- Q: Is a stack culled as one unit, or do its frames stay individual photos in the gallery? → A:
+  **Collapsed by default**: one tile per stack (composite, or a representative frame, on top, with
+  a frame count); keep / reject applies to all frames; Enter opens the stack to judge single
+  frames.
+- Q: Should hand-shot panoramas be recognised from the image content in this feature? → A: **Yes**:
+  frame overlap is checked with LAICA's existing local image analysis, together with timing and
+  settings.
+- Q: How were the photos in testdata/regular shot? → A: **Continuous burst** (Fujifilm CH; CL is
+  the same): burst frames — continuous high or low — are classified as individual, plain photos,
+  even though the camera sets its bracketing flag and a sequence number for them.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - See which photos are special (Priority: P1)
@@ -107,12 +122,12 @@ reopening.
 2. **Given** the multi-exposure sample (four RAFs, then the composite JPG under the next number),
    **When** the folder is opened, **Then** the composite and its four source frames form one
    stack, the composite shown on top.
-3. **Given** a stack, **When** the user keeps or rejects it, **Then** the decision applies to all
-   its frames (one undoable step) [NEEDS CLARIFICATION: Is a stack culled as one unit (collapsed in
-   the gallery, decisions apply to all frames, opened to judge single frames), or do frames stay
-   individual photos in the gallery with the stack only shown as a visual link?].
-4. **Given** an opened stack, **When** the user rejects one frame, **Then** only that frame is
-   rejected and the stack shows how many frames are kept / rejected.
+3. **Given** a stack, **When** the folder is shown, **Then** the stack is one tile (the composite,
+   or a representative frame, on top, with its frame count); **When** the user keeps or rejects
+   it, **Then** the decision applies to all its frames (one undoable step).
+4. **Given** a stack, **When** the user opens it (Enter or double-click), **Then** its frames are
+   shown individually; **When** the user rejects one frame there, **Then** only that frame is
+   rejected, and the closed stack shows how many frames are kept / rejected / unmarked.
 5. **Given** a suggested stack that is wrong, **When** the user splits it, merges it with the next
    stack, removes a frame from it or dissolves it, **Then** the change is shown at once, is
    undoable, and is kept when the folder is reopened.
@@ -147,10 +162,9 @@ suggestion is marked as such.
 **Acceptance Scenarios**:
 
 1. **Given** 6 overlapping frames shot within a minute while turning the camera, **When** the
-   folder is analysed, **Then** they are suggested as one panorama stack in shooting order
-   [NEEDS CLARIFICATION: Should hand-shot panoramas be recognised from the image content in this
-   feature (comparing how frames overlap), or only from timing and settings, with content-based
-   recognition left for the planned image-recognition work?].
+   folder is analysed, **Then** they are suggested as one panorama stack in shooting order, based
+   on how their content overlaps (a consistent sideways or up/down shift) together with timing and
+   settings.
 2. **Given** 3 frames shot within 2 seconds with exposure compensation −1, 0, +1 and the same
    framing, **When** analysed, **Then** they are suggested as an exposure bracket.
 3. **Given** a burst of a moving bird with identical settings, **When** analysed, **Then** no
@@ -198,9 +212,9 @@ together.
   and says it is incomplete when the camera records the planned count.
 - **Two brackets back to back**: the camera's sequence numbers (restarting at 1) and the time gap
   separate them; never merged into one stack automatically.
-- **Continuous burst with bracketing flag**: some cameras set the bracketing flag in continuous
-  drive; frames with identical settings and no stepping are a burst, not a bracket (the user's
-  "regular" samples are taken to be such a burst — see Assumptions).
+- **Continuous burst with bracketing flag**: Fujifilm sets the bracketing flag and a sequence
+  number in continuous high and low drive; such frames (no stepping of any setting) are a burst
+  of individual photos, never a bracket — the user's "regular" samples are such a burst (CH).
 - **Mixed cameras / clock offsets**: stacks never combine frames from different camera bodies.
 - **Unknown maker notes or a new camera model**: no crash; the photo falls back to the standard
   EXIF composite field or to plain.
@@ -228,7 +242,9 @@ together.
 - **FR-003**: Classification MUST work for JPG-only, RAW-only and JPG+RAW items, reading the
   markings from whichever file carries them; the two files of a pair MUST never get different
   types.
-- **FR-004**: Plain photos and continuous bursts MUST show no type marking.
+- **FR-004**: Plain photos and frames of a continuous burst (e.g. Fujifilm continuous high or low,
+  even with the camera's bracketing flag and sequence number set) MUST be classified as plain,
+  individual photos and show no type marking.
 - **FR-005**: The gallery MUST show a small type badge on each non-plain photo or stack, and the
   sidebar MUST show the type in words with its details (frame count, position in the sequence,
   exposure step or mode where known), and whether it came from the camera or is a suggestion.
@@ -243,11 +259,12 @@ together.
 - **FR-008**: A composite saved under a separate file (e.g. Fujifilm multiple exposure) MUST be
   linked to its source frames when they are present: the frames immediately before it from the
   same camera, matching the recorded frame count and settings.
-- **FR-009**: Stacks MUST be presented compactly in the gallery with a frame count and MUST be
-  openable to view and judge each frame (keyboard: enter / leave stack, Principle VII).
-- **FR-010**: Culling decisions on a stack MUST follow the clarified culling unit (US2 scenario 3);
-  in every case the user MUST be able to judge single frames inside an opened stack, and the
-  stack MUST show how many frames are kept / rejected / unmarked.
+- **FR-009**: A stack MUST be shown collapsed as one gallery tile by default (the composite, or a
+  representative frame, on top, with a frame count) and MUST be openable to view and judge each
+  frame (keyboard: enter / leave stack, Principle VII).
+- **FR-010**: Keep, reject, clear and rating on a closed stack MUST apply to all its frames as one
+  undoable step; inside an opened stack they apply to the selected frames; a closed stack MUST
+  show how many of its frames are kept / rejected / unmarked.
 - **FR-011**: The user MUST be able to confirm, split, merge, remove a frame from, or dissolve a
   stack; every change is undoable (shared history) and stored in LAICA's catalog, and automatic
   recognition MUST NOT override it.
@@ -264,8 +281,8 @@ together.
   succession whose framing stays the same while the recorded focus distance (or focus position)
   changes step by step.
 - **FR-016**: The system MUST suggest panoramas from frames shot within a short time with the
-  same focal length and exposure whose content overlaps with a consistent shift from frame to
-  frame (per the clarified scope, US3 scenario 1).
+  same focal length and exposure whose image content overlaps with a consistent shift from frame
+  to frame, judged locally on the user's computer from the photos themselves.
 - **FR-017**: Pattern-based stacks MUST be marked as suggestions until confirmed; a dissolved
   suggestion MUST NOT be suggested again for the same frames.
 - **FR-018**: When the evidence is ambiguous, the system MUST prefer no stack over a wrong stack
@@ -319,9 +336,11 @@ together.
 ## Assumptions
 
 - The user's "regular" sample photos (bracketing flag on, sequence numbers 1 and 2, drive mode
-  continuous high, identical settings) come from a continuous burst and are plain photos
-  [NEEDS CLARIFICATION: How were the two photos in testdata/regular shot — a normal continuous
-  burst, or a bracket of some kind (e.g. focus or film-simulation bracket)?].
+  continuous high, identical settings) come from a continuous burst (confirmed) and are plain
+  photos.
+- More sample files (exposure, focus and ISO brackets; a hand-held panorama; other makers) are
+  needed to test detection (constitution) and will be added by the user or generated where the
+  camera markings can be reproduced.
 - Recognising specific subjects or scene content ("image recognition") is a later feature; this
   feature uses camera markings, timing, settings and simple image comparison only.
 - LAICA does not merge HDRs, panoramas or focus stacks itself; it recognises, groups and helps
