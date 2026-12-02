@@ -60,6 +60,22 @@ Findings that shape this spec (camera documentation and the user's sample files)
 - Q: How were the photos in testdata/regular shot? → A: **Continuous burst** (Fujifilm CH; CL is
   the same): burst frames — continuous high or low — are classified as individual, plain photos,
   even though the camera sets its bracketing flag and a sequence number for them.
+- Q: When a composite stack (result plus its source frames) is kept or rejected, what happens to
+  the source frames? → A: The decision applies to **all frames**, result and sources alike; to
+  treat them differently the user opens the stack and decides frame by frame.
+- Q: How is recognition of Canon, Nikon, Sony, OM System and Panasonic files verified without
+  real samples? → A: **Only generated test files** that carry each maker's documented markings;
+  no real files from other makers are required.
+- Q: Which photo does a closed stack show as its tile? → A: **By kind**: the result for a
+  composite, the 0 EV (normally exposed) frame for an exposure bracket, the middle frame for
+  other brackets and panoramas; the user can make any frame the cover per stack.
+- Q: In the comparison grid, is a stack one candidate or is each frame a candidate? → A: **One
+  candidate** (its cover); removing it rejects the whole stack; the comparison opened inside an
+  open stack compares that stack's frames.
+- Q: In the export, do a stack's frames get their own sub-folder? → A: **Yes**: every stack with
+  two or more kept frames gets a sub-folder inside its group's folder (or "Singles"), named by
+  kind and start time (e.g. "Exposure bracket 09-41-12"); single photos and stand-alone results
+  stay loose.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -122,8 +138,8 @@ reopening.
 2. **Given** the multi-exposure sample (four RAFs, then the composite JPG under the next number),
    **When** the folder is opened, **Then** the composite and its four source frames form one
    stack, the composite shown on top.
-3. **Given** a stack, **When** the folder is shown, **Then** the stack is one tile (the composite,
-   or a representative frame, on top, with its frame count); **When** the user keeps or rejects
+3. **Given** a stack, **When** the folder is shown, **Then** the stack is one tile showing its
+   cover (the result, the 0 EV frame, or the middle frame by kind) with its frame count; **When** the user keeps or rejects
    it, **Then** the decision applies to all its frames (one undoable step).
 4. **Given** a stack, **When** the user opens it (Enter or double-click), **Then** its frames are
    shown individually; **When** the user rejects one frame there, **Then** only that frame is
@@ -133,6 +149,10 @@ reopening.
    undoable, and is kept when the folder is reopened.
 6. **Given** a stack, **When** grouping (feature 003) runs, **Then** all frames of a stack are in
    the same group and are never split across groups.
+7. **Given** a group with a bracket stack and two single photos, **When** the user opens the
+   comparison, **Then** the stack is one candidate shown by its cover; removing it rejects all its
+   frames; **Given** an opened stack, **When** the user opens the comparison there, **Then** the
+   stack's frames are compared.
 
 ---
 
@@ -196,7 +216,8 @@ together.
 2. **Given** stacks in the folder, **When** the user presses the "next stack" key, **Then** the
    selection moves to the next stack.
 3. **Given** a kept bracket stack, **When** the folder is exported, **Then** all its kept frames
-   (with RAW, JPG and sidecars) are in the same export folder.
+   (with RAW, JPG and sidecars) are in one sub-folder named after the bracket inside the group's
+   export folder, and the export overview shows that sub-folder.
 
 ---
 
@@ -259,17 +280,23 @@ together.
 - **FR-008**: A composite saved under a separate file (e.g. Fujifilm multiple exposure) MUST be
   linked to its source frames when they are present: the frames immediately before it from the
   same camera, matching the recorded frame count and settings.
-- **FR-009**: A stack MUST be shown collapsed as one gallery tile by default (the composite, or a
-  representative frame, on top, with a frame count) and MUST be openable to view and judge each
-  frame (keyboard: enter / leave stack, Principle VII).
+- **FR-009**: A stack MUST be shown collapsed as one gallery tile by default, with a frame count,
+  and MUST be openable to view and judge each frame (keyboard: enter / leave stack, Principle
+  VII). The tile shows the stack's cover: by default the result for a composite, the 0 EV frame
+  for an exposure bracket, the middle frame for other brackets and panoramas; the user can make
+  any frame the cover (key and menu, undoable, remembered).
 - **FR-010**: Keep, reject, clear and rating on a closed stack MUST apply to all its frames as one
-  undoable step; inside an opened stack they apply to the selected frames; a closed stack MUST
+  undoable step — for a composite stack this includes the result and all its source frames alike; inside an opened stack they apply to the selected frames; a closed stack MUST
   show how many of its frames are kept / rejected / unmarked.
 - **FR-011**: The user MUST be able to confirm, split, merge, remove a frame from, or dissolve a
   stack; every change is undoable (shared history) and stored in LAICA's catalog, and automatic
   recognition MUST NOT override it.
 - **FR-012**: A stack MUST never be split across groups (feature 003); grouping treats a stack's
   frames as one unit.
+- **FR-012a**: In the comparison grid (feature 003) a closed stack MUST be one candidate shown by
+  its cover; removing it rejects all its frames (one undoable step); finishing with Enter keeps
+  all frames of the remaining stacks. Opening the comparison inside an open stack MUST compare
+  that stack's frames.
 - **FR-013**: Frames of different camera bodies MUST never form one stack.
 
 **Pattern-based suggestions (US3)**
@@ -294,7 +321,10 @@ together.
   by keyboard and in the sidebar, combinable with the existing filters; Esc clears.
 - **FR-020**: The user MUST be able to jump to the next / previous stack by keyboard.
 - **FR-021**: Export and Finalize MUST keep all files of all frames of a stack together and list
-  them; a partly kept stack is exported with its kept frames only, in one folder.
+  them. In the export, every stack with two or more kept frames MUST get its own sub-folder inside
+  its group's folder (or "Singles"), named by kind and start time (e.g. "Exposure bracket
+  09-41-12", made safe and unique like group folders); a stack with one kept frame and single
+  photos stay loose in the group folder.
 
 **Across the feature**
 
@@ -309,7 +339,7 @@ together.
 - **Image type**: the kind of a photo: plain, in-camera composite (subtype, frame count, mode),
   or sequence frame (sequence kind, position, step); source: camera marking or suggestion.
 - **Stack**: an ordered set of items that belong together (bracket, panorama, composite with
-  sources); kind, members in shooting order, top item, origin (camera / suggested / user-confirmed
+  sources); kind, members in shooting order, cover item (default by kind, user-changeable), origin (camera / suggested / user-confirmed
   / user-edited); every item is in at most one stack; a stack lies within one group.
 - **Type evidence**: what the classification is based on (which camera marking or which pattern),
   shown to the user and stored with the result for unchanged files.
@@ -321,9 +351,9 @@ together.
 - **SC-001**: On the user's sample folders (HDR, merge, regular) every photo gets the expected
   type: both HDRs "HDR · 3 frames", the multi-exposure JPG "multiple exposure · 4 frames" stacked
   with its four sources, the burst photos plain — 100 % correct.
-- **SC-002**: On sample files from Canon, Nikon, Sony, OM System and Panasonic that the camera
-  marks (bracket, HDR, panorama, focus stacking, multiple exposure), at least 95 % of photos get
-  the right type and stack.
+- **SC-002**: On generated test files that carry the documented markings of Canon, Nikon, Sony,
+  OM System and Panasonic (bracket, HDR, panorama, focus stacking, multiple exposure), 100 % of
+  photos get the right type and stack. Real files of these makers are not part of acceptance.
 - **SC-003**: Pattern-based suggestions on a reference set of unmarked sequences (hand-held
   panoramas, focus brackets, ISO brackets) and of non-sequences (bursts, walks): at least 80 % of
   real sequences suggested correctly, at most 5 % of suggested stacks wrong.
@@ -338,9 +368,10 @@ together.
 - The user's "regular" sample photos (bracketing flag on, sequence numbers 1 and 2, drive mode
   continuous high, identical settings) come from a continuous burst (confirmed) and are plain
   photos.
-- More sample files (exposure, focus and ISO brackets; a hand-held panorama; other makers) are
-  needed to test detection (constitution) and will be added by the user or generated where the
-  camera markings can be reproduced.
+- More Fujifilm sample files (exposure, focus and ISO brackets; a hand-held panorama) are needed
+  to test detection (constitution) and will be added by the user. Other makers are covered by
+  generated test files with their documented markings only (clarified); how well LAICA works on
+  their real files is not verified in this feature.
 - Recognising specific subjects or scene content ("image recognition") is a later feature; this
   feature uses camera markings, timing, settings and simple image comparison only.
 - LAICA does not merge HDRs, panoramas or focus stacks itself; it recognises, groups and helps
