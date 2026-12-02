@@ -1,6 +1,7 @@
 """Grouping quality report (feature 003, SC-001): your corrected groups vs LAICA's suggestion.
 
-    python -m tests.tools.grouping_report /path/to/shoot [--db path/to/sessions.sqlite3]
+    python -m tests.tools.grouping_report /path/to/shoot [/path/to/other/shoot …] [--sweep]
+        [--db path/to/sessions.sqlite3]
 
 Open the shoot in LAICA, let the grouping finish, correct the groups until each one is exactly
 one series, close LAICA, then run this. The catalog is opened read-only; nothing is changed.
@@ -14,6 +15,10 @@ analysis (no photo is decoded), and prints:
   neighbouring pieces that merges repair (target ≥ 80 %);
 * every wrong join and the splits, with file names, time gaps, similarity scores and the rule
   that decided, so the thresholds in ``laica.core.grouping`` can be tuned.
+
+``--sweep`` recomputes the shoots with many candidate thresholds and lists the settings that
+need the fewest corrections while (almost) never joining two series, plus the time gaps and
+similarities at your series boundaries compared with inside your series.
 
 The output contains file names and numbers only.
 """
@@ -30,7 +35,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from laica.core import grouping as rules
-from laica.core.grouping import Grouping, suggest
+from laica.core.grouping import DEFAULT_THRESHOLDS, Grouping, Thresholds, suggest
 from laica.core.models import FileRole, Group, GroupOrigin, ImageFile, Item
 from laica.core.session_store import SessionStore
 from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor, similarity
@@ -235,18 +240,162 @@ def default_db() -> Path:
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("folder", type=Path, help="the shoot you corrected in LAICA")
+    ap.add_argument("folders", type=Path, nargs="+", help="the shoot(s) you corrected in LAICA")
     ap.add_argument("--db", type=Path, default=None, help="catalog (default: LAICA's per-user catalog)")
+    ap.add_argument("--sweep", action="store_true", help="compare candidate thresholds on these shoots")
     a = ap.parse_args(argv)
     db = a.db or default_db()
     if not db.exists():
         print(f"No LAICA catalog at {db}", file=sys.stderr)
         return 2
-    lines: list[str] = []
-    report(read_catalog(db, a.folder), lines)
-    print("\n".join(lines))
-    return 0
+    return main_multi(a.folders, db, a.sweep)
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# --------------------------------------------------------------------------------------------
+# Threshold sweep
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Score:
+    groups: int = 0
+    series: int = 0
+    wrong: int = 0  # suggested groups that mix series
+    splits_needed: int = 0  # to undo wrong joins
+    merges_needed: int = 0  # to join the pieces of split series
+    ok: int = 0  # series kept whole or repairable
+
+    def add(self, other: Score) -> None:
+        for f in ("groups", "series", "wrong", "splits_needed", "merges_needed", "ok"):
+            setattr(self, f, getattr(self, f) + getattr(other, f))
+
+    @property
+    def wrong_pct(self) -> float:
+        return 100 * self.wrong / max(1, self.groups)
+
+    @property
+    def ok_pct(self) -> float:
+        return 100 * self.ok / max(1, self.series)
+
+    @property
+    def edits(self) -> int:
+        return self.splits_needed + self.merges_needed
+
+
+def score(cat: Catalog, t: Thresholds) -> Score:
+    truth = Grouping(cat.truth, cat.items)
+    series_of = {k: g.id for g in truth.groups for k in g.members}
+    for it in cat.items:
+        series_of.setdefault(it.base_key, f"single:{it.base_key}")
+    suggested = suggest(cat.items, cat.descriptors, keep=None, thresholds=t)
+    index = {g.id: i for i, g in enumerate(suggested.groups)}
+    sc = Score(groups=len(suggested.groups), series=len(set(series_of.values())))
+    pieces: dict[str, list[int]] = {}
+    mixed_series: set[str] = set()
+    for g in suggested.groups:
+        sids = list(dict.fromkeys(series_of[k] for k in g.members))
+        if len(sids) > 1:
+            sc.wrong += 1
+            sc.splits_needed += len(sids) - 1
+            mixed_series.update(sids)
+        for sid in sids:
+            pieces.setdefault(sid, []).append(index[g.id])
+    for sid, idx in pieces.items():
+        sc.merges_needed += len(idx) - 1
+        if sid not in mixed_series and idx == list(range(idx[0], idx[0] + len(idx))):
+            sc.ok += 1
+    return sc
+
+
+def _quantiles(values: list[float]) -> str:
+    if not values:
+        return "—"
+    v = sorted(values)
+
+    def q(p: float) -> float:
+        return v[min(len(v) - 1, int(p * (len(v) - 1) + 0.5))]
+
+    return f"min {v[0]:.2f}  10% {q(0.1):.2f}  25% {q(0.25):.2f}  median {q(0.5):.2f}  90% {q(0.9):.2f}"
+
+
+def boundary_stats(cats: list[Catalog], out: list[str]) -> None:
+    """Neighbouring photos in capture order: inside one of your series vs across a boundary."""
+    inside: dict[str, list[float]] = {"sim": [], "gap": []}
+    across: dict[str, list[float]] = {"sim": [], "gap": []}
+    for cat in cats:
+        truth = Grouping(cat.truth, cat.items)
+        series_of = {k: g.id for g in truth.groups for k in g.members}
+        order = sorted((it for it in cat.items if it.capture_time), key=lambda it: (it.capture_time, it.base_key))
+        for a, b in zip(order, order[1:], strict=False):
+            assert a.capture_time is not None and b.capture_time is not None
+            if a.capture_time.date() != b.capture_time.date():
+                continue
+            da, db_ = cat.descriptors.get(a.base_key), cat.descriptors.get(b.base_key)
+            bucket = inside if series_of.get(a.base_key) == series_of.get(b.base_key) else across
+            bucket["gap"].append(abs((b.capture_time - a.capture_time).total_seconds()))
+            if da and db_:
+                bucket["sim"].append(similarity(da, db_))
+    out += [
+        "",
+        "NEIGHBOURING PHOTOS (capture order)",
+        f"  inside your series   ({len(inside['gap'])}):  similarity {_quantiles(inside['sim'])}",
+        f"                                    gap (s)    {_quantiles(inside['gap'])}",
+        f"  across a boundary    ({len(across['gap'])}):  similarity {_quantiles(across['sim'])}",
+        f"                                    gap (s)    {_quantiles(across['gap'])}",
+    ]
+
+
+SWEEP = [
+    Thresholds(burst_gap=bg, hard_gap=hg, s_burst=sb, s_near=sn, s_anchor=sa)
+    for bg in (2.0, 5.0)
+    for hg in (120.0, 300.0)
+    for sb in (0.70, 0.0)
+    for sn in (0.85, 0.75, 0.65, 0.55, 0.45)
+    for sa in (0.70, 0.60, 0.50, 0.40, 0.30)
+]
+
+
+def sweep(cats: list[Catalog], out: list[str], top: int = 15) -> list[tuple[Thresholds, Score]]:
+    rows = []
+    for t in SWEEP:
+        total = Score()
+        for cat in cats:
+            total.add(score(cat, t))
+        rows.append((t, total))
+    current = next(sc for t, sc in rows if t == DEFAULT_THRESHOLDS)
+    good = sorted((r for r in rows if r[1].wrong_pct <= 2.0), key=lambda r: (r[1].edits, r[1].wrong))
+    near = sorted((r for r in rows if 2.0 < r[1].wrong_pct <= 5.0), key=lambda r: (r[1].edits, r[1].wrong))
+
+    def line(t: Thresholds, sc: Score, mark: str = " ") -> str:
+        return (f" {mark}{t.burst_gap:5.0f} {t.hard_gap:6.0f}  {t.s_burst:4.2f}  {t.s_near:4.2f}  {t.s_anchor:4.2f} "
+                f"| {sc.wrong_pct:5.1f} % {sc.ok_pct:6.1f} % {sc.groups:5d}/{sc.series:<4d} "
+                f"{sc.merges_needed:6d} {sc.splits_needed:6d}")
+
+    header = ("  burst  hard  s_bst s_near s_anch | wrong   kept/rep groups/series merges splits")
+    out += ["", f"THRESHOLD SWEEP over {len(cats)} shoot(s), {len(SWEEP)} settings "
+                 "(merges / splits: corrections you would still make)", header,
+            line(DEFAULT_THRESHOLDS, current, "*") + "   ← current"]
+    out.append("  best with wrong joins ≤ 2 %:")
+    out += [line(t, sc) for t, sc in good[:top]]
+    if near:
+        out.append("  for comparison, wrong joins 2–5 %:")
+        out += [line(t, sc) for t, sc in near[:5]]
+    return rows
+
+
+def main_multi(folders: Sequence[Path], db: Path, do_sweep: bool) -> int:
+    cats = [read_catalog(db, f) for f in folders]
+    lines: list[str] = []
+    for folder, cat in zip(folders, cats, strict=True):
+        lines.append(f"=== {folder.name} ===")
+        report(cat, lines)
+        lines.append("")
+    if do_sweep:
+        boundary_stats(cats, lines)
+        sweep(cats, lines)
+    print("\n".join(lines))
+    return 0

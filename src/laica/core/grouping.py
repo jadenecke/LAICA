@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from laica.core.models import Group, GroupingChange, GroupOrigin, Item, validate_group_name
@@ -27,6 +27,21 @@ HARD_GAP = 120.0  # s: a larger gap always starts a new group
 S_BURST = 0.70  # similarity to the previous photo needed within BURST_GAP
 S_NEAR = 0.85  # similarity to the previous photo needed above BURST_GAP
 S_ANCHOR = 0.70  # similarity to the group's first photo needed always
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    """The values the rules use (contracts/grouping-rules.md); the defaults are the constants
+    above. ``tests/tools/grouping_report.py --sweep`` compares alternatives on real shoots."""
+
+    burst_gap: float = BURST_GAP
+    hard_gap: float = HARD_GAP
+    s_burst: float = S_BURST
+    s_near: float = S_NEAR
+    s_anchor: float = S_ANCHOR
+
+
+DEFAULT_THRESHOLDS = Thresholds()
 
 _LATEST = datetime.max
 
@@ -170,7 +185,8 @@ class Grouping:
 
 
 def _segment(
-    run: Sequence[Item], descriptors: Mapping[str, Descriptor | None], refined: bool
+    run: Sequence[Item], descriptors: Mapping[str, Descriptor | None], refined: bool,
+    t: Thresholds = DEFAULT_THRESHOLDS,
 ) -> list[list[Item]]:
     """Split a run of photos (one day, capture order, no user groups) into groups."""
     segments: list[list[Item]] = []
@@ -182,16 +198,16 @@ def _segment(
         prev, anchor = current[-1], current[0]
         assert prev.capture_time is not None and it.capture_time is not None
         dt = _seconds(prev.capture_time, it.capture_time)
-        joins = dt <= BURST_GAP  # rule 3 (time only)
+        joins = dt <= t.burst_gap  # rule 3 (time only)
         if refined:
             a, b, first = (descriptors.get(prev.base_key), descriptors.get(it.base_key),
                            descriptors.get(anchor.base_key))
             if a is not None and b is not None and first is not None:  # rule 4
                 s = similarity(a, b)
                 joins = (
-                    dt <= HARD_GAP
-                    and similarity(b, first) >= S_ANCHOR
-                    and ((dt <= BURST_GAP and s >= S_BURST) or s >= S_NEAR)
+                    dt <= t.hard_gap
+                    and similarity(b, first) >= t.s_anchor
+                    and ((dt <= t.burst_gap and s >= t.s_burst) or s >= t.s_near)
                 )
         if joins:
             current.append(it)
@@ -209,6 +225,7 @@ def suggest(
     keep: Grouping | None = None,
     folder: str = "",
     new_id: Callable[[], str] = _new_id,
+    thresholds: Thresholds = DEFAULT_THRESHOLDS,
 ) -> Grouping:
     """Suggest a grouping of ``items``.
 
@@ -254,11 +271,11 @@ def suggest(
         run: list[Item] = []
         for it in day_items:
             if it.base_key in in_user:  # a user group is a hard boundary
-                segments.extend(_segment(run, descriptors, refined))
+                segments.extend(_segment(run, descriptors, refined, thresholds))
                 run = []
             else:
                 run.append(it)
-        segments.extend(_segment(run, descriptors, refined))
+        segments.extend(_segment(run, descriptors, refined, thresholds))
 
     groups: list[Group] = list(user_groups)
     for seg in segments:

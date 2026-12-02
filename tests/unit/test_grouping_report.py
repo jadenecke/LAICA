@@ -57,3 +57,20 @@ def test_cli(tmp_path: Path, capsys) -> None:  # noqa: ANN001
     assert main([str(folder), "--db", str(db)]) == 0
     assert "wrongly joined" in capsys.readouterr().out
     assert main([str(tmp_path / "nope"), "--db", str(tmp_path / "missing.sqlite3")]) == 2
+
+
+def test_sweep_scores_thresholds(tmp_path: Path, capsys) -> None:  # noqa: ANN001
+    from laica.core.grouping import DEFAULT_THRESHOLDS, Thresholds
+    from tests.tools.grouping_report import score
+
+    folder, db, expected = _catalog(tmp_path)
+    cat = read_catalog(db, folder)
+    current = score(cat, DEFAULT_THRESHOLDS)
+    pan_pieces = sum(1 for g in expected if g[0].startswith("pan"))
+    assert current.wrong == 1 and current.splits_needed == 1
+    assert current.merges_needed == pan_pieces - 1  # joining the pan pieces (the heron needs a split)
+    loose = score(cat, Thresholds(s_anchor=0.3))  # no anchor check to speak of: the pan stays together
+    assert loose.merges_needed < current.merges_needed
+    assert main([str(folder), "--db", str(db), "--sweep"]) == 0
+    out = capsys.readouterr().out
+    assert "THRESHOLD SWEEP" in out and "← current" in out and "NEIGHBOURING PHOTOS" in out
