@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core.models import THUMBNAIL_MAX, THUMBNAIL_MIN, THUMBNAIL_STEP, clamp_thumbnail_size
+from laica.ui.gallery_delegate import CELL_PAD as CELL_PAD_X
 from laica.ui.gallery_delegate import GalleryDelegate
 from laica.ui.gallery_model import GalleryFilterProxy, GroupInfo, GroupRole, KeyRole
 from laica.ui.group_name_edit import GroupNameEdit
@@ -70,7 +71,7 @@ ITEM_MIME = "application/x-laica-items"
 GROUP_MIME = "application/x-laica-group"  # a whole group dragged by its name: merge on drop
 BOUNDARY = 0.25  # outer quarter of a cell at a group boundary: "new group here"
 AUTOSCROLL_MARGIN = 28
-HEADER_H = 34  # group gallery: header line above each group
+HEADER_H = 40  # group gallery: header line above each group
 GROUP_HGAP = 20  # gallery with bands: extra horizontal space at a group boundary
 GROUP_GAP = 10  # group gallery: space between one group's last row and the next header
 
@@ -361,7 +362,11 @@ class GalleryList(QListView):
                 break
             rect = h.rect.translated(dx, dy)
             title, detail = self.header_text(h.group_id)
-            buttons = self.delegate.paint_group_header(painter, rect, title, detail, self.header_buttons())
+            first = self.model().index(h.first_row, 0)
+            key = str(first.data(KeyRole))
+            text_left = self.visualRect(first).left() + self.delegate.image_lefts.get(key, CELL_PAD_X)
+            buttons = self.delegate.paint_group_header(painter, rect, title, detail, self.header_buttons(),
+                                                       text_left)
             self._button_rects.extend((r, h.group_id, action) for r, action in buttons)
         painter.end()
 
@@ -399,9 +404,10 @@ class GalleryList(QListView):
             # is repainted then).
             image_tops = [self.visualRect(model.index(k, 0)).top() + self.delegate.image_offsets[key]
                           for k, key in zip(run, keys, strict=True) if key in self.delegate.image_offsets]
+            image_left = first_rect.left() + self.delegate.image_lefts.get(keys[0], CELL_PAD_X)
             self.delegate.paint_band_title(painter, QRect(left, top, right - left, first_rect.height()),
                                            min(image_tops) if image_tops else None, info,
-                                           prev if isinstance(prev, GroupInfo) else None, keys[0])
+                                           prev if isinstance(prev, GroupInfo) else None, keys[0], image_left)
             i += len(run)
         painter.end()
 

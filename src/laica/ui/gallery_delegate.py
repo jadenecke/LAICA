@@ -20,7 +20,7 @@ CELL_PAD = 6
 CAPTION_MIN_SIZE = 160
 BAND_RADIUS = 7
 BAND_GAP = 3  # px kept free at a group's ends, so neighbouring groups read as separate
-TITLE_H = 22  # extra height per cell for the group's name above the photos (gallery with bands)
+TITLE_H = 27  # extra height per cell for the group's name above the photos (gallery with bands)
 
 PAIR_LABELS = {PairType.JPEG_RAW: "RAW+JPG", PairType.RAW_ONLY: "RAW", PairType.JPEG_ONLY: "JPG"}
 
@@ -45,6 +45,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self.band_titles = False  # gallery with bands: a title strip above the thumbnails
         self.current_group: str | None = None  # group of the selected photo (highlighted band)
         self.image_offsets: dict[str, int] = {}  # photo's top within its cell (names sit above it)
+        self.image_lefts: dict[str, int] = {}  # photo's left edge within its cell (names start there)
         self.box_ratio = 1.0  # thumbnail box height / width: < 1 for shoots of landscape photos
 
     # -- geometry ------------------------------------------------------------------------
@@ -146,6 +147,7 @@ class GalleryDelegate(QStyledItemDelegate):
             self._paint_placeholder(painter, box, it)
 
         self.image_offsets[it.base_key] = image_rect.top() - option.rect.top()  # type: ignore[attr-defined]
+        self.image_lefts[it.base_key] = image_rect.left() - option.rect.left()  # type: ignore[attr-defined]
         self._paint_pair_badge(painter, image_rect, it)
         self.paint_mark(painter, image_rect, it)
         self.paint_rating(painter, image_rect, it)
@@ -288,7 +290,7 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.restore()
 
     def paint_band_title(self, painter: QPainter, run: QRect, image_top: int | None, g: GroupInfo,
-                         prev: GroupInfo | None, key: str) -> None:
+                         prev: GroupInfo | None, key: str, image_left: int | None = None) -> None:
         """The group's name across ``run`` (its photos in one row), just above the tallest photo."""
         title = self.title_text(g, prev)
         if not title:
@@ -298,9 +300,10 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.setFont(theme.resized_font(painter.font(), 2, bold=current))
         fm = painter.fontMetrics()
         h = fm.height()
-        y = (image_top if image_top is not None else run.top() + CELL_PAD + TITLE_H) - h - 3
-        y = max(run.top() + 2, y)
-        r = QRect(run.left() + BAND_GAP + 8, y, run.width() - 2 * BAND_GAP - 16, h)
+        y = (image_top if image_top is not None else run.top() + CELL_PAD + TITLE_H) - h - 6
+        y = max(run.top() + 3, y)
+        left = image_left if image_left is not None else run.left() + BAND_GAP + 8  # flush with the photo
+        r = QRect(left, y, max(20, run.right() - BAND_GAP - 8 - left), h)
         self.title_rects[g.group_id] = QRect(r)
         painter.setPen(QColor(theme.TEXT if current else theme.TEXT_DIM))
         shown = fm.elidedText(title, Qt.TextElideMode.ElideRight, r.width())
@@ -310,7 +313,7 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.restore()
 
     def paint_group_header(self, painter: QPainter, rect: QRect, title: str, detail: str,
-                           buttons: list[tuple[str, str]]) -> list[tuple[QRect, str]]:
+                           buttons: list[tuple[str, str]], text_left: int | None = None) -> list[tuple[QRect, str]]:
         """Group gallery header: name, counts, and buttons on the right (returns button rects)."""
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -319,11 +322,11 @@ class GalleryDelegate(QStyledItemDelegate):
         path.addRoundedRect(line, 6, 6)
         painter.fillPath(path, QColor(theme.GROUP_TINT_B))
         base = painter.font()
-        font = theme.resized_font(base, 0.5, bold=True)
+        font = theme.resized_font(base, 2, bold=True)
         small = theme.resized_font(base, -1.5)
         painter.setFont(font)
         fm = painter.fontMetrics()
-        x = int(line.left()) + 10
+        x = text_left if text_left is not None else int(line.left()) + 10  # flush with the first photo
         result: list[tuple[QRect, str]] = []
         # Buttons first (right to left), so the text gets what is left.
         painter.setFont(small)
