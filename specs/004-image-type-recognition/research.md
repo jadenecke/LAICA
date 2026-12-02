@@ -22,6 +22,28 @@ Nikon, Sony, Olympus/OM System, Panasonic and EXIF (exiftool.org/TagNames, read 
 - A multiple exposure's result is a separate JPG under the next file number; its sources carry
   no marking.
 
+### testdata/mixed (224 photos, 2026-12-03)
+
+| Files | Markings | Meaning |
+|-------|----------|---------|
+| 0363–0366 | nothing | 4 single photos |
+| 0367–0369 | PictureMode 0x30, CompositeImageMode 128, 3 frames | 3 in-camera HDRs (one file each) |
+| 0370–0383 | AutoBracketing 1, seq 1–14, DriveMode 1 (CL) | CL burst → plain |
+| 0384–0399 | AutoBracketing **2**, seq 1–16, DriveMode 2 (CH) | CH burst → plain |
+| 0400–0408 | AutoBracketing 1, seq 1–9, single drive, bias 0, +4…+1, −1…−4 EV | AE bracket (base first) |
+| 0409–0420 | … ISO 2500 / 5000 / 1250, seq restarts every 3 | 4 ISO brackets |
+| 0421–0438 | … FilmMode 0x000 / 0x200 / 0x120 | 6 film-simulation brackets |
+| 0439–0447 | … WhiteBalanceBracketing 767 | 3 WB brackets |
+| 0448–0450 | … DynamicRangeSetting 0, AutoDynamicRange (0x140B) 100 / 200 / 400 | DR bracket |
+| 0451–0553 | … nothing else changes; seq runs of 25, 26, 30, 11, 11; gaps ≤ 4 s | 5 focus brackets |
+| 0554–0584 | AutoBracketing 1, seq 1–31, DriveMode 1 (CL), portrait | **hand-held panorama shot as a CL burst** |
+| 0585–0586 | PictureMode 0x16, CompositeImageMode 32, 20 / 38 frames, 120°, direction 4 | 2 in-camera panoramas (JPG only) |
+
+Consequences: Fujifilm records no focus-bracket tag (kind by elimination); DR steps are in
+0x140B; a panorama can be a burst, so continuous drive excludes brackets but not panoramas; the
+pan advances by small steps, so the panorama rule needs a total-span criterion instead of a
+large minimum step.
+
 ## T1 — Reading maker notes: own reader, not exifread's decoding
 
 - **Decision**: A small, pure-Python maker-note reader (`core/makernotes.py`) walks the EXIF TIFF
@@ -102,11 +124,13 @@ Nikon, Sony, Olympus/OM System, Panasonic and EXIF (exiftool.org/TagNames, read 
 ## T6 — Hand-held panoramas from image content (clarification Q2)
 
 - **Decision**: For candidate runs (same body, same focal length, exposure within ±1/3 EV, gaps
-  ≤ 30 s, 3+ frames, not a bracket), the decode pool measures the shift between neighbouring
-  frames with **phase correlation** of their cached thumbnails (256 px greyscale, Hann window,
-  NumPy FFT): a panorama step is a translation of 15–75 % of the frame along one axis with a clear
-  correlation peak, in a consistent direction along the run; at most a small shift on the other
-  axis. A run of ≥ 3 such steps is suggested as a panorama (origin SUGGESTED). Computed at
+  ≤ 30 s, 3+ frames, not in a camera bracket; continuous drive allowed — mixed 0554–0584 is a
+  panorama shot as a CL burst), the decode pool measures the shift between neighbouring frames
+  with **phase correlation** of their cached thumbnails (256 px greyscale, Hann window, NumPy
+  FFT): each step is a translation of at most 75 % of the frame along one axis with a clear
+  correlation peak and little shift across it. A run whose steps go the same way and add up to
+  more than a frame width (contract stack-rules.md `PANO_*`) is suggested as a panorama (origin
+  SUGGESTED); bursts and focus brackets of a static scene add up to almost nothing. Computed at
   `Priority.ANALYSIS` after the descriptors, cached per pair (signature of both files).
 - **Rationale**: Deterministic, CPU-only (~1 ms per pair), local (Principle I); robust to the
   exposure changes of a pan; uses thumbnails already on disk.

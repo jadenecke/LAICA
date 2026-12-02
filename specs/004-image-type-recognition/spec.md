@@ -236,6 +236,13 @@ together.
 - **Continuous burst with bracketing flag**: Fujifilm sets the bracketing flag and a sequence
   number in continuous high and low drive; such frames (no stepping of any setting) are a burst
   of individual photos, never a bracket — the user's "regular" samples are such a burst (CH).
+- **Hand-held panorama shot as a burst**: a panorama may be shot in continuous drive while
+  turning (the user's "mixed" sample DSCF0554–0584, 31 frames in CL, portrait). Its frames are
+  plain photos individually, but the run is still suggested as a panorama stack because its
+  content shifts consistently; a burst of a static scene never is.
+- **Brackets the camera marks without saying which kind** (Fujifilm focus bracket: only the
+  bracketing flag and sequence number, nothing stepping): the kind is taken from what changes
+  between the frames; a bracket in which nothing recorded changes is a focus bracket.
 - **Mixed cameras / clock offsets**: stacks never combine frames from different camera bodies.
 - **Unknown maker notes or a new camera model**: no crash; the photo falls back to the standard
   EXIF composite field or to plain.
@@ -348,9 +355,12 @@ together.
 
 ### Measurable Outcomes
 
-- **SC-001**: On the user's sample folders (HDR, merge, regular) every photo gets the expected
-  type: both HDRs "HDR · 3 frames", the multi-exposure JPG "multiple exposure · 4 frames" stacked
-  with its four sources, the burst photos plain — 100 % correct.
+- **SC-001**: On the user's sample folders (HDR, merge, regular, mixed) every photo gets the
+  expected type and stack — 100 % correct: both HDRs "HDR · 3 frames", the multi-exposure JPG
+  "multiple exposure · 4 frames" stacked with its four sources, the burst photos plain, and in
+  "mixed" every entry of its reference list (quickstart.md: 21 stacks with 185 frames, 39 single
+  photos) — singles, in-camera HDRs and panoramas, CL / CH bursts, the AE, ISO, film-simulation,
+  white-balance, dynamic-range and five focus brackets, and the hand-held panorama.
 - **SC-002**: On generated test files that carry the documented markings of Canon, Nikon, Sony,
   OM System and Panasonic (bracket, HDR, panorama, focus stacking, multiple exposure), 100 % of
   photos get the right type and stack. Real files of these makers are not part of acceptance.
@@ -368,8 +378,9 @@ together.
 - The user's "regular" sample photos (bracketing flag on, sequence numbers 1 and 2, drive mode
   continuous high, identical settings) come from a continuous burst (confirmed) and are plain
   photos.
-- More Fujifilm sample files (exposure, focus and ISO brackets; a hand-held panorama) are needed
-  to test detection (constitution) and will be added by the user. Other makers are covered by
+- The user's "mixed" folder (224 photos, X-T5) contains every in-camera bracketing mode, in-camera
+  HDRs and panoramas, CL / CH bursts and one hand-held panorama; it is the Fujifilm reference set
+  for detection and threshold calibration (not committed). Other makers are covered by
   generated test files with their documented markings only (clarified); how well LAICA works on
   their real files is not verified in this feature.
 - Recognising specific subjects or scene content ("image recognition") is a later feature; this

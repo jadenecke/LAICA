@@ -26,6 +26,9 @@ metadata pass, cached while the item's files are unchanged.
 | `composite` | `NONE \| HDR \| MULTI \| PIXEL_SHIFT \| FOCUS_STACK \| LOW_LIGHT \| PANORAMA \| GENERAL` | In-camera result marking |
 | `composite_frames` | `int \| None` | Frames used (Fujifilm 0x1151, EXIF 0xA461, Panasonic MergedImages, …) |
 | `composite_mode` | `str \| None` | e.g. "light" (Fujifilm multiple exposure), "HDR 2 EV" |
+| `film_mode` | `int \| None` | Film simulation / picture style (Fujifilm 0x1401); stepping → film bracket |
+| `wb_bracket` | `int \| None` | White-balance bracket setting (Fujifilm 0x1102); present → WB bracket |
+| `dynamic_range` | `int \| None` | Dynamic range % (Fujifilm 0x140B: 100 / 200 / 400); stepping → DR bracket |
 | `evidence` | `tuple[str, ...]` | Human-readable markings used, e.g. "Fujifilm CompositeImageMode = HDR (3 frames)" |
 | `signature`, `reader_version` | `str`, `int` | Invalidate on file change or reader update |
 

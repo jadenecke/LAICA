@@ -5,8 +5,29 @@
 ## Prerequisites
 
 - `.venv` set up (`.venv/bin/pip install -e ".[dev]"`).
-- Optional: the user's samples in `testdata/` (HDR, merge, regular; not committed). More samples
-  wanted: exposure bracket, focus bracket, ISO / film-simulation bracket, hand-held panorama.
+- Optional: the user's samples in `testdata/` (HDR, merge, regular, mixed; not committed).
+
+## Reference list: testdata/mixed (X-T5, 224 photos)
+
+Expected result after opening the folder (SC-001; `tests/integration/test_user_samples.py`
+checks exactly this). "Single" = not in a stack.
+
+| Files | Expected |
+|-------|----------|
+| DSCF0363–0366 | 4 single plain photos |
+| DSCF0367, 0368, 0369 | 3 single photos, type HDR · 3 frames (no stack) |
+| DSCF0370–0383 | 14 single plain photos (CL burst) |
+| DSCF0384–0399 | 16 single plain photos (CH burst) |
+| DSCF0400–0408 | 1 exposure bracket (CAMERA), 9 frames, cover DSCF0400 |
+| DSCF0409–0420 | 4 ISO brackets (CAMERA) of 3 frames, covers 0409, 0412, 0415, 0418 (median ISO) |
+| DSCF0421–0438 | 6 film-simulation brackets (CAMERA) of 3 frames, middle-frame covers |
+| DSCF0439–0447 | 3 white-balance brackets (CAMERA) of 3 frames |
+| DSCF0448–0450 | 1 dynamic-range bracket (CAMERA), 3 frames |
+| DSCF0451–0475, 0476–0501, 0502–0531, 0532–0542, 0543–0553 | 5 focus brackets (CAMERA) of 25, 26, 30, 11, 11 frames |
+| DSCF0554–0584 | 1 panorama (SUGGESTED), 31 frames, shooting order |
+| DSCF0585, 0586 | 2 single photos, type Panorama · 20 / 38 frames (in-camera, JPG only) |
+
+Totals: 21 stacks with 185 frames, 39 single photos.
 
 ## Automated checks
 
@@ -31,8 +52,8 @@ Expected: all green; the shortcut contract test matches
 | Q5 | Press E on the stack, X on one frame, E again | Frames appear in place; one rejected; closed tile shows 4 kept · 1 rejected |
 | Q6 | Inside the stack select a RAF, Shift+E | It becomes the cover; undoable |
 | Q7 | Select two plain photos, T; then Shift+U | A user stack forms; dissolving it restores two photos |
-| Q8 | Open a folder with a hand-held panorama | One suggested "PANO" stack in shooting order; Shift+K confirms, Shift+U dissolves and it is not suggested again on reopen |
-| Q9 | Open a folder with an unmarked 3-frame ±1 EV bracket | Suggested exposure bracket, cover = 0 EV frame |
+| Q8 | Open `testdata/mixed`, find DSCF0554–0584 | One suggested "PANO" stack in shooting order; Shift+K confirms, Shift+U dissolves and it is not suggested again on reopen |
+| Q9 | In `testdata/mixed` check the list above | Every row as expected; the AE bracket's cover is DSCF0400 (0 EV, shot first) |
 | Q10 | Mod+5 / Mod+6 / Mod+7 / Mod+8, Escape | Only composites / brackets / panoramas / plain photos; Escape clears |
 | Q11 | Group gallery (G) on a group with a stack, press C | The stack is one candidate; X on it rejects all its frames |
 | Q12 | Export a folder with a kept bracket | `<group>/Exposure bracket HH-MM-SS/` holds all its kept frames; overview lists the sub-folder |

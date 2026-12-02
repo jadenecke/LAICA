@@ -19,13 +19,18 @@ Every row is covered by a generated test file (research T12).
 |-----|-------|------------------|----------|
 | 0x1150 CompositeImageMode | 128 | HDR result; frames = 0x1151 | ✅ HDR samples |
 | 0x1150 | 1024 | Multiple exposure result; frames = 0x1151; mode = 0x1037 (1 additive, 2 average, 3 light, 4 dark) | ✅ merge sample |
-| 0x1150 | 32 | Panorama result; 0x1154 direction (1 right, 2 left, 3 up, 4 down), 0x1153 angle | |
+| 0x1150 | 32 | Panorama result; frames = 0x1151; 0x1154 direction (1 right, 2 left, 3 up, 4 down), 0x1153 angle | ✅ mixed 0585/0586 (PictureMode 0x16, 20 / 38 frames, 120°) |
 | 0x1150 | 2 / 1 | Pro Focus / Pro Low-light result (focus stack / low-light stack) | |
 | 0x1031 PictureMode | 0x30 / 0x16 / 0x18 / 0x19 | HDR / Panorama / Pro Low-light / Pro Focus (when 0x1150 is absent) | ✅ 0x30 |
 | 0x1100 AutoBracketing | 6 | Pixel shift frame; 0x1105 PixelShiftShots | |
-| 0x1100 | 1 or 2 with 0x1103 DriveMode = 1 / 2 | Continuous low / high burst → plain | ✅ CH samples |
-| 0x1100 | 1 with DriveMode = 0 | Bracket frame; position 0x1101; kind from 0x1102 (WB) or from the stepping setting (AE / ISO / focus) | |
-| 0x1102 WhiteBalanceBracketing | ≠ 0 | WB bracket | |
+| 0x1100 | 1 or 2 with 0x1103 DriveMode (low byte) = 1 / 2 | Continuous low / high burst → plain (0x1100 = 2 seen with CH) | ✅ regular, mixed 0370–0399, 0554–0584 |
+| 0x1100 | 1 with DriveMode = 0 | Bracket frame; position 0x1101 (restarts at 1 per bracket); kind by the first matching row below | ✅ mixed 0400–0553 |
+| ↳ exposure time / aperture / exposure bias step | AE bracket | | ✅ 0400–0408 (9 frames, ±4 EV) |
+| ↳ ISO steps | ISO bracket | | ✅ 0409–0420 |
+| ↳ 0x1401 FilmMode differs | Film simulation bracket | | ✅ 0421–0438 |
+| ↳ 0x1102 WhiteBalanceBracketing present (≠ 0) | WB bracket (value = step setting) | | ✅ 0439–0447 (767) |
+| ↳ 0x140B AutoDynamicRange steps (100 / 200 / 400; 0x1402 = 0) | Dynamic range bracket | | ✅ 0448–0450 |
+| ↳ nothing recorded changes | Focus bracket (Fujifilm records no focus-bracket tag) | | ✅ 0451–0553 (25, 26, 30, 11, 11 frames) |
 | 0x1032 ExposureCount | > 1 | Result of several exposures (with 0x1150) | ✅ 4 |
 
 ## EXIF (any maker)
