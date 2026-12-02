@@ -393,11 +393,11 @@ def boundary_stats(cats: list[Catalog], out: list[str]) -> None:
 
 SWEEP = [
     Thresholds(burst_gap=bg, hard_gap=hg, s_burst=sb, s_near=sn, s_anchor=sa)
-    for bg in (2.0, 5.0)
-    for hg in (120.0, 300.0)
-    for sb in (0.70, 0.0)
-    for sn in (0.85, 0.75, 0.65, 0.55, 0.45)
-    for sa in (0.70, 0.60, 0.50, 0.40, 0.30)
+    for bg in (2.0, 5.0, 10.0, 15.0, 20.0, 30.0)  # "taken close together": the time window
+    for hg in (60.0, 120.0, 300.0)
+    for sb in (0.70, 0.50, 0.40, 0.0)  # similarity needed inside the time window (0: time alone)
+    for sn in (0.85, 0.75, 0.65, 0.55)  # similarity needed beyond it
+    for sa in (0.70, 0.50, 0.30, 0.0)  # similarity to the group's first photo (0: no anchor)
 ]
 
 
@@ -411,13 +411,14 @@ def sweep(cats: list[Catalog], out: list[str], top: int = 15) -> list[tuple[Thre
     current = next(sc for t, sc in rows if t == DEFAULT_THRESHOLDS)
     good = sorted((r for r in rows if r[1].wrong_pct <= 2.0), key=lambda r: (r[1].edits, r[1].wrong))
     near = sorted((r for r in rows if 2.0 < r[1].wrong_pct <= 5.0), key=lambda r: (r[1].edits, r[1].wrong))
+    fewest = min(rows, key=lambda r: (r[1].edits, r[1].wrong))
 
     def line(t: Thresholds, sc: Score, mark: str = " ") -> str:
         return (f" {mark}{t.burst_gap:5.0f} {t.hard_gap:6.0f}  {t.s_burst:4.2f}  {t.s_near:4.2f}  {t.s_anchor:4.2f} "
                 f"| {sc.wrong_pct:5.1f} % {sc.ok_pct:6.1f} % {sc.groups:5d}/{sc.series:<4d} "
-                f"{sc.merges_needed:6d} {sc.splits_needed:6d}")
+                f"{sc.merges_needed:6d} {sc.splits_needed:6d}  ({sc.edits})")
 
-    header = ("  burst  hard  s_bst s_near s_anch | wrong   kept/rep groups/series merges splits")
+    header = ("  burst  hard  s_bst s_near s_anch | wrong   kept/rep groups/series merges splits  (edits)")
     out += ["", f"THRESHOLD SWEEP over {len(cats)} shoot(s), {len(SWEEP)} settings "
                  "(merges / splits: corrections you would still make)", header,
             line(DEFAULT_THRESHOLDS, current, "*") + "   ← current"]
@@ -426,6 +427,8 @@ def sweep(cats: list[Catalog], out: list[str], top: int = 15) -> list[tuple[Thre
     if near:
         out.append("  for comparison, wrong joins 2–5 %:")
         out += [line(t, sc) for t, sc in near[:5]]
+    out.append("  fewest corrections of all (any wrong-join rate):")
+    out.append(line(*fewest))
     return rows
 
 
