@@ -40,6 +40,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self.drop_line: tuple[int, int] | None = None
         # Where each shown name pill was painted (viewport coordinates): double-click renames.
         self.pill_rects: dict[str, QRectF] = {}
+        self.title_rects: dict[str, QRect] = {}  # group id → where its name runs (inline renaming)
         self.group_rows = False  # group gallery: headers instead of bands and pills
         self.band_titles = False  # gallery with bands: a title strip above the thumbnails
         self.current_group: str | None = None  # group of the selected photo (highlighted band)
@@ -299,6 +300,7 @@ class GalleryDelegate(QStyledItemDelegate):
         y = (image_top if image_top is not None else run.top() + CELL_PAD + TITLE_H) - h - 3
         y = max(run.top() + 2, y)
         r = QRect(run.left() + BAND_GAP + 8, y, run.width() - 2 * BAND_GAP - 16, h)
+        self.title_rects[g.group_id] = QRect(r)
         painter.setPen(QColor(theme.TEXT if current else theme.TEXT_DIM))
         shown = fm.elidedText(title, Qt.TextElideMode.ElideRight, r.width())
         painter.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shown)

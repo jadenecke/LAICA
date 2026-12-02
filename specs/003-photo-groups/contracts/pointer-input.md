@@ -22,7 +22,7 @@ platform drag distance, so clicks and rubber-band selection keep working.
 
 | Gesture | Result |
 |---------|--------|
-| Double-click the name pill on a group's first photo | Rename (sidebar field focused) |
+| Double-click a group's name (band title, or group-gallery header) | Rename in place: a name field opens over the name |
 | Double-click elsewhere on a photo | Large view (new in feature 003; before, double-click did nothing in the gallery) |
 
 ## Comparison view

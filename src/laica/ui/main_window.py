@@ -261,8 +261,8 @@ class MainWindow(QMainWindow):
         # -- information sidebar (the status bar only carries short messages) ----------------
         self.sidebar = Sidebar(self.gallery.size_slider)
         self.sidebar.filter_clicked.connect(self.on_filter_chip)
-        self.sidebar.group_name.committed.connect(self.finish_rename)
-        self.sidebar.group_name.cancelled.connect(self.focus_main_view)
+        self.gallery.list.rename_committed.connect(self.finish_rename)
+        self.gallery.list.rename_cancelled.connect(self.focus_main_view)
         self._renaming: str | None = None  # id of the group whose name is being edited
         body.addWidget(self.sidebar)
         self.stack.currentChanged.connect(lambda _page: self.update_sidebar_view())
@@ -1285,14 +1285,18 @@ class MainWindow(QMainWindow):
         g = self.current_group()
         if g is None:
             return
-        if self.sidebar.isHidden():
-            self.set_sidebar_visible(True)
-        self.update_photo_info()
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.close_loupe()  # the name is edited where it is shown: in the gallery
+        assert self.grouping is not None
+        rows = [r for r in (self.proxy.row_of(k) for k in g.members) if r is not None]
+        if not rows:
+            return
         self._renaming = g.id
-        self.sidebar.group_name.start()
+        if not self.gallery.list.start_rename(g.id, self.grouping.display_name(g), min(rows)):
+            self._renaming = None
 
-    def finish_rename(self, text: str) -> None:
-        gid = self._renaming or self.sidebar.group_name.editing_group or self.sidebar.group_name.group_id
+    def finish_rename(self, group_id: str, text: str) -> None:
+        gid = group_id or self._renaming
         self._renaming = None
         g = self.grouping.by_id(gid) if self.grouping is not None and gid else None
         if g is not None and not self.store.read_only and self.grouping is not None:
@@ -2175,8 +2179,6 @@ class MainWindow(QMainWindow):
         kept = sum(1 for m in items if m is not None and m.mark is Mark.KEEP)
         rejected = sum(1 for m in items if m is not None and m.mark is Mark.REJECT)
         position = f"Photo {g.members.index(it.base_key) + 1} of {len(g.members)}"
-        if self._renaming is None:
-            self.sidebar.group_name.group_id = g.id
         self.sidebar.set_group(self.grouping.display_name(g), position, f"✓ {kept} kept  ·  ✕ {rejected} rejected")
 
     def _request_selected_exposure(self) -> None:

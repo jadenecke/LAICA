@@ -81,6 +81,9 @@ Terms used in this spec:
   another group merges them, while dragging photos still moves single photos; a renamed group
   name is kept when the name field is left in any way (click elsewhere, Tab, …), not only with
   Enter; Esc still cancels.
+- Follow-up (2026-12-02): the group name is edited in the gallery itself, in a field over the
+  group's name (band title or group-gallery header), not in the sidebar; the sidebar only shows
+  the name.
 
 ## User Scenarios & Testing *(mandatory)*
 

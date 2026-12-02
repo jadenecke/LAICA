@@ -10,13 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFocusEvent, QKeyEvent, QResizeEvent
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -74,76 +73,6 @@ class ElidedLabel(QLabel):
         shown = self.fontMetrics().elidedText(self._full, self._mode, max(20, self.width()))
         self.setText(shown)
         self.setToolTip(self._full if shown != self._full else "")
-
-
-class GroupNameEdit(QLineEdit):
-    """The current group's name, editable in place (feature 003 US5, FR-035).
-
-    It takes focus only by F2, a click, or a double-click on the gallery's name pill (never by
-    Tab), so culling keys keep working. Enter, or leaving the field in any other way (a click
-    elsewhere, Tab, a window switch), emits ``committed`` once if the text changed (empty text:
-    back to the suggested name); Esc restores the name and emits ``cancelled``.
-    """
-
-    committed = Signal(str)
-    cancelled = Signal()
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setObjectName("groupName")
-        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setFrame(False)
-        self.setToolTip("Group name — F2 or click to rename, Enter saves, Esc cancels")
-        self._full = ""
-        self.group_id: str | None = None  # the group being shown
-        self.editing_group: str | None = None  # the group whose name is being edited
-        self._closing = False
-
-    def full_text(self) -> str:
-        return self._full
-
-    def set_full_text(self, text: str) -> None:
-        self._full = text
-        if not self.hasFocus():
-            self.setText(text)
-            self.setCursorPosition(0)
-
-    def start(self) -> None:
-        self.setFocus(Qt.FocusReason.OtherFocusReason)
-        self.selectAll()
-
-    def focusInEvent(self, event: QFocusEvent) -> None:  # noqa: N802
-        super().focusInEvent(event)
-        self.editing_group = self.group_id
-        self._closing = False
-
-    def _commit(self) -> None:
-        if self._closing:
-            return
-        self._closing = True
-        text = self.text().strip()
-        if text != self._full.strip():
-            self.committed.emit(text)
-        else:
-            self.cancelled.emit()
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self._commit()
-            self.clearFocus()
-            return
-        if event.key() == Qt.Key.Key_Escape:
-            self._closing = True
-            self.setText(self._full)
-            self.clearFocus()
-            self.cancelled.emit()
-            return
-        super().keyPressEvent(event)
-
-    def focusOutEvent(self, event: QFocusEvent) -> None:  # noqa: N802
-        super().focusOutEvent(event)
-        self._commit()  # leaving the field keeps the new name (nothing if Enter/Esc already did)
-        self.setCursorPosition(0)
 
 
 def _heading(text: str) -> QLabel:
@@ -253,7 +182,9 @@ class Sidebar(QScrollArea):
         lay.addWidget(_rule())
         lay.addSpacing(6)
         lay.addWidget(_heading("Group"))
-        self.group_name = GroupNameEdit()
+        self.group_name = ElidedLabel("—")
+        self.group_name.setObjectName("sidebarTitle")
+        self.group_name.setToolTip("F2 or a double-click on the group's name in the gallery renames it")
         self.group_position = QLabel("")
         self.group_counts = QLabel("")
         self.group_counts.setObjectName("dim")
@@ -340,7 +271,6 @@ class Sidebar(QScrollArea):
     def set_group(self, name: str | None, position: str = "", counts: str = "", note: str = "") -> None:
         """The current photo's group (``name`` None: no group shown, ``note`` says why)."""
         self.group_name.set_full_text(name or "—")
-        self.group_name.setEnabled(name is not None)
         self.group_position.setText(position)
         self.group_position.setVisible(bool(position))
         self.group_counts.setText(counts)

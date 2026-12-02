@@ -274,18 +274,19 @@ def test_read_only_catalog_blocks_edits(qtbot, grouped: MainWindow) -> None:  # 
 
 
 def _type(qtbot, window: MainWindow, text: str) -> None:  # noqa: ANN001
-    edit = window.sidebar.group_name
+    edit = window.gallery.list.name_editor
     for ch in text:
         qtbot.keyClick(edit, ch)
 
 
-def test_f2_renames_in_the_sidebar(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+def test_f2_renames_in_the_gallery(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
     select_key(grouped, "a_0001")
-    press(qtbot, grouped, Qt.Key.Key_I)  # hide the sidebar: F2 shows it again
-    assert grouped.sidebar.isHidden()
+    press(qtbot, grouped, Qt.Key.Key_I)  # the sidebar is not needed for renaming
     press(qtbot, grouped, Qt.Key.Key_F2)
-    edit = grouped.sidebar.group_name
-    assert not grouped.sidebar.isHidden() and edit.hasFocus()
+    edit = grouped.gallery.list.name_editor
+    assert grouped.sidebar.isHidden() and edit.isVisible() and edit.hasFocus()
+    title = grouped.gallery.delegate.title_rects[grouped.grouping.group_of("a_0001").id]
+    assert edit.geometry().intersects(title)  # right over the group's name
     edit.selectAll()
     _type(qtbot, grouped, "Heron x")  # "x" is typed, not "reject"
     qtbot.keyClick(edit, Qt.Key.Key_Return)
@@ -300,7 +301,7 @@ def test_f2_renames_in_the_sidebar(qtbot, grouped: MainWindow) -> None:  # noqa:
 def test_escape_cancels_and_empty_restores_the_suggestion(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
     select_key(grouped, "b_0000")
     press(qtbot, grouped, Qt.Key.Key_F2)
-    edit = grouped.sidebar.group_name
+    edit = grouped.gallery.list.name_editor
     edit.selectAll()
     _type(qtbot, grouped, "Nope")
     qtbot.keyClick(edit, Qt.Key.Key_Escape)
@@ -322,9 +323,9 @@ def test_names_persist_and_follow_merges(qtbot, window: MainWindow, tmp_path: Pa
     open_grouped(qtbot, window, folder)
     select_key(window, "b_0002")
     press(qtbot, window, Qt.Key.Key_F2)
-    window.sidebar.group_name.selectAll()
+    window.gallery.list.name_editor.selectAll()
     _type(qtbot, window, "Person")
-    qtbot.keyClick(window.sidebar.group_name, Qt.Key.Key_Return)
+    qtbot.keyClick(window.gallery.list.name_editor, Qt.Key.Key_Return)
     select_key(window, "a_0000")
     press(qtbot, window, Qt.Key.Key_M)  # unnamed + named: the named one's name wins
     assert window.grouping.group_of("a_0000").name == "Person"
@@ -353,9 +354,9 @@ def test_double_click_on_the_pill_renames_elsewhere_opens(qtbot, grouped: MainWi
     pill = grouped.gallery.delegate.pill_rects["b_0000"]
     QTest.mouseDClick(lst.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                       pill.center().toPoint())
-    assert grouped.sidebar.group_name.hasFocus()
+    assert grouped.gallery.list.name_editor.hasFocus()
     assert grouped.gallery.list.current_key() == "b_0000"
-    qtbot.keyClick(grouped.sidebar.group_name, Qt.Key.Key_Escape)
+    qtbot.keyClick(grouped.gallery.list.name_editor, Qt.Key.Key_Escape)
     rect = lst.visualRect(grouped.proxy.index(grouped.proxy.row_of("b_0002"), 0))
     QTest.mouseDClick(lst.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, rect.center())
     assert grouped.stack.currentIndex() == LOUPE_PAGE and grouped.loupe.key == "b_0002"
@@ -402,7 +403,7 @@ def test_gap_at_group_boundaries_and_landscape_cells(qtbot, grouped: MainWindow)
 def test_rename_is_kept_when_leaving_the_field(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
     select_key(grouped, "a_0001")
     press(qtbot, grouped, Qt.Key.Key_F2)
-    edit = grouped.sidebar.group_name
+    edit = grouped.gallery.list.name_editor
     edit.selectAll()
     _type(qtbot, grouped, "Heron")
     grouped.gallery.list.setFocus()  # e.g. a click on the gallery

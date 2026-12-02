@@ -131,3 +131,25 @@ def test_key_hints_follow_the_situation(qtbot, grouped: MainWindow) -> None:  # 
     assert hints.isVisible()
     stack = grouped.stack
     assert hints.x() < 40 and hints.geometry().bottom() > stack.height() - 40  # bottom-left
+
+
+def test_rename_in_the_group_gallery_and_from_the_large_view(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    from laica.ui.main_window import GALLERY_PAGE
+
+    to_group_gallery(qtbot, grouped)
+    select_key(grouped, "b_0001")
+    press(qtbot, grouped, Qt.Key.Key_F2)
+    lst = grouped.gallery.list
+    header = next(h for h in lst.header_rects() if h.group_id == grouped.grouping.group_of("b_0001").id)
+    assert lst.name_editor.isVisible()
+    assert lst.name_editor.geometry().intersects(header.rect.translated(0, -lst.verticalOffset()))
+    qtbot.keyClick(lst.name_editor, Qt.Key.Key_Escape)
+    assert not lst.name_editor.isVisible()
+    grouped.open_loupe()
+    press(qtbot, grouped, Qt.Key.Key_F2)  # the large view has no title: back to the gallery
+    assert grouped.stack.currentIndex() == GALLERY_PAGE and lst.name_editor.hasFocus()
+    lst.name_editor.selectAll()
+    for ch in "Person":
+        qtbot.keyClick(lst.name_editor, ch)
+    qtbot.keyClick(lst.name_editor, Qt.Key.Key_Return)
+    assert grouped.grouping.group_of("b_0001").name == "Person"

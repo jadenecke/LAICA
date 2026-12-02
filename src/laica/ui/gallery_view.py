@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
 from laica.core.models import THUMBNAIL_MAX, THUMBNAIL_MIN, THUMBNAIL_STEP, clamp_thumbnail_size
 from laica.ui.gallery_delegate import GalleryDelegate
 from laica.ui.gallery_model import GalleryFilterProxy, GroupInfo, GroupRole, KeyRole
+from laica.ui.group_name_edit import GroupNameEdit
 
 WHEEL_STEP = 2 ** 0.25  # thumbnail size factor per Mod+wheel notch (as the large view's zoom)
 TRACKPAD_ZOOM_PX = 400.0
@@ -99,6 +100,8 @@ class GalleryList(QListView):
     group_drop_requested = Signal(list, object)  # item keys, DropTarget
     rename_requested = Signal(str)  # double-click on a group's name pill (feature 003 US5)
     group_merge_requested = Signal(str, str)  # (dragged group id, target group id)
+    rename_committed = Signal(str, str)  # (group id, new name; "" = back to the suggestion)
+    rename_cancelled = Signal()
     header_action = Signal(str, str)  # group gallery: (group id, "compare" | "reject_rest" | "reject_all")
     open_requested = Signal(str)  # double-click elsewhere on a photo: large view
 
@@ -111,6 +114,12 @@ class GalleryList(QListView):
         self.group_of_key: Callable[[str], str | None] = lambda _k: None
         self.drop_target: DropTarget | None = None
         self._group_press: tuple[str, QPoint] | None = None  # pressed on a group's name (drag merges)
+        # Renaming happens in place, over the group's name (US5).
+        self.name_editor = GroupNameEdit(self.viewport())
+        self.name_editor.setObjectName("groupNameInline")
+        self.name_editor.hide()
+        self.name_editor.committed.connect(self._on_name_committed)
+        self.name_editor.cancelled.connect(self._on_name_cancelled)
         # Group gallery (US7): one group per row block, with headers.
         self.group_rows = False
         self.group_flow = False  # gallery with bands: free layout with a gap at group boundaries
@@ -143,6 +152,7 @@ class GalleryList(QListView):
         self._visible_timer.setInterval(30)
         self._visible_timer.timeout.connect(self.visible_changed)
         self.verticalScrollBar().valueChanged.connect(lambda _v: self._visible_timer.start())
+        self.verticalScrollBar().valueChanged.connect(lambda _v: self._end_rename_on_scroll())
         self.apply_size()
 
     def apply_size(self) -> None:
@@ -464,6 +474,58 @@ class GalleryList(QListView):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self._group_press = None
         super().mouseReleaseEvent(event)
+
+    # -- renaming in place (US5) ---------------------------------------------------------------
+
+    def _name_rect(self, group_id: str) -> QRect | None:
+        if self.group_rows:
+            header = next((h for h in self._headers if h.group_id == group_id), None)
+            if header is None:
+                return None
+            r = header.rect.translated(-self.horizontalOffset(), -self.verticalOffset())
+            return QRect(r.left() + 12, r.top() + 5, max(220, r.width() // 2), r.height() - 10)
+        rect = self.delegate.title_rects.get(group_id)
+        if rect is None:
+            return None
+        return QRect(rect.left() - 4, rect.top() - 3, max(220, rect.width() + 8), rect.height() + 6)
+
+    def start_rename(self, group_id: str, name: str, first_row: int) -> bool:
+        """Open the name field over the group's name (scrolling to it first)."""
+        model = self.model()
+        if model is None or not 0 <= first_row < model.rowCount():
+            return False
+        self.scrollTo(model.index(first_row, 0), QAbstractItemView.ScrollHint.EnsureVisible)
+        self.delegate.title_rects.clear()
+        self.viewport().repaint()  # the name's place is known once painted
+        rect = self._name_rect(group_id)
+        if rect is None:
+            return False
+        ed = self.name_editor
+        ed.group_id = group_id
+        ed.set_full_text(name)
+        ed.setText(name)
+        ed.setGeometry(rect.intersected(self.viewport().rect().adjusted(2, 0, -2, 0)))
+        ed.show()
+        ed.raise_()
+        ed.start()
+        return True
+
+    @property
+    def renaming(self) -> bool:
+        return self.name_editor.isVisible()
+
+    def _on_name_committed(self, text: str) -> None:
+        gid = self.name_editor.editing_group or self.name_editor.group_id or ""
+        self.name_editor.hide()
+        self.rename_committed.emit(gid, text)
+
+    def _on_name_cancelled(self) -> None:
+        self.name_editor.hide()
+        self.rename_cancelled.emit()
+
+    def _end_rename_on_scroll(self) -> None:
+        if self.name_editor.isVisible() and self.name_editor.hasFocus():
+            self.setFocus()  # leaving the field keeps the new name
 
     # -- merging by dragging a group's name ---------------------------------------------------
 

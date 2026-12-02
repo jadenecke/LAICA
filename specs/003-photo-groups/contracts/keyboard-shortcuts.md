@@ -20,7 +20,7 @@ overview, E = export overview (new), R = restore banner, all = everywhere.
 | `group.split` | Split group before this photo | S | G | Current photo and the following members form a new group; nothing happens on a group's first photo (message) |
 | `group.move_next` | Move selected photos to next group | Alt+Right | G | Into the group after the current one; undoable |
 | `group.move_prev` | Move selected photos to previous group | Alt+Left | G | Into the group before the current one; undoable |
-| `group.rename` | Rename group… | F2 | G, L | Opens the sidebar's group name field (shows the sidebar if hidden); Enter saves, Esc cancels |
+| `group.rename` | Rename group… | F2 | G, L | Opens a name field over the group's name in the gallery (from the large view: back to the gallery first); Enter or leaving the field saves, Esc cancels |
 | `group.regroup` | Regroup folder automatically… | Mod+Shift+G | G | Confirmation, then discards all manual group changes and names; undoable |
 | `view.groups` | Group bands on / off | Shift+G | G, L | Bands and name pills in the gallery ↔ plain gallery; remembered |
 | `view.group_gallery` | Group gallery on / off | G | G, L | Gallery (fix groups) ↔ group gallery (a row per group: pick the best); remembered (US7) |
