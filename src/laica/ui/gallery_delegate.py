@@ -20,7 +20,7 @@ CELL_PAD = 6
 CAPTION_MIN_SIZE = 160
 BAND_RADIUS = 7
 BAND_GAP = 3  # px kept free at a group's ends, so neighbouring groups read as separate
-TITLE_H = 19  # extra height per cell for the group's name above the photos (gallery with bands)
+TITLE_H = 22  # extra height per cell for the group's name above the photos (gallery with bands)
 
 PAIR_LABELS = {PairType.JPEG_RAW: "RAW+JPG", PairType.RAW_ONLY: "RAW", PairType.JPEG_ONLY: "JPG"}
 
@@ -117,7 +117,8 @@ class GalleryDelegate(QStyledItemDelegate):
                 x = grid.left() + 1 if self.drop_line[1] < 0 else grid.right() - 2
                 painter.fillRect(QRect(x, grid.top() + 4, 3, grid.height() - 8), QColor(theme.ACCENT))
 
-        bg = QRectF(cell.adjusted(2, 2, -2, -2))
+        # The selection frame surrounds the photo and its caption, not the group's name above.
+        bg = QRectF(cell.adjusted(2, 2 + self.title_height(), -2, -2))
         if selected:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(theme.SURFACE_HI))
@@ -294,7 +295,7 @@ class GalleryDelegate(QStyledItemDelegate):
             return
         painter.save()
         current = g.group_id == self.current_group
-        painter.setFont(theme.resized_font(painter.font(), 0.5, bold=current))
+        painter.setFont(theme.resized_font(painter.font(), 2, bold=current))
         fm = painter.fontMetrics()
         h = fm.height()
         y = (image_top if image_top is not None else run.top() + CELL_PAD + TITLE_H) - h - 3

@@ -58,7 +58,7 @@ QLineEdit#groupName:focus {{ background: {SURFACE}; border-color: {ACCENT}; }}
 QLineEdit#groupName:hover {{ border-color: {BORDER}; }}
 QLineEdit#groupNameInline {{
     background: {SURFACE}; border: 1px solid {ACCENT}; border-radius: 4px; padding: 1px 4px;
-    font-size: 13px; font-weight: 600;
+    font-size: 15px; font-weight: 600;
 }}
 QPushButton#chip:hover {{ border-color: {ACCENT}; color: {TEXT}; }}
 QPushButton#chip:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: #0d0e10; }}
