@@ -45,9 +45,9 @@ def test_v1_catalog_is_upgraded_in_place(tmp_path: Path) -> None:
     assert not store.read_only
     assert store.stored_marks(folder) == {"a": (Mark.KEEP, 4), "b": (Mark.REJECT, 0)}
     store.close()
-    assert SCHEMA_VERSION == 2
+    assert SCHEMA_VERSION >= 2
     conn = sqlite3.connect(db)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     conn.close()
     assert {"photo_group", "group_member", "item_descriptor", "export_log"} <= _tables(db)
 
@@ -56,7 +56,7 @@ def test_newer_catalog_still_opens_read_only(tmp_path: Path) -> None:
     db = tmp_path / "s.sqlite3"
     SessionStore(db).close()
     conn = sqlite3.connect(db)
-    conn.execute("PRAGMA user_version = 3")
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
     conn.commit()
     conn.close()
     store = SessionStore(db)

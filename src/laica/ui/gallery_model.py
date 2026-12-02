@@ -2,6 +2,10 @@
 
 Feature 003: when grouping is shown, the items are in group order (groups by start time, members
 by capture time) and ``GroupRole`` describes each item's group for the delegate's bands.
+
+Feature 004 (research T7): the model keeps one row per item. ``TypeRole`` is the item's image
+type, ``StackRole`` its stack; the proxy hides the frames of a closed stack except its cover, so a
+closed stack is one tile and an opened stack shows its frames in place.
 """
 
 from __future__ import annotations
@@ -20,13 +24,30 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QImage
 
 from laica.core.grouping import Grouping
-from laica.core.models import Item, Mark, PreviewState, SortOrder
+from laica.core.imagetypes import ImageType, classify
+from laica.core.models import Item, Mark, PreviewState, SortOrder, Stack
 from laica.imaging.thumbnail_cache import ByteLRU
 
 ItemRole = Qt.ItemDataRole.UserRole + 1
 ThumbRole = Qt.ItemDataRole.UserRole + 2
 KeyRole = Qt.ItemDataRole.UserRole + 3
 GroupRole = Qt.ItemDataRole.UserRole + 4
+TypeRole = Qt.ItemDataRole.UserRole + 5
+StackRole = Qt.ItemDataRole.UserRole + 6
+
+
+@dataclass(frozen=True)
+class StackInfo:
+    """An item's stack as the gallery shows it (feature 004)."""
+
+    stack: Stack
+    is_cover: bool
+    open: bool
+    size: int
+    position: int  # 0-based index of the item within the stack (shooting order)
+    kept: int
+    rejected: int
+    unmarked: int
 
 
 @dataclass(frozen=True)
@@ -83,6 +104,10 @@ class GalleryModel(QAbstractListModel):
         self.groups_enabled = True  # bands in the gallery (Shift+G)
         self.group_rows = False  # the group gallery (G) shows groups even with bands off
         self._group_info: dict[str, GroupInfo] = {}
+        # Feature 004: stacks by id, each item's stack, and the stacks shown opened.
+        self.stacks: dict[str, Stack] = {}
+        self._stack_of: dict[str, str] = {}
+        self.open_stacks: set[str] = set()
 
     # -- Qt model API --------------------------------------------------------------------
 
@@ -99,6 +124,10 @@ class GalleryModel(QAbstractListModel):
             return it.base_key
         if role == GroupRole:
             return self._group_info.get(it.base_key)
+        if role == TypeRole:
+            return self.type_of(it.base_key)
+        if role == StackRole:
+            return self.stack_info(it.base_key)
         if role == ThumbRole:
             img = self.thumbs.get(it.base_key)
             if img is None and it.preview_state in (PreviewState.PENDING, PreviewState.READY):
@@ -203,6 +232,39 @@ class GalleryModel(QAbstractListModel):
     def group_info(self, key: str) -> GroupInfo | None:
         return self._group_info.get(key)
 
+    # -- stacks (feature 004) --------------------------------------------------------------
+
+    def set_stacks(self, stacks: Iterable[Stack]) -> None:
+        """Show ``stacks``; opened stacks that still exist stay open."""
+        self.stacks = {s.id: s for s in stacks}
+        self._stack_of = {k: s.id for s in self.stacks.values() for k in s.members}
+        self.open_stacks &= set(self.stacks)
+        self.refresh_all()
+
+    def stack_of(self, key: str) -> Stack | None:
+        sid = self._stack_of.get(key)
+        return self.stacks.get(sid) if sid is not None else None
+
+    def stack_info(self, key: str) -> StackInfo | None:
+        st = self.stack_of(key)
+        if st is None:
+            return None
+        marks = [m.mark for m in (self.item(k) for k in st.members) if m is not None]
+        return StackInfo(st, key == st.cover, st.id in self.open_stacks, len(st.members),
+                         st.members.index(key), marks.count(Mark.KEEP), marks.count(Mark.REJECT),
+                         marks.count(Mark.NONE))
+
+    def is_hidden_frame(self, key: str) -> bool:
+        """A frame of a closed stack other than its cover: not shown in the gallery."""
+        sid = self._stack_of.get(key)
+        if sid is None or sid in self.open_stacks:
+            return False
+        return self.stacks[sid].cover != key
+
+    def type_of(self, key: str) -> ImageType:
+        it = self.item(key)
+        return classify(it.shot if it is not None else None, self.stack_of(key))
+
     def row_of(self, key: str) -> int | None:
         return self._rows.get(key)
 
@@ -262,6 +324,7 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         self.mark_filter: Mark | None = None
         self.min_rating = 0
         self.unrated_only = False
+        self.collapse_stacks = True  # feature 004: a closed stack shows only its cover
         self.setDynamicSortFilter(False)
 
     @property
@@ -317,7 +380,10 @@ class GalleryFilterProxy(QSortFilterProxyModel):
     def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex | QPersistentModelIndex) -> bool:  # noqa: N802
         model = self.sourceModel()
         assert isinstance(model, GalleryModel)
-        return self.accepts(model.item_at(source_row))
+        it = model.item_at(source_row)
+        if self.collapse_stacks and model.is_hidden_frame(it.base_key):
+            return False
+        return self.accepts(it)
 
     def key_at(self, row: int) -> str | None:
         idx = self.index(row, 0)

@@ -44,6 +44,7 @@ from laica.core.models import (
     RestoreDecision,
     SessionMatch,
     SortOrder,
+    StackOrigin,
 )
 from laica.core.navigation import find_unmarked
 from laica.core.recent import RecentFolder
@@ -222,6 +223,7 @@ class MainWindow(QMainWindow):
         self.proxy = GalleryFilterProxy()
         self.proxy.setSourceModel(self.model)
         self.gallery = GalleryView(self.proxy, self.store.get_int("thumbnail_size"))
+        self.gallery.delegate.show_type_badges = self.store.get_bool("view.type_badges")
         self.gallery.size_changed.connect(lambda s: self.store.set_setting("thumbnail_size", str(s)))
         self.gallery.list.visible_changed.connect(self._on_visible_changed)
         self.gallery.list.selectionModel().currentChanged.connect(self._on_current_changed)
@@ -459,6 +461,8 @@ class MainWindow(QMainWindow):
         r.register("view.groups", "Group bands in the gallery on / off", ["Shift+G"], [G, L], self.toggle_groups,
                    group="View")
         r.register("view.key_hints", "Key hints on / off", ["H"], [G, L, C], self.toggle_key_hints, group="View")
+        # Image types (feature 004, contracts/keyboard-shortcuts.md)
+        r.register("view.type_badges", "Type badges on / off", [], [G, L], self.toggle_type_badges, group="View")
         r.register("group.reject_rest", "Reject the group's unmarked photos", ["Shift+X"], [G, L],
                    lambda: self.reject_group(unmarked_only=True), group="Group")
         r.register("group.reject_all", "Reject the whole group", ["Mod+Shift+X"], [G, L],
@@ -534,6 +538,7 @@ class MainWindow(QMainWindow):
         self.add_menu_action("View", "view.group_gallery")
         self.add_menu_action("View", "view.groups")
         self.add_menu_action("View", "view.key_hints")
+        self.add_menu_action("View", "view.type_badges")
         self.menus["View"].addSeparator()
         self.add_menu_action("Group", "group.next")
         self.add_menu_action("Group", "group.prev")
@@ -699,6 +704,7 @@ class MainWindow(QMainWindow):
         self.set_chrome_hidden(self.store.get_bool("view.chrome_hidden"))
         self.set_sidebar_visible(self.sidebar_on)
         self.model.groups_enabled = self.store.get_bool("view.groups")
+        self.gallery.delegate.show_type_badges = self.store.get_bool("view.type_badges")
         if self.gallery.list.group_rows != self.store.get_bool("view.group_gallery"):
             self.model.group_rows = self.store.get_bool("view.group_gallery")
             self.gallery.list.set_group_rows(self.model.group_rows)
@@ -925,7 +931,8 @@ class MainWindow(QMainWindow):
             self._on_metadata_pass_done()
 
     def metadata_complete(self, it: Item) -> bool:
-        return it.capture_time is not None and it.fingerprint is not None
+        # Feature 004: catalogs written before the maker-note reader lack the item's ShotInfo.
+        return it.capture_time is not None and it.fingerprint is not None and it.shot is not None
 
     def compute_metadata(self, items: list[Item], folder: Path) -> object:
         """Runs on a worker thread: metadata plus the photo fingerprint (FR-017a), per item."""
@@ -941,6 +948,7 @@ class MainWindow(QMainWindow):
         it.orientation = meta.orientation
         it.full_width, it.full_height = meta.full_width, meta.full_height
         it.fingerprint, it.fingerprint_is_fallback = fp.value, fp.is_fallback
+        it.shot = meta.shot
         self._meta_buffer.append((it.base_key, meta, fp, it.largest_image_size))
         if not self._meta_flush.isActive():
             self._meta_flush.start()
@@ -1186,6 +1194,15 @@ class MainWindow(QMainWindow):
     @property
     def groups_visible(self) -> bool:
         return self.model.groups_shown
+
+    def toggle_type_badges(self) -> None:
+        """Type badges on the thumbnails on / off (feature 004), remembered."""
+        on = not self.gallery.delegate.show_type_badges
+        self.gallery.delegate.show_type_badges = on
+        if not self.store.read_only:
+            self.store.set_setting("view.type_badges", "true" if on else "false")
+        self.gallery.list.viewport().update()
+        self.notify("Type badges shown" if on else "Type badges hidden", 2000)
 
     def toggle_groups(self) -> None:
         on = not self.model.groups_enabled
@@ -2222,6 +2239,7 @@ class MainWindow(QMainWindow):
         if self.sidebar.isHidden():
             return
         self._update_group_section(it)
+        self._update_type_section(it)
         if self.stack.currentIndex() == LOUPE_PAGE:
             self._request_exposure([it.base_key, *self._neighbour_keys(1)])
         elif self.stack.currentIndex() == COMPARE_PAGE:
@@ -2253,6 +2271,23 @@ class MainWindow(QMainWindow):
             ("Mark", mark),
             ("Rating", rating),
         )))
+
+    def _update_type_section(self, it: Item) -> None:
+        """The sidebar's Type section (feature 004, FR-005): description, origin, evidence."""
+        if it.shot is None:
+            self.sidebar.set_type("Reading …" if not self.metadata_settled else None)
+            return
+        t = self.model.type_of(it.base_key)
+        st = self.model.stack_of(it.base_key)
+        origin = ""
+        if st is not None:
+            origin = {StackOrigin.CAMERA: "Stack from the camera's markings",
+                      StackOrigin.SUGGESTED: "Stack suggested by LAICA",
+                      StackOrigin.CONFIRMED: "Stack confirmed by you",
+                      StackOrigin.USER: "Stack made by you"}[st.origin]
+        elif t.label:
+            origin = "From the camera's markings"
+        self.sidebar.set_type(t.description, origin, it.shot.evidence)
 
     def _update_group_section(self, it: Item) -> None:
         """The sidebar's Group section (FR-038)."""

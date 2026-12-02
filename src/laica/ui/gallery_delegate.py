@@ -11,10 +11,11 @@ from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QRectF, QS
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
+from laica.core.imagetypes import ImageType
 from laica.core.models import Item, Mark, PairType, PreviewState
 from laica.imaging.thumbnail_cache import ByteLRU
 from laica.ui import theme
-from laica.ui.gallery_model import GroupInfo, GroupRole, ItemRole, ThumbRole
+from laica.ui.gallery_model import GroupInfo, GroupRole, ItemRole, ThumbRole, TypeRole
 
 CELL_PAD = 6
 CAPTION_MIN_SIZE = 160
@@ -47,6 +48,8 @@ class GalleryDelegate(QStyledItemDelegate):
         self.image_offsets: dict[str, int] = {}  # photo's top within its cell (names sit above it)
         self.image_lefts: dict[str, int] = {}  # photo's left edge within its cell (names start there)
         self.box_ratio = 1.0  # thumbnail box height / width: < 1 for shoots of landscape photos
+        self.show_type_badges = True  # feature 004 (preference view.type_badges)
+        self.type_badge_rects: dict[str, QRectF] = {}  # where each type badge was drawn (tests)
 
     # -- geometry ------------------------------------------------------------------------
 
@@ -149,6 +152,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self.image_offsets[it.base_key] = image_rect.top() - option.rect.top()  # type: ignore[attr-defined]
         self.image_lefts[it.base_key] = image_rect.left() - option.rect.left()  # type: ignore[attr-defined]
         self._paint_pair_badge(painter, image_rect, it)
+        self.paint_type_badge(painter, image_rect, it.base_key, index.data(TypeRole))
         self.paint_mark(painter, image_rect, it)
         self.paint_rating(painter, image_rect, it)
         if it.missing:
@@ -413,6 +417,20 @@ class GalleryDelegate(QStyledItemDelegate):
             painter, image_rect.left() + 4, image_rect.bottom() - 3, PAIR_LABELS[it.pair_type],
             "#ffffff", QColor(0, 0, 0, 150),
         )
+
+    def paint_type_badge(self, painter: QPainter, image_rect: QRect, key: str, t: object) -> None:
+        """Image-type badge, top-right (feature 004, FR-005): only for non-plain photos."""
+        self.type_badge_rects.pop(key, None)
+        if not self.show_type_badges or not isinstance(t, ImageType) or not t.label:
+            return
+        painter.save()
+        painter.setFont(self._badge_font(painter))
+        w = painter.fontMetrics().horizontalAdvance(t.label) + 8
+        h = painter.fontMetrics().height() + 2
+        painter.restore()
+        fg = theme.TYPE_BADGE if t.from_camera else theme.TYPE_SUGGESTED
+        self.type_badge_rects[key] = self._paint_pill(
+            painter, image_rect.right() - 4 - w, image_rect.top() + 4 + h, t.label, fg, QColor(0, 0, 0, 165))
 
     def paint_mark(self, painter: QPainter, image_rect: QRect, it: Item) -> None:
         """Keep / reject marker in the top-left corner (data-model.md Item.mark)."""

@@ -6,6 +6,7 @@ written to the user's photo folders. Every mutating call is committed before it 
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -28,11 +29,16 @@ from laica.core.models import (
     Item,
     ItemMetadata,
     Mark,
+    PanoPair,
     RemovalPlan,
     RemovalResult,
     RestoreDecision,
     SessionMatch,
+    ShotInfo,
     SortOrder,
+    Stack,
+    StackKind,
+    StackOrigin,
     StoredItem,
     validate_mark,
     validate_rating,
@@ -43,7 +49,7 @@ from laica.platform.paths import normalise_folder_path
 if TYPE_CHECKING:
     from laica.core.export import ExportPlan, ExportResult
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Version 1 (features 001, 002). Version 2 (feature 003) only adds tables (_SCHEMA_V2), so a
 # version-1 catalog is upgraded in place by creating them.
@@ -145,7 +151,62 @@ CREATE TABLE IF NOT EXISTS export_log (
 );
 """
 
-_SCHEMA = SCHEMA_V1 + _SCHEMA_V2
+# Feature 004 (specs/004-image-type-recognition/data-model.md): shots, stacks, dismissed
+# suggestions, cached panorama shifts. Only new tables, so a v2 catalog upgrades in place.
+_SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS item_shot (
+    folder_path     TEXT NOT NULL,
+    base_key        TEXT NOT NULL,
+    signature       TEXT NOT NULL,
+    reader_version  INTEGER NOT NULL,
+    data            TEXT NOT NULL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS stack (
+    id           TEXT PRIMARY KEY,
+    folder_path  TEXT NOT NULL REFERENCES folder_session(folder_path) ON DELETE CASCADE,
+    kind         TEXT NOT NULL,
+    origin       TEXT NOT NULL CHECK (origin IN ('CAMERA','SUGGESTED','CONFIRMED','USER')),
+    cover        TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS stack_folder ON stack(folder_path);
+
+CREATE TABLE IF NOT EXISTS stack_member (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    stack_id     TEXT NOT NULL REFERENCES stack(id) ON DELETE CASCADE,
+    position     INTEGER NOT NULL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS stack_member_stack ON stack_member(stack_id);
+
+CREATE TABLE IF NOT EXISTS stack_dismissed (
+    folder_path  TEXT NOT NULL REFERENCES folder_session(folder_path) ON DELETE CASCADE,
+    members      TEXT NOT NULL,
+    PRIMARY KEY (folder_path, members)
+);
+
+CREATE TABLE IF NOT EXISTS pano_pair (
+    folder_path  TEXT NOT NULL REFERENCES folder_session(folder_path) ON DELETE CASCADE,
+    a            TEXT NOT NULL,
+    b            TEXT NOT NULL,
+    signature_a  TEXT NOT NULL,
+    signature_b  TEXT NOT NULL,
+    dx           REAL NOT NULL,
+    dy           REAL NOT NULL,
+    peak         REAL NOT NULL,
+    PRIMARY KEY (folder_path, a, b)
+);
+"""
+
+_SCHEMA = SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3
+_SET_SEP = "\x1f"
 
 
 class StoreError(Exception):
@@ -285,6 +346,10 @@ class SessionStore:
             stored_files: dict[str, list[sqlite3.Row]] = {}
             for r in c.execute("SELECT * FROM item_file WHERE folder_path=?", (fkey,)):
                 stored_files.setdefault(r["base_key"], []).append(r)
+            stored_shots = {
+                r["base_key"]: r
+                for r in c.execute("SELECT * FROM item_shot WHERE folder_path=?", (fkey,))
+            }
 
             items: list[Item] = []
             for it in scanned:
@@ -300,6 +365,7 @@ class SessionStore:
                     new = {(f.name, f.size_bytes, f.mtime_ns) for f in it.files}
                     if old == new:
                         self._load_cached_metadata(it, r)
+                        it.shot = self._cached_shot(stored_shots.get(it.base_key), it.signature)
                     else:
                         c.execute(
                             "UPDATE item SET capture_time=NULL, capture_time_is_fallback=0, "
@@ -337,6 +403,7 @@ class SessionStore:
                     missing=True,
                 )
                 self._load_cached_metadata(missing_item, r)
+                missing_item.shot = self._cached_shot(stored_shots.get(base_key), missing_item.signature)
                 items.append(missing_item)
 
             srow = c.execute("SELECT * FROM folder_session WHERE folder_path=?", (fkey,)).fetchone()
@@ -350,6 +417,18 @@ class SessionStore:
             session.opened_at = _parse_dt(srow["opened_at"])
             session.updated_at = _parse_dt(srow["updated_at"])
         return session
+
+    @staticmethod
+    def _cached_shot(r: sqlite3.Row | None, signature: str) -> ShotInfo | None:
+        """A stored ShotInfo if it was read from these files by the current reader."""
+        from laica.core import makernotes
+
+        if r is None or r["signature"] != signature or r["reader_version"] != makernotes.READER_VERSION:
+            return None
+        try:
+            return ShotInfo.from_dict(json.loads(r["data"]))
+        except (ValueError, TypeError):
+            return None
 
     @staticmethod
     def _load_cached_metadata(it: Item, r: sqlite3.Row) -> None:
@@ -411,6 +490,14 @@ class SessionStore:
                         fallback_size, fkey, key,
                     ),
                 )
+                if meta.shot is not None:
+                    c.execute(
+                        "INSERT OR REPLACE INTO item_shot(folder_path, base_key, signature, "
+                        "reader_version, data) SELECT ?,?,?,?,? WHERE EXISTS "
+                        "(SELECT 1 FROM item WHERE folder_path=? AND base_key=?)",
+                        (fkey, key, meta.shot.signature, meta.shot.reader_version,
+                         json.dumps(meta.shot.to_dict()), fkey, key),
+                    )
 
     # -- decisions -----------------------------------------------------------------------
 
@@ -655,6 +742,117 @@ class SessionStore:
                 "(SELECT DISTINCT group_id FROM group_member WHERE folder_path=?)", (fkey, fkey),
             )
         return True
+
+    # -- stacks (feature 004, data-model.md Stack) -----------------------------------------
+
+    def load_stacks(self, folder: Path) -> list[Stack]:
+        """The stored stacks of ``folder``; stacks left with fewer than two members are dropped
+        and a cover that is no longer a member falls back to the first member."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM stack WHERE folder_path=? ORDER BY created_at, id", (fkey,)
+            ).fetchall()
+            members: dict[str, list[str]] = {}
+            for r in self._conn.execute(
+                "SELECT stack_id, base_key FROM stack_member WHERE folder_path=? "
+                "ORDER BY stack_id, position", (fkey,)
+            ):
+                members.setdefault(r["stack_id"], []).append(r["base_key"])
+        stacks = []
+        for r in rows:
+            keys = members.get(r["id"], [])
+            if len(keys) < 2:
+                continue
+            try:
+                kind, origin = StackKind(r["kind"]), StackOrigin(r["origin"])
+            except ValueError:
+                continue
+            cover = r["cover"] if r["cover"] in keys else keys[0]
+            stacks.append(Stack(r["id"], fkey, kind, tuple(keys), cover, origin))
+        return stacks
+
+    def save_stacks(
+        self, folder: Path, stacks: Sequence[Stack], removed_ids: Sequence[str] = (),
+        *, replace_all: bool = False,
+    ) -> None:
+        """Write stacks and their members (in shooting order) in one transaction.
+
+        ``removed_ids`` are deleted first; ``replace_all`` deletes every other stack of the folder.
+        Members whose item is not in the catalog are skipped.
+        """
+        fkey = self.key(folder)
+        now = _now()
+        with self._tx() as c:
+            if replace_all:
+                c.execute("DELETE FROM stack WHERE folder_path=?", (fkey,))
+            elif removed_ids:
+                c.executemany("DELETE FROM stack WHERE id=? AND folder_path=?",
+                              [(sid, fkey) for sid in removed_ids])
+            if not stacks:
+                return
+            known = {r["base_key"] for r in c.execute(
+                "SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            for st in stacks:
+                c.execute(
+                    "INSERT INTO stack(id, folder_path, kind, origin, cover, created_at) "
+                    "VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, "
+                    "origin=excluded.origin, cover=excluded.cover",
+                    (st.id, fkey, st.kind.value, st.origin.value, st.cover, now),
+                )
+                c.execute("DELETE FROM stack_member WHERE stack_id=?", (st.id,))
+                c.executemany(
+                    "INSERT OR REPLACE INTO stack_member(folder_path, base_key, stack_id, position) "
+                    "VALUES (?,?,?,?)",
+                    [(fkey, k, st.id, i) for i, k in enumerate(st.members) if k in known],
+                )
+            c.execute(
+                "DELETE FROM stack WHERE folder_path=? AND id NOT IN "
+                "(SELECT DISTINCT stack_id FROM stack_member WHERE folder_path=?)", (fkey, fkey),
+            )
+
+    def dismiss_stacks(self, folder: Path, member_sets: Sequence[Sequence[str]]) -> None:
+        """Remember dissolved suggestions so they are not suggested again (FR-017)."""
+        fkey = self.key(folder)
+        with self._tx() as c:
+            c.executemany(
+                "INSERT OR IGNORE INTO stack_dismissed(folder_path, members) VALUES (?,?)",
+                [(fkey, _SET_SEP.join(sorted(set(ms)))) for ms in member_sets if ms],
+            )
+
+    def undismiss_stacks(self, folder: Path, member_sets: Sequence[Sequence[str]]) -> None:
+        fkey = self.key(folder)
+        with self._tx() as c:
+            c.executemany(
+                "DELETE FROM stack_dismissed WHERE folder_path=? AND members=?",
+                [(fkey, _SET_SEP.join(sorted(set(ms)))) for ms in member_sets if ms],
+            )
+
+    def dismissed_sets(self, folder: Path) -> set[frozenset[str]]:
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT members FROM stack_dismissed WHERE folder_path=?", (fkey,)
+            ).fetchall()
+        return {frozenset(r["members"].split(_SET_SEP)) for r in rows}
+
+    def save_pano_pairs(self, folder: Path, pairs: Sequence[PanoPair]) -> None:
+        if not pairs:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            c.executemany(
+                "INSERT OR REPLACE INTO pano_pair(folder_path, a, b, signature_a, signature_b, dx, dy, "
+                "peak) VALUES (?,?,?,?,?,?,?,?)",
+                [(fkey, p.a, p.b, p.signature_a, p.signature_b, p.dx, p.dy, p.peak) for p in pairs],
+            )
+
+    def load_pano_pairs(self, folder: Path) -> dict[tuple[str, str], PanoPair]:
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM pano_pair WHERE folder_path=?", (fkey,)).fetchall()
+        return {(r["a"], r["b"]): PanoPair(r["a"], r["b"], r["signature_a"], r["signature_b"],
+                                           r["dx"], r["dy"], r["peak"]) for r in rows}
 
     # -- descriptors (feature 003, data-model.md Descriptor) -------------------------------
 

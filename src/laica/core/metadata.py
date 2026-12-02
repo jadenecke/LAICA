@@ -23,7 +23,13 @@ from typing import Any, BinaryIO
 
 import exifread
 
+from laica.core import makernotes
 from laica.core.models import ExposureInfo, FileRole, ImageFile, Item, ItemMetadata
+
+# Bytes read for the maker-note walker (feature 004): the EXIF APP1 segment is at most 64 KB and
+# comes first in camera JPEGs; TIFF-based RAWs keep their IFDs and maker notes near the start.
+_JPEG_PREFIX = 256 * 1024
+_TIFF_PREFIX = 1024 * 1024
 
 CANON_CR3_UUID = bytes.fromhex("85c0b687820f11e08111f4ce462b6a48")
 
@@ -188,6 +194,7 @@ def _cr3_fields(path: Path) -> dict[str, Any]:
     with path.open("rb") as fh:
         data = fh.read(4 * 1024 * 1024)
     cmt: dict[bytes, dict[int, Any]] = {}
+    blocks: dict[bytes, bytes] = {}
     for kind, s, e in _iter_boxes(data):
         if kind != b"moov":
             continue
@@ -196,7 +203,9 @@ def _cr3_fields(path: Path) -> dict[str, Any]:
                 for k3, s3, e3 in _iter_boxes(data, s2 + 16, e2):
                     if k3 in (b"CMT1", b"CMT2", b"CMT3"):
                         cmt[k3] = _parse_tiff_ifd0(data[s3:e3])
+                        blocks[k3] = data[s3:e3]
     ifd0, exif, maker = cmt.get(b"CMT1", {}), cmt.get(b"CMT2", {}), cmt.get(b"CMT3", {})
+    raw_tags = makernotes.tags_from_cr3(*(blocks.get(k, b"") for k in (b"CMT1", b"CMT2", b"CMT3")))
     subsec = _clean(exif.get(_SUBSEC_ORIGINAL))
     capture = _parse_exif_datetime(exif.get(_DT_ORIGINAL), subsec) or _parse_exif_datetime(
         exif.get(_DT_DIGITIZED), subsec
@@ -210,6 +219,7 @@ def _cr3_fields(path: Path) -> dict[str, Any]:
         "body_serial": _clean(exif.get(_BODY_SERIAL)) or _clean(maker.get(0x000C)),
         "shutter_count": _clean(file_number),
         "orientation": _orientation(ifd0.get(_ORIENTATION, 1)),
+        "raw_tags": raw_tags,
     }
 
 
@@ -221,7 +231,9 @@ def _raf_fields(path: Path) -> dict[str, Any]:
         offset, length = struct.unpack_from(">II", header, 84)
         fh.seek(offset)
         jpeg = fh.read(min(length, 8 * 1024 * 1024))
-    return _exif_fields(io.BytesIO(jpeg))
+    fields = _exif_fields(io.BytesIO(jpeg))
+    fields["raw_tags"] = makernotes.tags_from_jpeg(jpeg)
+    return fields
 
 
 def _fields_for(path: Path, role: FileRole) -> dict[str, Any]:
@@ -231,7 +243,13 @@ def _fields_for(path: Path, role: FileRole) -> dict[str, Any]:
     if ext == ".raf":
         return _raf_fields(path)
     with path.open("rb") as fh:
-        return _exif_fields(fh)
+        fields = _exif_fields(fh)
+        fh.seek(0)
+        if role is FileRole.JPEG:
+            fields["raw_tags"] = makernotes.tags_from_jpeg(fh.read(_JPEG_PREFIX))
+        else:
+            fields["raw_tags"] = makernotes.tags_from_tiff(fh.read(_TIFF_PREFIX))
+    return fields
 
 
 # --------------------------------------------------------------------------------------------
@@ -410,17 +428,29 @@ def _source_order(item: Item) -> list[ImageFile]:
     return [*item.jpeg_files, *item.raw_files]
 
 
+def _richer(a: makernotes.RawTags | None, b: makernotes.RawTags) -> makernotes.RawTags:
+    """The file whose markings say more: a maker note beats plain EXIF (FR-003)."""
+    if a is None or (a.maker_name is None and (b.maker_name is not None or not a.exif)):
+        return b
+    return a
+
+
 def read_metadata(item: Item, folder: Path) -> ItemMetadata:
     fields: dict[str, Any] = {}
+    tags: makernotes.RawTags | None = None
     for f in _source_order(item):
         try:
             got = _fields_for(folder / f.name, f.role)
         except Exception:  # noqa: BLE001 - corrupt or unreadable: try the next file
             continue
+        raw = got.pop("raw_tags", None)
+        if isinstance(raw, makernotes.RawTags):
+            tags = _richer(tags, raw)
         for k, v in got.items():
             if fields.get(k) in (None, 1 if k == "orientation" else None) and v is not None:
                 fields[k] = v
-        if fields.get("capture_time") is not None and fields.get("make"):
+        # A pair whose JPEG lost its maker note (an edited export) is classified from the RAW (FR-003).
+        if fields.get("capture_time") is not None and fields.get("make") and tags is not None and tags.has_maker_note:
             break
     orientation = int(fields.get("orientation") or 1)
 
@@ -461,4 +491,5 @@ def read_metadata(item: Item, folder: Path) -> ItemMetadata:
         body_serial=fields.get("body_serial"),
         subsec=fields.get("subsec"),
         shutter_count=fields.get("shutter_count"),
+        shot=makernotes.shot_info(tags or makernotes.RawTags(), signature=item.signature),
     )

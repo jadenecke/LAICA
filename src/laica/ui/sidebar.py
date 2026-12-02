@@ -194,6 +194,20 @@ class Sidebar(QScrollArea):
         for w in (self.group_name, self.group_position, self.group_counts, self.group_note):
             lay.addWidget(w)
 
+        # Type (feature 004, FR-005): what the photo is and what the camera recorded
+        lay.addSpacing(8)
+        lay.addWidget(_rule())
+        lay.addSpacing(6)
+        lay.addWidget(_heading("Type"))
+        self.type_title = ElidedLabel("—")
+        self.type_origin = QLabel("")
+        self.type_origin.setObjectName("dim")
+        self.type_evidence = QLabel("")
+        self.type_evidence.setObjectName("dim")
+        self.type_evidence.setWordWrap(True)
+        for w in (self.type_title, self.type_origin, self.type_evidence):
+            lay.addWidget(w)
+
         # Photo
         lay.addSpacing(8)
         lay.addWidget(_rule())
@@ -277,6 +291,14 @@ class Sidebar(QScrollArea):
         self.group_counts.setVisible(bool(counts))
         self.group_note.setText(note)
         self.group_note.setVisible(bool(note))
+
+    def set_type(self, title: str | None, origin: str = "", evidence: tuple[str, ...] = ()) -> None:
+        """The current photo's type (feature 004): description, origin and the camera's markings."""
+        self.type_title.set_full_text(title or "—")
+        self.type_origin.setText(origin)
+        self.type_origin.setVisible(bool(origin))
+        self.type_evidence.setText("\n".join(evidence))
+        self.type_evidence.setVisible(bool(evidence))
 
     def set_view(self, text: str, gallery: bool) -> None:
         self.view_label.setText(text)

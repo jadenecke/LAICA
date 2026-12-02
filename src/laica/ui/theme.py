@@ -20,6 +20,8 @@ GROUP_TINT_A = "#272a2f"
 GROUP_TINT_B = "#2f3238"
 GROUP_CURRENT = "#2d3b4e"  # band of the group the selected photo belongs to
 GROUP_DROP = "#36485f"
+TYPE_BADGE = "#c9b3ff"  # feature 004: image-type badge text (camera marking)
+TYPE_SUGGESTED = "#ffd27a"  # badge text of a stack LAICA suggests
 SELECTED_CELL = "#3a3e45"  # a selected photo's cell (lighter than the bands)  # band of the group a drag would drop into
 
 STYLE_SHEET = f"""

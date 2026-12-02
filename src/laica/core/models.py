@@ -5,8 +5,9 @@ Plain Python, no Qt. Everything the UI shows or persists is defined here.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -81,6 +82,76 @@ class GroupOrigin(StrEnum):
     USER = "USER"
 
 
+class Drive(StrEnum):
+    """How the camera released the shutter (feature 004, data-model.md ShotInfo.drive)."""
+
+    SINGLE = "SINGLE"
+    CONTINUOUS = "CONTINUOUS"  # burst (e.g. Fujifilm CL / CH): plain photos, never a bracket
+    BRACKET = "BRACKET"
+    UNKNOWN = "UNKNOWN"
+
+
+class BracketKind(StrEnum):
+    """What a camera bracket steps (data-model.md ShotInfo.bracket_kind).
+
+    ``UNKNOWN`` = the camera only set its bracketing flag; the kind is then taken from what
+    changes between the frames (contracts/type-markings.md). ``PANORAMA`` and ``PIXEL_SHIFT`` are
+    sequences the camera marks as such (Canon stitch assist, Fujifilm pixel shift).
+    """
+
+    AE = "AE"
+    ISO = "ISO"
+    WB = "WB"
+    FILM = "FILM"
+    DR = "DR"
+    FLASH = "FLASH"
+    APERTURE = "APERTURE"
+    FOCUS = "FOCUS"
+    PANORAMA = "PANORAMA"
+    PIXEL_SHIFT = "PIXEL_SHIFT"
+    NONE = "NONE"
+    UNKNOWN = "UNKNOWN"
+
+
+class CompositeKind(StrEnum):
+    """An in-camera result made from several exposures (data-model.md ShotInfo.composite)."""
+
+    NONE = "NONE"
+    HDR = "HDR"
+    MULTI = "MULTI"
+    PIXEL_SHIFT = "PIXEL_SHIFT"
+    FOCUS_STACK = "FOCUS_STACK"
+    LOW_LIGHT = "LOW_LIGHT"
+    PANORAMA = "PANORAMA"
+    GENERAL = "GENERAL"
+
+
+class StackKind(StrEnum):
+    """data-model.md Stack.kind."""
+
+    EXPOSURE_BRACKET = "EXPOSURE_BRACKET"
+    ISO_BRACKET = "ISO_BRACKET"
+    WB_BRACKET = "WB_BRACKET"
+    FILM_BRACKET = "FILM_BRACKET"
+    DR_BRACKET = "DR_BRACKET"
+    FLASH_BRACKET = "FLASH_BRACKET"
+    APERTURE_BRACKET = "APERTURE_BRACKET"
+    FOCUS_BRACKET = "FOCUS_BRACKET"
+    PIXEL_SHIFT = "PIXEL_SHIFT"
+    PANORAMA = "PANORAMA"
+    COMPOSITE = "COMPOSITE"
+    MIXED = "MIXED"
+
+
+class StackOrigin(StrEnum):
+    """data-model.md Stack.origin: recognition re-forms only CAMERA / SUGGESTED stacks."""
+
+    CAMERA = "CAMERA"
+    SUGGESTED = "SUGGESTED"
+    CONFIRMED = "CONFIRMED"
+    USER = "USER"
+
+
 class FailureReason(StrEnum):
     MISSING = "missing"
     CHANGED_SINCE_PLAN = "changed_since_plan"
@@ -113,6 +184,8 @@ SETTING_DEFAULTS: dict[str, str] = {
     "view.groups": "true",
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each
     "view.key_hints": "true",  # US7: key hints in the bottom-left corner
+    # Feature 004 (specs/004-image-type-recognition/data-model.md, Preferences)
+    "view.type_badges": "true",
     "compare.min_rating": "1",
     "export.last_target_parent": "",
 }
@@ -201,6 +274,7 @@ class Item:
     rating: int = 0
     preview_state: PreviewState = PreviewState.PENDING
     missing: bool = False  # in the store but no longer on disk (session-store reconciliation)
+    shot: ShotInfo | None = None  # feature 004: how the camera took it (metadata pass / catalog)
 
     def __post_init__(self) -> None:
         self.mark = validate_mark(self.mark)
@@ -246,6 +320,12 @@ class Item:
     def largest_image_size(self) -> int:
         return max(f.size_bytes for f in self.image_files)
 
+    @property
+    def signature(self) -> str:
+        """Primary file name, size and mtime: cached analysis is valid while it is unchanged."""
+        src = self.preview_source
+        return f"{src.name}:{src.size_bytes}:{src.mtime_ns}"
+
     # -- mutation with validation --------------------------------------------------------
 
     def set_mark(self, mark: Mark | str) -> None:
@@ -286,6 +366,13 @@ class FolderSession:
 
     def path_of(self, f: ImageFile) -> Path:
         return self.folder_path / f.name
+
+    def shot(self, key: str) -> ShotInfo | None:
+        """The item's ShotInfo (feature 004), ``None`` until the metadata pass has read it."""
+        for it in self.items:
+            if it.base_key == key:
+                return it.shot
+        return None
 
 
 @dataclass
@@ -359,6 +446,146 @@ class GroupingChange:
         return tuple(keys)
 
 
+# --------------------------------------------------------------------------------------------
+# Feature 004: image types and stacks (specs/004-image-type-recognition/data-model.md)
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ShotInfo:
+    """What the camera recorded about how a photo was taken (data-model.md ShotInfo)."""
+
+    make: str | None = None
+    model: str | None = None
+    serial: str | None = None
+    exposure_time: float | None = None  # seconds
+    f_number: float | None = None
+    iso: int | None = None
+    exposure_bias: float | None = None  # EV
+    focal_length: float | None = None  # mm
+    focus_distance: float | None = None  # metres or a maker's relative focus position
+    drive: Drive = Drive.UNKNOWN
+    sequence: int | None = None  # 1-based position in the camera's burst / bracket
+    bracket_kind: BracketKind = BracketKind.NONE
+    bracket_value: float | None = None
+    composite: CompositeKind = CompositeKind.NONE
+    composite_frames: int | None = None
+    composite_mode: str | None = None
+    film_mode: int | None = None
+    wb_bracket: int | None = None
+    dynamic_range: int | None = None
+    evidence: tuple[str, ...] = ()
+    signature: str = ""
+    reader_version: int = 0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "drive", Drive(self.drive))
+        object.__setattr__(self, "bracket_kind", BracketKind(self.bracket_kind))
+        object.__setattr__(self, "composite", CompositeKind(self.composite))
+        object.__setattr__(self, "evidence", tuple(self.evidence))
+
+    @property
+    def body(self) -> tuple[str, str, str]:
+        """Camera body identity: frames of different bodies never form a stack (FR-013)."""
+        return (self.make or "", self.model or "", self.serial or "")
+
+    @property
+    def exposure_value(self) -> float | None:
+        """Brightness the exposure aims for, in stops (higher = brighter photo); includes ISO."""
+        if not self.exposure_time or not self.f_number or self.exposure_time <= 0 or self.f_number <= 0:
+            return None
+        ev = math.log2(self.exposure_time) - 2 * math.log2(self.f_number)
+        if self.iso:
+            ev += math.log2(self.iso / 100)
+        return ev
+
+    def to_dict(self) -> dict[str, object]:
+        d = asdict(self)
+        d["evidence"] = list(self.evidence)
+        return d
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, object]) -> ShotInfo:
+        names = {f.name for f in fields(cls)}
+        kwargs = {k: v for k, v in data.items() if k in names}
+        ev = kwargs.get("evidence")
+        kwargs["evidence"] = tuple(ev) if isinstance(ev, list | tuple) else ()
+        return cls(**kwargs)  # type: ignore[arg-type]
+
+
+@dataclass(frozen=True)
+class Stack:
+    """Frames that belong together (data-model.md Stack). ``members`` in shooting order."""
+
+    id: str
+    folder: str
+    kind: StackKind
+    members: tuple[str, ...]
+    cover: str
+    origin: StackOrigin
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "kind", StackKind(self.kind))
+        object.__setattr__(self, "origin", StackOrigin(self.origin))
+        object.__setattr__(self, "members", tuple(self.members))
+        if len(self.members) < 2:
+            raise ValueError(f"stack {self.id!r} needs at least two members")
+        if len(set(self.members)) != len(self.members):
+            raise ValueError(f"stack {self.id!r} has duplicate members")
+        if self.cover not in self.members:
+            raise ValueError(f"stack {self.id!r}: cover {self.cover!r} is not a member")
+
+    @property
+    def is_suggestion(self) -> bool:
+        return self.origin is StackOrigin.SUGGESTED
+
+    @property
+    def is_kept_by_recognition(self) -> bool:
+        """CONFIRMED / USER stacks are never re-formed by recognition (FR-011)."""
+        return self.origin in (StackOrigin.CONFIRMED, StackOrigin.USER)
+
+
+STACK_CHANGE_LABELS = ("Confirm stack", "Make stack", "Take out of stack", "Dissolve stack", "Set cover")
+
+
+@dataclass(frozen=True)
+class StackChange:
+    """One undoable stack edit (data-model.md StackChange); undo restores ``before``.
+
+    Stacks only in ``before`` were removed by the change, stacks only in ``after`` were created.
+    ``dismissed`` lists member sets the change marks as "do not suggest again" (FR-017).
+    """
+
+    before: tuple[Stack, ...]
+    after: tuple[Stack, ...]
+    label: str
+    dismissed: tuple[tuple[str, ...], ...] = ()
+
+    @property
+    def item_keys(self) -> tuple[str, ...]:
+        keys: dict[str, None] = {}
+        for s in (*self.after, *self.before):
+            keys.update(dict.fromkeys(s.members))
+        return tuple(keys)
+
+
+@dataclass(frozen=True)
+class PanoPair:
+    """Cached shift between two neighbouring photos (data-model.md PanoPair, research T6).
+
+    ``dx`` / ``dy`` are fractions of the frame (b's content moved by that much relative to a),
+    ``peak`` the phase-correlation strength. Valid while both signatures are unchanged.
+    """
+
+    a: str
+    b: str
+    signature_a: str
+    signature_b: str
+    dx: float
+    dy: float
+    peak: float
+
+
 @dataclass(frozen=True)
 class ItemMetadata:
     capture_time: datetime | None
@@ -371,6 +598,7 @@ class ItemMetadata:
     body_serial: str | None = None
     subsec: str | None = None
     shutter_count: str | None = None
+    shot: ShotInfo | None = None  # feature 004
 
 
 @dataclass(frozen=True)
