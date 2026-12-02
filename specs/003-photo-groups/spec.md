@@ -84,6 +84,8 @@ Terms used in this spec:
 - Follow-up (2026-12-02): the group name is edited in the gallery itself, in a field over the
   group's name (band title or group-gallery header), not in the sidebar; the sidebar only shows
   the name.
+- Follow-up (2026-12-02): a right-click menu in the gallery; "merge the groups of the selected
+  photos" (J) and "new group from the selected photos" (Shift+J).
 
 ## User Scenarios & Testing *(mandatory)*
 

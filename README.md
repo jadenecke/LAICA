@@ -66,6 +66,7 @@ Press `?` for a quick sheet of all keyboard shortcuts, or **Help ▸ Keyboard Sh
 | Next / previous group | Alt+↓ / Alt+↑ (⌥ on macOS) |
 | Merge with next / previous group, split before this photo | M / Shift+M, S |
 | Move selected photos to next / previous group | Alt+→ / Alt+← |
+| Merge the groups of the selected photos / new group from the selection | J / Shift+J |
 | Rename group, regroup folder automatically | F2, Ctrl/⌘+Shift+G |
 | Gallery ↔ group gallery (a row per group) | G |
 | Group bands on / off | Shift+G |
@@ -112,7 +113,8 @@ Linux; an existing folder of the same name is added to. Undo cannot move exporte
 - **Gallery**: pinch, or Ctrl/⌘ + mouse wheel, changes the thumbnail size; the wheel scrolls.
   Drag selected photos onto another group to move them there, or onto the boundary between two
   groups for a new group. Drag a group by its name onto another group to merge the two. A new
-  group name is kept as soon as you leave the name field (Esc cancels). Double-click a group's name to rename it, a photo to open it large.
+  group name is kept as soon as you leave the name field (Esc cancels). Double-click a group's name to rename it, a photo to open it large. Right-click a photo
+  for a menu of everything you can do with it and its group.
 - **Comparison**: the wheel and a two-finger swipe slide through the candidates; Ctrl/⌘ + wheel
   and pinch zoom all photos at the pointer; when zoomed, swipe or drag to move around.
 

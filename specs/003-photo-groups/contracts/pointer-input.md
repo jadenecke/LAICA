@@ -13,6 +13,7 @@ Research: G8, G10.
 | Drag a group by its name (band title, or the header in the group gallery) onto a photo or header of another group | The two groups merge (one undoable step; names follow the merge rule) |
 | Drag files from the system file manager | Opens the folder (unchanged, feature 001) |
 | Esc during a drag | Cancels |
+| Right-click a photo | Selects it (unless it is part of the selection) and opens a menu: large view, compare, keep / reject / clear, rate, the group actions (merge selected groups, new group from selection, merge next / previous, split, move, rename, reject unmarked / whole group), show in file manager, copy path; each entry shows its key and is disabled where it does not apply |
 
 A drop indicator shows the target: the target group's band brightens, or a vertical accent line
 marks "new group here". Every drop is one undoable `GroupingChange`. Dragging starts after the

@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core import recent
-from laica.core.grouping import Grouping, merge, move, regroup_all, split, suggest
+from laica.core.grouping import Grouping, merge, merge_many, move, regroup_all, split, suggest
 from laica.core.history import DecisionHistory, mark_change, rating_change
 from laica.core.metadata import format_exposure
 from laica.core.models import (
@@ -234,6 +234,7 @@ class MainWindow(QMainWindow):
         self.gallery.list.group_drop_requested.connect(self.on_group_drop)
         self.gallery.list.can_merge_groups = lambda: self.groups_visible and not self.store.read_only
         self.gallery.list.group_merge_requested.connect(self.on_group_merge_drop)
+        self.gallery.list.context_menu_requested.connect(self.show_gallery_menu)
         self.gallery.list.rename_requested.connect(lambda _key: self.start_rename())
         self.gallery.list.open_requested.connect(lambda _key: self.open_loupe())
         self.stack.addWidget(self.gallery)
@@ -471,6 +472,10 @@ class MainWindow(QMainWindow):
         r.register("group.merge_prev", "Merge with previous group", ["Shift+M"], [G],
                    lambda: self.merge_group(-1), group="Group")
         r.register("group.split", "Split group before this photo", ["S"], [G], self.split_group, group="Group")
+        r.register("group.merge_selected", "Merge the groups of the selected photos", ["J"], [G],
+                   self.merge_selected_groups, group="Group")
+        r.register("group.new_from_selection", "New group from the selected photos", ["Shift+J"], [G],
+                   self.group_from_selection, group="Group")
         r.register("group.move_next", "Move selected photos to next group", ["Alt+Right"], [G],
                    lambda: self.move_to_group(+1), group="Group")
         r.register("group.move_prev", "Move selected photos to previous group", ["Alt+Left"], [G],
@@ -533,7 +538,8 @@ class MainWindow(QMainWindow):
         self.add_menu_action("Group", "group.next")
         self.add_menu_action("Group", "group.prev")
         self.menus["Group"].addSeparator()
-        for aid in ("group.merge_next", "group.merge_prev", "group.split", "group.move_next", "group.move_prev"):
+        for aid in ("group.merge_next", "group.merge_prev", "group.merge_selected", "group.new_from_selection",
+                    "group.split", "group.move_next", "group.move_prev"):
             self.add_menu_action("Group", aid)
         self.menus["Group"].addSeparator()
         self.add_menu_action("Group", "group.reject_rest")
@@ -1309,6 +1315,93 @@ class MainWindow(QMainWindow):
                 self.notify(f"Not renamed: {exc}", 3500)
         self.update_photo_info()
         self.focus_main_view()
+
+    def _selected_groups(self) -> list[Group]:
+        if self.grouping is None:
+            return []
+        groups: dict[str, Group] = {}
+        for k in self.gallery.list.selected_keys():
+            g = self.grouping.find(k)
+            if g is not None:
+                groups.setdefault(g.id, g)
+        return list(groups.values())
+
+    def merge_selected_groups(self) -> None:
+        """J: the groups of all selected photos become one group (undoable)."""
+        if not self._can_edit_groups():
+            return
+        assert self.grouping is not None
+        groups = self._selected_groups()
+        if len(groups) < 2:
+            self.notify("Select photos of at least two groups to merge them", 3000)
+            return
+        if self.apply_grouping_change(merge_many(self.grouping, groups)):
+            self.notify(f"Merged {len(groups)} groups", 2500)
+
+    def group_from_selection(self) -> None:
+        """Shift+J: exactly the selected photos form a new group of their own (undoable)."""
+        if not self._can_edit_groups():
+            return
+        assert self.grouping is not None
+        keys = [k for k in self.gallery.list.selected_keys() if self.grouping.find(k) is not None]
+        if self.apply_grouping_change(move(self.grouping, keys, None)):
+            n = len(keys)
+            self.notify(f"New group of {n} photo{'s' if n != 1 else ''}", 2500)
+        else:
+            self.notify("The selected photos already form a group", 2500)
+
+    # -- right-click menu ---------------------------------------------------------------------
+
+    def gallery_menu(self) -> QMenu:
+        """The gallery's right-click menu: the actions for the selected photos and their group."""
+        menu = QMenu(self)
+        groups_ok = self.groups_visible and not self.store.read_only and self.grouping is not None
+        g = self.current_group() if groups_ok else None
+        key = self.gallery.list.current_key()
+        n_selected = len(self.gallery.list.selected_keys())
+
+        def add(target: QMenu, aid: str, enabled: bool = True, title: str | None = None) -> QAction:
+            action = self.registry.action(aid)
+            label = action.shortcut_label()
+            text = title or action.title
+            qa = target.addAction(f"{text}\t{label}" if label else text)
+            qa.setEnabled(enabled and action.enabled())
+            qa.triggered.connect(lambda _=False, a=aid: self.registry.trigger(a))
+            return qa
+
+        add(menu, "loupe.toggle", key is not None, "Open large view")
+        add(menu, "compare.open", g is not None, "Compare this group…")
+        menu.addSeparator()
+        add(menu, "cull.keep", key is not None)
+        add(menu, "cull.reject", key is not None)
+        add(menu, "cull.clear", key is not None)
+        rate = menu.addMenu("Rate")
+        for n in range(1, 6):
+            add(rate, f"rate.{n}", key is not None)
+        add(rate, "rate.0", key is not None)
+        menu.addSeparator()
+        add(menu, "group.merge_selected", groups_ok and len(self._selected_groups()) > 1)
+        add(menu, "group.new_from_selection", groups_ok and n_selected > 0)
+        add(menu, "group.merge_next", g is not None)
+        add(menu, "group.merge_prev", g is not None)
+        add(menu, "group.split", g is not None and key is not None and g.members[0] != key)
+        add(menu, "group.move_next", g is not None)
+        add(menu, "group.move_prev", g is not None)
+        add(menu, "group.rename", g is not None, "Rename group…")
+        menu.addSeparator()
+        add(menu, "group.reject_rest", g is not None)
+        add(menu, "group.reject_all", g is not None)
+        menu.addSeparator()
+        add(menu, "file.reveal", key is not None)
+        add(menu, "file.copy_path", key is not None)
+        return menu
+
+    def show_gallery_menu(self, global_pos: Any) -> None:
+        if self.session is None:
+            return
+        menu = self.gallery_menu()
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(global_pos)
 
     def on_group_merge_drop(self, dragged_id: str, target_id: str) -> None:
         """A group dragged by its name onto another group: one merged group (undoable)."""

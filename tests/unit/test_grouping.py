@@ -309,3 +309,17 @@ def test_replaced_applies_a_change_both_ways() -> None:
     assert g.replaced(removed, change.after).groups == new.groups
     back = new.replaced((), change.before)
     assert back.groups == g.groups
+
+
+def test_merge_many() -> None:
+    from laica.core.grouping import merge_many
+
+    g = _three()
+    named = Grouping([g.groups[0], replace_name(g.groups[1], "Duck"), g.groups[2]], g.items)
+    new, change = merge_many(named, [named.groups[2], named.groups[0], named.groups[1]])
+    assert len(new.groups) == 1
+    merged = new.groups[0]
+    assert merged.id == g.groups[0].id and merged.name == "Duck" and merged.origin is GroupOrigin.USER
+    assert merged.members == tuple(f"i{n:03d}" for n in range(6))
+    assert len(change.before) == 3 and change.label == "Merge groups"
+    assert merge_many(named, [named.groups[1], named.groups[1]]) is None

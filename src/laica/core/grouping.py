@@ -317,6 +317,19 @@ def merge(grouping: Grouping, a: Group, b: Group) -> tuple[Grouping, GroupingCha
     return _apply(grouping, (a, b), (merged,), "Merge groups")
 
 
+def merge_many(grouping: Grouping, groups: Sequence[Group]) -> tuple[Grouping, GroupingChange] | None:
+    """One group from several (e.g. the groups of the selected photos); the earliest keeps its id
+    and its name, or the first user-given name among the others. ``None`` for fewer than two."""
+    unique = sorted({g.id: g for g in groups}.values(), key=grouping.index)
+    if len(unique) < 2:
+        return None
+    first = unique[0]
+    keys = sorted({k for g in unique for k in g.members}, key=grouping.sort_key)
+    name = first.name if first.name is not None else next((g.name for g in unique if g.name), None)
+    merged = _user(first, members=tuple(keys), name=name, day=grouping.day_of(keys[0]))
+    return _apply(grouping, unique, (merged,), "Merge groups")
+
+
 def split(grouping: Grouping, group: Group, at_key: str,
           new_id: Callable[[], str] = _new_id) -> tuple[Grouping, GroupingChange]:
     """Two groups: the members before ``at_key`` keep the group, the rest form a new one."""

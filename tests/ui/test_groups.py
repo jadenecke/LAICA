@@ -424,3 +424,56 @@ def test_rename_is_kept_when_leaving_the_field(qtbot, grouped: MainWindow) -> No
     QApplication.processEvents()
     press(qtbot, grouped, Qt.Key.Key_Z, MOD)
     assert grouped.grouping.group_of("a_0001").name is None
+
+
+# -- merge selected, new group from selection, right-click menu (follow-up 2026-12-02) -------------
+
+
+def _select(window: MainWindow, keys: list[str]) -> None:
+    from PySide6.QtCore import QItemSelectionModel
+
+    select_key(window, keys[0])
+    sm = window.gallery.list.selectionModel()
+    for k in keys[1:]:
+        sm.select(window.proxy.index(window.proxy.row_of(k), 0), QItemSelectionModel.SelectionFlag.Select)
+
+
+def test_merge_the_groups_of_the_selection(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    _select(grouped, ["a_0003", "s_0000", "b_0001"])
+    press(qtbot, grouped, Qt.Key.Key_J)
+    assert shown_groups(grouped) == [EXPECTED[0] + EXPECTED[1] + EXPECTED[2], EXPECTED[3]]
+    press(qtbot, grouped, Qt.Key.Key_Z, MOD)
+    assert shown_groups(grouped) == EXPECTED
+    _select(grouped, ["a_0001"])
+    press(qtbot, grouped, Qt.Key.Key_J)  # one group only: nothing to merge
+    assert shown_groups(grouped) == EXPECTED and "two groups" in grouped.statusBar().currentMessage()
+
+
+def test_new_group_from_the_selection(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    _select(grouped, ["a_0003", "a_0004", "b_0000"])
+    press(qtbot, grouped, Qt.Key.Key_J, SHIFT)
+    groups = shown_groups(grouped)
+    assert ("a_0003", "a_0004", "b_0000") in groups
+    assert EXPECTED[0][:3] in groups and EXPECTED[1][1:] in groups
+
+
+def test_right_click_menu(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    from PySide6.QtGui import QContextMenuEvent
+
+    lst = grouped.gallery.list
+    shown: list[object] = []
+    grouped.show_gallery_menu = lambda pos: shown.append(pos)  # type: ignore[method-assign]
+    lst.context_menu_requested.disconnect()
+    lst.context_menu_requested.connect(lambda pos: grouped.show_gallery_menu(pos))
+    rect = lst.visualRect(grouped.proxy.index(grouped.proxy.row_of("b_0002"), 0))
+    ev = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, rect.center(), lst.viewport().mapToGlobal(rect.center()))
+    QApplication.sendEvent(lst.viewport(), ev)
+    assert shown and lst.current_key() == "b_0002"  # the right-clicked photo is selected
+    menu = grouped.gallery_menu()
+    texts = {a.text().split("\t")[0]: a for a in menu.actions() if a.text()}
+    for title in ("Open large view", "Keep", "Merge the groups of the selected photos",
+                  "New group from the selected photos", "Split group before this photo", "Rename group…"):
+        assert title in texts, title
+    assert not texts["Merge the groups of the selected photos"].isEnabled()  # one group selected
+    texts["Reject the group's unmarked photos"].trigger()
+    assert all(grouped.model.item(k).mark.value == "REJECT" for k in EXPECTED[1])

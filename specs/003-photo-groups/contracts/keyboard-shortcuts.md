@@ -17,6 +17,8 @@ overview, E = export overview (new), R = restore banner, all = everywhere.
 | `group.prev` | Previous group | Alt+Up | G, L | First photo of the previous group, or of the current group if not on its first photo |
 | `group.merge_next` | Merge with next group | M | G | Current group + the next group in gallery order; undoable |
 | `group.merge_prev` | Merge with previous group | Shift+M | G | Current group + the previous group; undoable |
+| `group.merge_selected` | Merge the groups of the selected photos | J | G | All groups that contain a selected photo become one group (earliest keeps its id and name); undoable |
+| `group.new_from_selection` | New group from the selected photos | Shift+J | G | Exactly the selected photos form a new group; undoable |
 | `group.split` | Split group before this photo | S | G | Current photo and the following members form a new group; nothing happens on a group's first photo (message) |
 | `group.move_next` | Move selected photos to next group | Alt+Right | G | Into the group after the current one; undoable |
 | `group.move_prev` | Move selected photos to previous group | Alt+Left | G | Into the group before the current one; undoable |

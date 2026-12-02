@@ -34,6 +34,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QContextMenuEvent,
     QDrag,
     QDragEnterEvent,
     QDragLeaveEvent,
@@ -101,6 +102,7 @@ class GalleryList(QListView):
     group_drop_requested = Signal(list, object)  # item keys, DropTarget
     rename_requested = Signal(str)  # double-click on a group's name pill (feature 003 US5)
     group_merge_requested = Signal(str, str)  # (dragged group id, target group id)
+    context_menu_requested = Signal(QPoint)  # global position of a right-click on the gallery
     rename_committed = Signal(str, str)  # (group id, new name; "" = back to the suggestion)
     rename_cancelled = Signal()
     header_action = Signal(str, str)  # group gallery: (group id, "compare" | "reject_rest" | "reject_all")
@@ -555,6 +557,17 @@ class GalleryList(QListView):
             info = self.model().index(row, 0).data(GroupRole) if row is not None else None
             gid = info.group_id if isinstance(info, GroupInfo) else None
         return gid if gid is not None and gid != dragged else None
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
+        """Right-click: the photo under the pointer joins the selection's focus (it is selected
+        unless it already is part of the selection), then the window shows its menu."""
+        idx = self.indexAt(event.pos())
+        if idx.isValid() and not self.selectionModel().isSelected(idx):
+            self.select_row(idx.row())
+        elif idx.isValid():
+            self.selectionModel().setCurrentIndex(idx, QItemSelectionModel.SelectionFlag.NoUpdate)
+        self.context_menu_requested.emit(event.globalPos())
+        event.accept()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:

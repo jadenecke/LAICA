@@ -29,6 +29,7 @@ QMenuBar::item:selected {{ background: {SURFACE_HI}; }}
 QMenu {{ background: {SURFACE}; border: 1px solid {BORDER}; padding: 4px; }}
 QMenu::item {{ padding: 5px 24px 5px 16px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {SURFACE_HI}; }}
+QMenu::item:disabled {{ color: #5c6168; }}
 QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 8px; }}
 QStatusBar {{ background: {BG}; color: {TEXT_DIM}; border-top: 1px solid {BORDER}; }}
 QStatusBar QLabel {{ color: {TEXT_DIM}; padding: 0 8px; }}
