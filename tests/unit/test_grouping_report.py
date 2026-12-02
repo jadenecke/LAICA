@@ -87,3 +87,28 @@ def test_runs_as_a_command(tmp_path: Path) -> None:
                            "--sweep"], capture_output=True, text=True, cwd=root)
     assert proc.returncode == 0, proc.stderr
     assert "THRESHOLD SWEEP" in proc.stdout
+
+
+def test_finds_the_folder_despite_unicode_form_and_explains_misses(tmp_path: Path) -> None:
+    import sqlite3
+    import unicodedata
+
+    import pytest
+
+    from tests.tools.grouping_report import find_session_key, read_catalog
+
+    folder = tmp_path / "Vögel am See"
+    nfd = unicodedata.normalize("NFD", SessionStore.key(folder))
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE folder_session (folder_path TEXT, updated_at TEXT)")
+    conn.execute("INSERT INTO folder_session VALUES (?, '2026-12-01')", (nfd,))
+    conn.execute("INSERT INTO folder_session VALUES ('/elsewhere/Other', '2026-11-01')")
+    nfc_folder = Path(unicodedata.normalize("NFC", str(folder)))
+    assert find_session_key(conn, nfc_folder) == nfd
+    conn.close()
+
+    shoot, db, _expected = _catalog(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        read_catalog(db, tmp_path / "shoot-typo")
+    message = str(exc.value)
+    assert str(db) in message and SessionStore.key(shoot) in message  # where it looked, what it knows

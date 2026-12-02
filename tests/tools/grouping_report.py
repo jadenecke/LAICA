@@ -26,8 +26,10 @@ The output contains file names and numbers only.
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import sys
+import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -58,14 +60,57 @@ def _parse_dt(value: str | None) -> datetime | None:
         return None
 
 
+def _loose(text: str) -> str:
+    """Path text compared loosely: one Unicode form (macOS stores "ö" in two ways), any case."""
+    return unicodedata.normalize("NFC", text).casefold().rstrip("/\\")
+
+
+def find_session_key(conn: sqlite3.Connection, folder: Path) -> str | None:
+    """The catalog's key for ``folder``: exact, or the same text in another Unicode form or case,
+    or a stored folder that is the same folder on disk."""
+    stored = [r[0] for r in conn.execute("SELECT folder_path FROM folder_session")]
+    fkey = SessionStore.key(folder)
+    if fkey in stored:
+        return fkey
+    want = _loose(fkey)
+    for key in stored:
+        if _loose(key) == want:
+            return key
+    for key in stored:
+        try:
+            if os.path.samefile(key, folder):
+                return key
+        except OSError:
+            continue
+    return None
+
+
+def _no_session(conn: sqlite3.Connection, db: Path, folder: Path) -> SystemExit:
+    rows = conn.execute("SELECT folder_path FROM folder_session ORDER BY updated_at DESC").fetchall()
+    name = _loose(Path(folder).name)
+    similar = [r[0] for r in rows if name and name in _loose(Path(r[0]).name)]
+    listed = similar or [r[0] for r in rows[:10]]
+    lines = [f"No LAICA session for {folder}",
+             f"  looked for:      {SessionStore.key(folder)}",
+             f"  in the catalog:  {db}   ({len(rows)} folder(s) in it)"]
+    if listed:
+        lines.append("  folders in this catalog" + (" with a similar name:" if similar else " (most recent first):"))
+        lines += [f"    {p}" for p in listed]
+        lines.append("  Pass one of these paths, or open the folder in LAICA first.")
+    lines.append("  If LAICA runs with LAICA_DATA_DIR set (e.g. a PyCharm run configuration), pass its catalog: "
+                 "--db <that folder>/sessions.sqlite3")
+    return SystemExit("\n".join(lines))
+
+
 def read_catalog(db: Path, folder: Path) -> Catalog:
     """Items, your groups and the cached descriptors of ``folder`` (read-only)."""
     conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
-    fkey = SessionStore.key(folder)
     try:
-        if conn.execute("SELECT 1 FROM folder_session WHERE folder_path=?", (fkey,)).fetchone() is None:
-            raise SystemExit(f"LAICA has no session for {folder} in {db}. Open the folder in LAICA first.")
+        found = find_session_key(conn, folder)
+        if found is None:
+            raise _no_session(conn, db, folder)
+        fkey = found
         files: dict[str, list[ImageFile]] = {}
         for r in conn.execute("SELECT * FROM item_file WHERE folder_path=?", (fkey,)):
             files.setdefault(r["base_key"], []).append(
@@ -386,7 +431,7 @@ def sweep(cats: list[Catalog], out: list[str], top: int = 15) -> list[tuple[Thre
 
 def main_multi(folders: Sequence[Path], db: Path, do_sweep: bool) -> int:
     cats = [read_catalog(db, f) for f in folders]
-    lines: list[str] = []
+    lines: list[str] = [f"catalog: {db}", ""]
     for folder, cat in zip(folders, cats, strict=True):
         lines.append(f"=== {folder.name} ===")
         report(cat, lines)
