@@ -125,6 +125,8 @@ CONTRACT = [
     (S, "M", "board.merge"), (S, "F2", "board.name"), (S, "S", "board.similar"), (S, "O", "board.reorder"),
     (S, "Shift+S", "board.singles"), (S, "Delete", "board.ignore"), (S, "Backspace", "board.ignore"),
     (S, "Mod+Z", "edit.undo"),
+    *[(ctx, spec, aid) for ctx in (S, B) for spec, aid in (
+        ("V", "people.window_scope"), ("Space", "people.all_faces"), ("A", "people.move_faces"))],
     # Feature 006 (specs/006-reject-suggestions/contracts/keyboard-shortcuts.md)
     *[(ctx, spec, aid) for ctx in (G, L) for spec, aid in (
         ("Shift+R", "rejects.jump"), ("B", "rejects.next"), ("Shift+B", "rejects.prev"),

@@ -243,6 +243,40 @@ def matching_examples(examples: Sequence[ExampleFace], k: int | None = None) -> 
     return [examples[i] for i in chosen]
 
 
+def split_examples(examples: Sequence[ExampleFace], moved: Sequence[bytes], remaining: Sequence[bytes],
+                   margin: float = 0.05) -> tuple[list[ExampleFace], list[ExampleFace]]:
+    """Faces moved to another person take their examples along: an example taken from a moved face
+    goes with it; an example whose face no longer exists (folder cleared) goes when it is clearly
+    more like the moved faces than the remaining ones. Returns (kept, moved examples)."""
+    moved_set = set(moved)
+    face_set = moved_set | set(remaining)
+    mc = centroid(moved) if moved else None
+    rc = centroid(remaining) if remaining else None
+    keep: list[ExampleFace] = []
+    move: list[ExampleFace] = []
+    for e in examples:
+        if e.vector in moved_set:
+            move.append(e)
+        elif e.vector in face_set or mc is None:
+            keep.append(e)
+        else:
+            v = as_vec(e.vector)
+            to_moved = float(v @ mc)
+            to_rest = float(v @ rc) if rc is not None else -1.0
+            (move if to_moved > to_rest + margin else keep).append(e)
+    return keep, move
+
+
+def by_similarity(vectors: Sequence[bytes]) -> list[tuple[int, float]]:
+    """Indices from most to least like the group's typical face, with the similarity: faces of a
+    wrongly merged second person end up together at the end."""
+    if not vectors:
+        return []
+    c = centroid(vectors)
+    sims = [(i, float(as_vec(v) @ c)) for i, v in enumerate(vectors)]
+    return sorted(sims, key=lambda t: (-t[1], t[0]))
+
+
 # --------------------------------------------------------------------------------------------
 # Look-alike order (the "Sort people" board)
 # --------------------------------------------------------------------------------------------

@@ -52,6 +52,11 @@ what is stored and for how long.
   merge many people quickly (shoots with 60–100 people); edits are undoable like the People
   list's. For calibration (T050) every named / confirmed face is **temporarily** stored as an
   example while recognition still uses `EXAMPLES_MAX` (20); this is switched off before release.
+- Change request (after implementation): the board and the person library are **one People window**
+  in the board's style ("This folder" / "All folders", V switches). The faces of the selected tile
+  are sorted **most alike first** (faces that do not belong gather at the end), wrap into rows when
+  the divider is dragged, open large in a window of their own (double-click / Space), and selected
+  faces can be **moved to another person** (A) — the way to separate two persons merged by mistake.
 - Q: Should the person search find photos across all folders or only in the open folder? → A:
   **The open folder**; in addition the person library lists each person's folders with photo
   counts and opens a chosen folder with that person's filter already on.

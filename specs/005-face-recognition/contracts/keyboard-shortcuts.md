@@ -35,6 +35,9 @@ Extends features 001–004. "Mod" = Ctrl / Cmd. Contexts: G gallery, L large vie
 | `board.singles` | Single faces on / off | Shift+S | S | Faces in no group yet (shown by default) |
 | `board.ignore` | Forget / ignore these faces | Delete, Backspace | S | As in the People list |
 | `edit.undo` / `edit.redo` | Undo / redo | Mod+Z / Mod+Shift+Z | S | The board's edits are in the folder's undo history |
+| `people.window_scope` | Switch: this folder / all folders | V | S, B | The People window (change request): "This folder" (context S, the former "Sort people" board) and "All folders" (context B, the former person library) are one window in the board's style |
+| `people.all_faces` | All faces of this person… | Space (or double-click a tile) | S, B | A window with all faces of the tile, large, most alike first |
+| `people.move_faces` | Move the selected faces to another person… | A | S, B | From the faces under the tiles (drag the divider for more rows) or the faces window, sorted most alike first so faces merged in by mistake gather at the end; to an existing or new person. Faces of the open folder: undoable; faces of other folders: confirmed, not undoable. Examples follow the faces |
 | `people.clear_folder` | Clear face data of this folder… | — (People menu) | G | Confirmation |
 | `view.faces_enabled` | Face recognition on / off | — (settings, People menu) | G, L | Shows the explanation when switched on and consent is not given |
 

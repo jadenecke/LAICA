@@ -556,7 +556,7 @@ def test_board_opens_from_the_people_menu(qtbot, window: MainWindow, tmp_path: P
     seed(window, folder, THREE)
     opened(qtbot, window, folder)
     titles = [a.text().split("\t")[0] for a in window.people_menu().actions() if a.text()]
-    assert "Sort people…" in titles
+    assert "People of this folder…" in titles
     assert window.registry.action("people.board").shortcut_label()
 
 
@@ -570,3 +570,127 @@ def test_all_named_faces_are_stored_as_examples(qtbot, window: MainWindow, tmp_p
     pid = next(iter(window.people.persons))
     assert len(window.people.store.examples()[pid]) == 25  # all kept (calibration, TEMPORARY)
     assert len(window.people.matching()[pid]) == fz.EXAMPLES_MAX  # recognition uses 20
+
+
+# -- the People window: this folder / all folders, faces sorted, faces moved -------------------------
+
+
+def people_window(window: MainWindow, scope: str = "folder"):  # noqa: ANN201
+    from laica.ui.people_board import PeopleWindow
+
+    dialog = PeopleWindow(window, window.people, window._name_prompt, window._menu_add, scope=scope)  # noqa: SLF001
+    window._board_dialog = window._library_dialog = dialog  # noqa: SLF001
+    window.registry.attach(dialog)
+    dialog.show()
+    QApplication.processEvents()
+    return dialog
+
+
+def close_window(window: MainWindow, dialog) -> None:  # noqa: ANN001
+    dialog.close()
+    window._board_dialog = window._library_dialog = None  # noqa: SLF001
+
+
+SPLIT = {0: [1], 1: [1], 2: [1], 3: [1], 4: [2], 5: [2]}  # person 1 four times, person 2 twice
+
+
+def test_window_switches_between_this_folder_and_all_folders(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    dialog = people_window(window)
+    assert dialog.shortcut_context == "S" and dialog.folders.isHidden()
+    send_key(qtbot, dialog, Qt.Key.Key_V)
+    assert dialog.scope == "library" and dialog.shortcut_context == "B" and not dialog.folders.isHidden()
+    assert sorted(tiles(dialog)) == ["Unnamed person 1", "Unnamed person 2", "Unnamed person 3"]
+    assert dialog.folders.count() == 1  # where the current person is
+    assert dialog.strip.isWrapping()  # the faces wrap into rows when the divider is dragged
+    send_key(qtbot, dialog, Qt.Key.Key_V)
+    assert dialog.scope == "folder"
+    close_window(window, dialog)
+
+
+def _merged_by_mistake(qtbot, window: MainWindow, tmp_path: Path) -> tuple[Path, str]:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, SPLIT)
+    opened(qtbot, window, folder)
+    keys = [r.key for r in window.sidebar.people.rows]
+    assert len(keys) == 2
+    window.people.merge_many([keys[1]], keys[0])  # the mistake
+    wait_saved(window)
+    (pid,) = [r.key for r in window.sidebar.people.rows]
+    return folder, pid
+
+
+def test_faces_sorted_and_moved_back_out(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    _folder, pid = _merged_by_mistake(qtbot, window, tmp_path)
+    dialog = people_window(window)
+    dialog.select_key(pid)
+    faces = dialog.strip.faces()
+    assert len(faces) == 6
+    tail = {f.item for f in faces[-2:]}  # the second person's faces gather at the end
+    assert tail == {"img004", "img005"}
+    for i in (4, 5):
+        dialog.strip.item(i).setSelected(True)
+    window._name_override = "Bob"  # noqa: SLF001
+    send_key(qtbot, dialog, Qt.Key.Key_A)
+    wait_saved(window)
+    assert "2 faces moved to Bob" in dialog.last_report
+    bob = next(p for p in window.people.persons.values() if p.name == "Bob")
+    assert {f.item for f in window.people.faces_of(bob.id)} == {"img004", "img005"}
+    assert len(window.people.faces_of(pid)) == 4
+    ex = window.people.store.examples()
+    moved = {f.vector for f in window.people.faces_of(bob.id)}
+    assert not moved & {e.vector for e in ex.get(pid, [])}  # the examples went with the faces
+    send_key(qtbot, dialog, Qt.Key.Key_Z, MOD)  # undoable (faces of the open folder)
+    wait_saved(window)
+    assert len(window.people.faces_of(pid)) == 6
+    close_window(window, dialog)
+
+
+def test_all_faces_window(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    _folder, pid = _merged_by_mistake(qtbot, window, tmp_path)
+    dialog = people_window(window)
+    dialog.select_key(pid)
+    window._faces_window_no_exec = True  # noqa: SLF001
+    send_key(qtbot, dialog, Qt.Key.Key_Space)
+    fw = dialog.faces_window
+    assert fw is not None and fw.view.count() == 6 and fw.shortcut_context == "S"
+    fw.view.item(5).setSelected(True)
+    window._name_override = "Carla"  # noqa: SLF001
+    dialog.move_faces()  # A in the faces window moves the faces selected there
+    wait_saved(window)
+    assert fw.view.count() == 5 and "1 face moved to Carla" in dialog.last_report
+    fw.close()
+    dialog.faces_window = None
+    close_window(window, dialog)
+
+
+def test_faces_of_another_folder_are_moved_too(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    a = photos(tmp_path, "a", 4)
+    seed(window, a, {0: [1], 1: [1], 2: [1]})
+    b = photos(tmp_path, "b", 3, start=T0 + timedelta(days=1))
+    seed(window, b, {0: [2], 1: [2]}, seed_base=0)
+    opened(qtbot, window, a)
+    (pid,) = [r.key for r in window.sidebar.people.rows]
+    store = window.people.store
+    from dataclasses import replace
+
+    wrong = [replace(f, state=FaceState.NAMED, person_id=pid) for f in store.faces(SessionStore.key(b))]
+    store.save_faces(wrong)  # person 2's faces in folder b were merged into person 1 earlier
+    dialog = people_window(window, "library")
+    dialog.select_key(pid)
+    faces = dialog.strip.faces()
+    assert len(faces) == 5 and {f.folder for f in faces[-2:]} == {SessionStore.key(b)}
+    for i in (3, 4):
+        dialog.strip.item(i).setSelected(True)
+    window._name_override = "Dora"  # noqa: SLF001
+    window._confirm_override = True  # noqa: SLF001
+    dialog.move_faces()
+    wait_saved(window)
+    dora = store.person_by_name("Dora")
+    assert dora is not None
+    assert {f.folder for f in store.person_faces(dora.id)} == {SessionStore.key(b)}
+    assert len(store.person_faces(pid)) == 3
+    assert "Dora" in tiles(dialog)
+    close_window(window, dialog)

@@ -407,6 +407,63 @@ class PeopleController:
                                 (keep,) if new_person else ()))
         return f"{len(rows)} merged into {keep.name}"
 
+    def move_faces_to(self, faces: Sequence[Face], name: str) -> str:
+        """Declare faces to be another person (existing or new), e.g. to separate two persons that
+        were merged by mistake. Faces of the open folder: one undoable step; faces of other folders
+        are written directly (not undoable, the caller confirms). Examples follow the faces
+        (``faces.split_examples``)."""
+        name = " ".join(name.split())
+        if not faces or not name:
+            return "No faces to move"
+        store = self.store
+        target = next((p for p in self.persons.values() if p.name.casefold() == name.casefold()), None)
+        if target is None:
+            target = self.sync(lambda: store.person_by_name(name))
+        new = target is None
+        person = target or store.new_person(name)
+        here = [f for f in faces if f.folder == self.folder and f.id in self.faces]
+        elsewhere = [f for f in faces if not (f.folder == self.folder and f.id in self.faces)]
+        sources = {f.person_id for f in faces if f.person_id and f.person_id != person.id}
+        moved_vectors = [f.vector for f in faces]
+        moved_ids = {f.id for f in faces}
+        direct = new and (bool(elsewhere) or not here)  # the person exists outside the undo history
+
+        def write_elsewhere() -> list[ExampleFace]:
+            if direct:
+                store.save_persons([person])
+            if elsewhere:
+                store.save_faces([replace(f, state=FaceState.NAMED, person_id=person.id, similarity=None)
+                                  for f in elsewhere])
+            examples = store.examples()
+            gained: list[ExampleFace] = []
+            for pid in sources:
+                remaining = [f.vector for f in store.person_faces(pid) if f.id not in moved_ids]
+                keep, move = fz.split_examples(examples.get(pid, []), moved_vectors, remaining)
+                store.set_examples(pid, keep)
+                gained.extend(replace(e, person_id=person.id) for e in move)
+            have = examples.get(person.id, [])
+            pool = list({e.vector: e for e in [*have, *gained, *(
+                ExampleFace(person.id, f.vector, None, f"{f.folder}:{f.item}") for f in elsewhere)]}.values())
+            if (gained or elsewhere) and (not new or direct):
+                store.set_examples(person.id, fz.stored_examples(pool))
+            return pool
+
+        pool = self.sync(write_elsewhere)
+        self.examples = self.sync(store.examples)
+        if new and not direct and pool:
+            self.examples[person.id] = pool  # saved with the person by the undoable step below
+        if not new or direct:
+            self.persons[person.id] = person
+        if here:
+            before = tuple(here)
+            after = tuple(replace(f, state=FaceState.NAMED, person_id=person.id, similarity=None) for f in here)
+            self.apply(PeopleChange(before, after, "Move faces", (), (person,) if new and not direct else ()))
+        else:
+            self.recompute(suggest=True)
+        n = len(faces)
+        where = f" ({len(elsewhere)} in other folders)" if elsewhere else ""
+        return f"{n} face{'s' if n != 1 else ''} moved to {person.name}{where}"
+
     def merge(self, key: str, into: str) -> str:
         """Merge row ``key`` into row ``into`` (persons or clusters)."""
         if key in self.persons and into in self.persons:

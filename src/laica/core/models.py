@@ -188,6 +188,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "rejects.section_open": "true",
     "view.sharpness_mask": "false",
     "view.sharpness_mask_colour": "accent",  # accent or contrast
+    "view.people_split": "",  # People window: [tiles, faces] heights, JSON; "" = default
     # Feature 003 (specs/003-photo-groups/data-model.md, Preferences)
     "view.groups": "true",
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each

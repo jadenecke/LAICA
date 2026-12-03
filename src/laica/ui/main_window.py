@@ -593,7 +593,7 @@ class MainWindow(QMainWindow):
                    group="People")
         r.register("view.faces_enabled", "Face recognition on / off", [], [G, L], self.toggle_faces_enabled,
                    group="People")
-        r.register("people.board", "Sort people…", ["Mod+Shift+M"], [G, L, P], self.open_people_board,
+        r.register("people.board", "People of this folder…", ["Mod+Shift+M"], [G, L, P], self.open_people_board,
                    group="People")
         # Feature 006 (specs/006-reject-suggestions/contracts/keyboard-shortcuts.md)
         r.register("rejects.jump", "Go to “Suggested to remove”", ["Shift+R"], [G, L], self.jump_to_suggestions,
@@ -624,6 +624,12 @@ class MainWindow(QMainWindow):
         r.register("board.reorder", "Look-alikes side by side", ["O"], ["S"], board("reorder"), group="Sort people")
         r.register("board.singles", "Single faces on / off", ["Shift+S"], ["S"], board("toggle_singles"),
                    group="Sort people")
+        r.register("people.window_scope", "Switch: this folder / all folders", ["V"], ["S", B],
+                   board("switch_scope"), group="People window")
+        r.register("people.all_faces", "All faces of this person…", ["Space"], ["S", B], board("show_all_faces"),
+                   group="People window")
+        r.register("people.move_faces", "Move the selected faces to another person…", ["A"], ["S", B],
+                   board("move_faces"), group="People window")
         r.register("board.ignore", "Forget / ignore these faces", ["Delete", "Backspace"], ["S"],
                    board("ignore_current"), group="Sort people")
         lib = lambda name: (lambda: self._library_call(name))  # noqa: E731
@@ -3839,18 +3845,29 @@ class MainWindow(QMainWindow):
         if dialog is not None:
             getattr(dialog, name)()
 
-    def open_people_board(self) -> None:
-        """Mod+Shift+M: the "Sort people" board for the open folder (context S)."""
-        if not self.people.faces:
-            self.notify("No people found in this folder yet", 2500)
-            return
-        dialog = PeopleBoardDialog(self, self.people, self._name_prompt, self._menu_add)
+    def open_people_board(self, scope: str = "folder") -> None:
+        """Mod+Shift+M / Mod+Shift+P: the People window, on "This folder" (context S) or on
+        "All folders" (the person library, context B); V switches inside."""
+        from laica.ui.people_board import FOLDER
+
+        if scope == FOLDER and not self.people.faces:
+            scope = "library"
+            if not self.people.persons and not self.people.store.persons():
+                self.notify("No people found yet", 2500)
+                return
+        dialog = PeopleBoardDialog(self, self.people, self._name_prompt, self._menu_add, scope=scope)
         self.registry.attach(dialog)
         self._board_dialog = dialog
+        self._library_dialog = dialog
         try:
             dialog.exec()
         finally:
             self._board_dialog = None
+            self._library_dialog = None
+        if dialog.open_folder is not None:
+            folder, pid = dialog.open_folder
+            self._pending_person_filter = pid
+            self.open_folder(Path(folder))
         self._refresh_people()
 
     def _library_call(self, name: str) -> None:
@@ -3924,20 +3941,8 @@ class MainWindow(QMainWindow):
         self.notify("Face frames shown" if self.loupe.show_faces else "Face frames hidden", 1500)
 
     def open_person_library(self) -> None:
-        from laica.ui.person_library import PersonLibraryDialog
-
-        dialog = PersonLibraryDialog(self, self.people)
-        self.registry.attach(dialog)
-        self._library_dialog = dialog
-        try:
-            dialog.exec()
-        finally:
-            self._library_dialog = None
-        if dialog.open_folder is not None:
-            folder, pid = dialog.open_folder
-            self._pending_person_filter = pid
-            self.open_folder(Path(folder))
-        self._refresh_people()
+        """Mod+Shift+P: the People window on "All folders" (the person library)."""
+        self.open_people_board("library")
 
     def clear_folder_faces(self) -> None:
         """Remove the faces found in this folder (not undoable; persons keep their examples)."""

@@ -266,3 +266,26 @@ def test_clustering_a_thousand_faces_is_fast() -> None:
     groups = fz.clusters(all_faces)
     assert time.perf_counter() - t < 2.0
     assert len([g for g in groups if len(g) > 1]) >= 40
+
+
+# -- separating persons merged by mistake (People window) -----------------------------------------
+
+
+def test_by_similarity_puts_the_odd_faces_last() -> None:
+    a, b = faces(person(30), 6, seed=1), faces(person(31), 2, seed=2)
+    vectors = [to_bytes(v) for v in (a[0], b[0], *a[1:4], b[1], *a[4:])]
+    order = [i for i, _s in fz.by_similarity(vectors)]
+    assert set(order[-2:]) == {1, 5}
+    assert fz.by_similarity([]) == []
+
+
+def test_split_examples_follow_the_moved_faces() -> None:
+    a, b = faces(person(32), 5, seed=3), faces(person(33), 3, seed=4)
+    moved = [to_bytes(v) for v in b[:2]]
+    remaining = [to_bytes(v) for v in a]
+    orphan_b = ExampleFace("p", to_bytes(b[2]))  # an example whose face is gone (folder cleared)
+    orphan_a = ExampleFace("p", to_bytes(faces(person(32), 1, seed=9)[0]))
+    examples = [ExampleFace("p", moved[0]), ExampleFace("p", remaining[0]), orphan_b, orphan_a]
+    keep, move = fz.split_examples(examples, moved, remaining)
+    assert {e.vector for e in move} == {moved[0], orphan_b.vector}
+    assert {e.vector for e in keep} == {remaining[0], orphan_a.vector}

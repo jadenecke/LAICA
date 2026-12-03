@@ -230,6 +230,26 @@ class PeopleStore:
                 "GROUP BY folder ORDER BY folder", (person_id,)).fetchall()
         return [(r["folder"], r["n"]) for r in rows]
 
+    def person_faces(self, person_id: str) -> list[Face]:
+        """The person's faces in every folder (not ignored), with their crops (the People window)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM face WHERE person_id=? AND state!='IGNORED' ORDER BY folder, item, id",
+                (person_id,)).fetchall()
+        return [self._face(r) for r in rows]
+
+    def person_crop(self, person_id: str) -> bytes | None:
+        """A sample face crop of the person from any folder (the best detection)."""
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT crop FROM face WHERE person_id=? AND crop IS NOT NULL AND state IN ('NAMED','CONFIRMED') "
+                "ORDER BY score DESC LIMIT 1", (person_id,)).fetchone()
+            if r is None:
+                r = self._conn.execute(
+                    "SELECT crop FROM face WHERE person_id=? AND crop IS NOT NULL AND state!='IGNORED' "
+                    "ORDER BY score DESC LIMIT 1", (person_id,)).fetchone()
+        return bytes(r["crop"]) if r is not None else None
+
     def face_counts(self) -> dict[str, int]:
         with self._lock:
             rows = self._conn.execute(
