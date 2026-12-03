@@ -399,3 +399,78 @@ def test_library_rename_shows_the_new_name(qtbot, window: MainWindow, tmp_path: 
     dialog.close()
     QApplication.processEvents()
     assert "Dora" in [t for t, _ in rows(window)]
+
+
+def test_merge_selected_people_in_one_step(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    window.people.name(window.sidebar.people.rows[2].key, "Anna")  # "Unnamed person 3" → Anna
+    sec = window.sidebar.people
+    press(qtbot, window, Qt.Key.Key_P, SHIFT)
+    for i in range(sec.list.count()):
+        sec.list.item(i).setSelected(True)
+    sec.list.setCurrentRow(0, sec.list.selectionModel().SelectionFlag.NoUpdate)
+    assert len(sec.selected_keys()) == 3
+    titles = [a.text().split("\t")[0] for a in window.people_menu().actions() if a.text()]
+    assert "Merge 3 people into one" in titles
+    press(qtbot, window, Qt.Key.Key_M, SHIFT)
+    wait_saved(window)
+    assert rows(window) == [("Anna", 7)]  # the user's name wins over the placeholders
+    assert [p.name for p in window.people.store.persons()] == ["Anna"]
+    press(qtbot, window, Qt.Key.Key_Z, MOD)  # one step undoes it all
+    wait_saved(window)
+    assert sorted(t for t, _ in rows(window)) == ["Anna", "Unnamed person 1", "Unnamed person 2"]
+
+
+def test_drop_rows_onto_a_row_merges_them(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    keys = [r.key for r in window.sidebar.people.rows]
+    window.sidebar.people.list.merge_dropped.emit([keys[1]], keys[0])  # what a drop reports
+    wait_saved(window)
+    assert [t for t, _ in rows(window)] == ["Unnamed person 1", "Unnamed person 3"]
+    assert rows(window)[0] == ("Unnamed person 1", 5)
+
+
+def test_ctrl_click_selects_more_people_on_macos(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    import sys
+
+    import pytest
+
+    if sys.platform != "darwin":
+        pytest.skip("Ctrl+click is a right-click only on macOS")
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    lst = window.sidebar.people.list
+    lst.setCurrentRow(0)
+    menus: list[str] = []
+    window.sidebar.people.menu_requested.connect(lambda key, _pos: menus.append(key))
+    ctrl = Qt.KeyboardModifier.MetaModifier  # the physical Ctrl key on macOS
+    for row in (1, 2):
+        pos = lst.visualItemRect(lst.item(row)).center()
+        qtbot.mousePress(lst.viewport(), Qt.MouseButton.LeftButton, ctrl, pos)
+        qtbot.mouseRelease(lst.viewport(), Qt.MouseButton.LeftButton, ctrl, pos)
+    assert len(window.sidebar.people.selected_keys()) == 3 and menus == []
+
+
+def test_library_shows_everything_stored_about_a_person(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    window.people.name(window.sidebar.people.rows[0].key, "Anna")
+    wait_saved(window)
+    from laica.ui.person_library import PersonLibraryDialog
+
+    window._confirm_override = True  # noqa: SLF001
+    dialog = PersonLibraryDialog(window, window.people)
+    dialog.persons.setCurrentRow(0)
+    dialog.show_data()
+    text = dialog.last_data
+    assert text.startswith("PERSON  Anna") and "given by you" in text
+    assert "EXAMPLE FACES  3" in text and "FACES IN FOLDERS  3 in 1 folder" in text
+    assert text.count("named by you") == 3 and "no picture is kept" in text
+    assert len([line for line in text.splitlines() if line.startswith("      ") and "+" in line]) >= 3 * 16
+    dialog.close()

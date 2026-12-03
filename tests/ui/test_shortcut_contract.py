@@ -109,7 +109,7 @@ CONTRACT = [
     # Feature 005 (specs/005-face-recognition/contracts/keyboard-shortcuts.md)
     (G, "Shift+P", "people.focus"), (L, "Shift+P", "people.focus"),
     (P, "Enter", "people.filter_this"), (P, "Shift+Enter", "people.filter_add_all"),
-    (P, "Alt+Enter", "people.filter_add_any"), (P, "F2", "people.name"), (P, "M", "people.merge_next"),
+    (P, "Alt+Enter", "people.filter_add_any"), (P, "F2", "people.name"), (P, "M", "people.merge_next"), (P, "Shift+M", "people.merge_selected"), (B, "I", "library.data"),
     (P, "Delete", "people.ignore"), (P, "Backspace", "people.ignore"), (P, "Escape", "people.leave"),
     (G, "Mod+F", "people.find"), (L, "Mod+F", "people.find"),
     (G, "Mod+9", "people.filter_toggle"), (L, "Mod+9", "people.filter_toggle"),

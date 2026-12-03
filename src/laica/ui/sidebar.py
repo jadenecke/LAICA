@@ -7,10 +7,18 @@ takes keyboard focus, so culling keys keep working while it is shown.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QEnterEvent,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -29,6 +37,7 @@ from laica.ui import theme
 from laica.ui.people_section import PeopleSection
 
 WIDTH = 272
+PEOPLE_HEIGHT = 240  # the People section's height until the user drags it
 # Filter chips (feature 003, research G14): label → what it filters.
 FILTER_CHIPS = ("Kept", "Rejected", "Unmarked", "Unrated", "Clear", "★1", "★2", "★3", "★4", "★5",
                 "HDR", "Brackets", "Panoramas", "Plain")  # feature 004: type chips
@@ -83,15 +92,118 @@ def _heading(text: str) -> QLabel:
     return label
 
 
-def _rule() -> QFrame:
-    line = QFrame()
-    line.setObjectName("sidebarRule")
-    line.setFixedHeight(1)
-    return line
+class _Grip(QWidget):
+    """The separator below a section: drag it to make the section taller or smaller,
+    double-click it for the section's natural height."""
+
+    def __init__(self, area: _SectionArea, on_change: Callable[[], None]) -> None:
+        super().__init__()
+        self.area = area
+        self.on_change = on_change
+        self.setFixedHeight(11)
+        self.setCursor(Qt.CursorShape.SplitVCursor)
+        self.setToolTip("Drag to resize · double-click: natural size")
+        self._hover = False
+        self._start: tuple[float, int] | None = None
+
+    def enterEvent(self, event: QEnterEvent) -> None:  # noqa: N802
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._start = (event.globalPosition().y(), self.area.height())
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._start is not None:
+            y0, h0 = self._start
+            self.area.set_height(round(h0 + event.globalPosition().y() - y0))
+
+    def mouseReleaseEvent(self, _event: QMouseEvent) -> None:  # noqa: N802
+        if self._start is not None:
+            self._start = None
+            self.on_change()
+
+    def mouseDoubleClickEvent(self, _event: QMouseEvent) -> None:  # noqa: N802
+        self._start = None
+        self.area.set_height(None)
+        self.on_change()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:  # noqa: N802
+        p = QPainter(self)
+        y = self.height() // 2
+        p.fillRect(16, y - (1 if self._hover else 0), self.width() - 32, 2 if self._hover else 1,
+                   QColor(theme.ACCENT if self._hover else theme.BORDER))
+        p.end()
+
+
+class _SectionArea(QScrollArea):
+    """One section. At its natural height it shows all of its content; given a height (dragged),
+    it keeps it and scrolls its content when that is taller."""
+
+    def __init__(self, body: QWidget, minimum: int, natural: int | None = None) -> None:
+        super().__init__()
+        self.setObjectName("sidebarSectionArea")
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWidget(body)
+        body.installEventFilter(self)
+        self.minimum = minimum
+        self.natural = natural  # a default height instead of the content's (People)
+        self.custom: int | None = None
+
+    def set_height(self, height: int | None) -> None:
+        self.custom = None if height is None else max(self.minimum, height)
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        body = self.widget()
+        h = self.custom if self.custom is not None else self.natural if self.natural is not None \
+            else body.sizeHint().height() if body is not None else self.minimum
+        return QSize(WIDTH, max(self.minimum, h))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        # No minimum width: the section must fit beside the sidebar's own scroll bar, or its
+        # scroll bar would be pushed out of sight (and the content cut off at the right).
+        return QSize(0, self.sizeHint().height())
+
+    def _update_bar(self) -> None:
+        """The scroll bar shows exactly when the content is taller than the section."""
+        body = self.widget()
+        taller = body is not None and body.minimumSizeHint().height() > self.height()
+        policy = Qt.ScrollBarPolicy.ScrollBarAlwaysOn if taller else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        if self.verticalScrollBarPolicy() != policy:
+            self.setVerticalScrollBarPolicy(policy)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._update_bar()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.LayoutRequest:
+            if self.custom is None:
+                self.updateGeometry()  # the content changed: follow its natural height
+            self._update_bar()
+        return super().eventFilter(watched, event)
 
 
 class Sidebar(QScrollArea):
+    """Sections one below the other; dragging the separator below a section sets its height (its
+    content scrolls when taller), the sidebar scrolls as a whole. ``sizes_changed`` reports the
+    dragged heights (title → px) for the preferences; ``restore_layout`` applies them."""
+
     filter_clicked = Signal(str)  # a filter chip's label (FILTER_CHIPS)
+    sizes_changed = Signal(dict)
 
     def __init__(self, size_slider: QSlider) -> None:
         super().__init__()
@@ -104,12 +216,13 @@ class Sidebar(QScrollArea):
         body = QWidget()
         body.setObjectName("sidebarBody")
         body.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        lay = QVBoxLayout(body)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(6)
+        self._lay = QVBoxLayout(body)
+        self._lay.setContentsMargins(0, 8, 0, 8)
+        self._lay.setSpacing(0)
+        self.sections: dict[str, _SectionArea] = {}
 
         # Folder
-        lay.addWidget(_heading("Folder"))
+        lay = self._section("Folder")
         self.folder_name = ElidedLabel("No folder open")
         self.folder_name.setObjectName("sidebarTitle")
         self.folder_path = ElidedLabel("", Qt.TextElideMode.ElideMiddle)
@@ -118,12 +231,9 @@ class Sidebar(QScrollArea):
         self.folder_count.setObjectName("dim")
         for w in (self.folder_name, self.folder_path, self.folder_count):
             lay.addWidget(w)
-        lay.addSpacing(8)
-        lay.addWidget(_rule())
 
         # Progress
-        lay.addSpacing(6)
-        lay.addWidget(_heading("Progress"))
+        lay = self._section("Progress")
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(3)
@@ -151,13 +261,8 @@ class Sidebar(QScrollArea):
         lay.addWidget(self.progress_text)
 
         # Filter: clickable chips (feature 003, FR-040) and what is shown
-        self.filter_box = QWidget()
-        fl = QVBoxLayout(self.filter_box)
-        fl.setContentsMargins(0, 8, 0, 0)
-        fl.setSpacing(4)
-        fl.addWidget(_rule())
-        fl.addSpacing(6)
-        fl.addWidget(_heading("Filter"))
+        fl = self._section("Filter")
+        self.filter_box = self.sections["Filter"]
         self.filter_chips: dict[str, QPushButton] = {}
         for names in (FILTER_CHIPS[:3], FILTER_CHIPS[5:10], FILTER_CHIPS[10:], FILTER_CHIPS[3:5]):
             row = QHBoxLayout()
@@ -177,13 +282,9 @@ class Sidebar(QScrollArea):
         self.filter_label.setObjectName("dim")
         self.filter_label.setMinimumHeight(2 * self.filter_label.fontMetrics().lineSpacing() + 4)
         fl.addWidget(self.filter_label)
-        lay.addWidget(self.filter_box)
 
         # Group (feature 003, FR-038)
-        lay.addSpacing(8)
-        lay.addWidget(_rule())
-        lay.addSpacing(6)
-        lay.addWidget(_heading("Group"))
+        lay = self._section("Group")
         self.group_name = ElidedLabel("—")
         self.group_name.setObjectName("sidebarTitle")
         self.group_name.setToolTip("F2 or a double-click on the group's name in the gallery renames it")
@@ -196,19 +297,14 @@ class Sidebar(QScrollArea):
         for w in (self.group_name, self.group_position, self.group_counts, self.group_note):
             lay.addWidget(w)
 
-        # People (feature 005): the folder's persons and unnamed face clusters
-        lay.addSpacing(8)
-        lay.addWidget(_rule())
-        lay.addSpacing(6)
-        lay.addWidget(_heading("People"))
+        # People (feature 005): the folder's persons and unnamed face clusters; takes the extra
+        # height when the window grows
+        lay = self._section("People", stretch=True)
         self.people = PeopleSection()
-        lay.addWidget(self.people)
+        lay.addWidget(self.people, 1)
 
         # Type (feature 004, FR-005): what the photo is and what the camera recorded
-        lay.addSpacing(8)
-        lay.addWidget(_rule())
-        lay.addSpacing(6)
-        lay.addWidget(_heading("Type"))
+        lay = self._section("Type")
         self.type_title = ElidedLabel("—")
         self.type_origin = QLabel("")
         self.type_origin.setObjectName("dim")
@@ -219,10 +315,7 @@ class Sidebar(QScrollArea):
             lay.addWidget(w)
 
         # Photo
-        lay.addSpacing(8)
-        lay.addWidget(_rule())
-        lay.addSpacing(6)
-        lay.addWidget(_heading("Photo"))
+        lay = self._section("Photo")
         self.photo_grid = QGridLayout()
         self.photo_grid.setHorizontalSpacing(12)
         self.photo_grid.setVerticalSpacing(3)
@@ -239,10 +332,7 @@ class Sidebar(QScrollArea):
         self.photo: InfoPanelContent | None = None
 
         # View
-        lay.addSpacing(8)
-        lay.addWidget(_rule())
-        lay.addSpacing(6)
-        lay.addWidget(_heading("View"))
+        lay = self._section("View")
         self.view_label = QLabel("")
         lay.addWidget(self.view_label)
         self.size_row = QWidget()
@@ -255,8 +345,46 @@ class Sidebar(QScrollArea):
         size_slider.setFixedWidth(WIDTH - 40)
         sl.addWidget(size_slider)
         lay.addWidget(self.size_row)
-        lay.addStretch(1)
+        self._lay.addStretch(1)
         self.setWidget(body)
+
+    def _section(self, title: str, stretch: bool = False) -> QVBoxLayout:
+        """One resizable section (its heading and content) and the separator below it."""
+        body = QWidget()
+        body.setObjectName("sidebarSection")
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(16, 4, 16, 4)
+        lay.setSpacing(6)
+        heading = _heading(title)
+        lay.addWidget(heading)
+        out = QVBoxLayout()
+        out.setContentsMargins(0, 0, 0, 0)
+        out.setSpacing(6)
+        lay.addLayout(out, 1 if stretch else 0)
+        if not stretch:
+            lay.addStretch(1)
+        area = _SectionArea(body, heading.sizeHint().height() + 8, PEOPLE_HEIGHT if stretch else None)
+        self._lay.addWidget(area)
+        self._lay.addWidget(_Grip(area, self._changed))
+        self.sections[title] = area
+        return out
+
+    def _changed(self) -> None:
+        self.sizes_changed.emit(self.layout_sizes())
+
+    def layout_sizes(self) -> dict[str, int]:
+        """The dragged heights (sections at their natural height are left out)."""
+        return {t: a.custom for t, a in self.sections.items() if a.custom is not None}
+
+    def restore_layout(self, sizes: dict[str, int]) -> None:
+        for title, area in self.sections.items():
+            h = sizes.get(title)
+            area.set_height(int(h) if isinstance(h, int | float) else None)
+
+    def reset_layout(self) -> None:
+        """Every section at its natural height again."""
+        self.restore_layout({})
+        self._changed()
 
     # -- content -------------------------------------------------------------------------
 

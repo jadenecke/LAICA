@@ -37,8 +37,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 - `core/zoom.py`: the large view's zoom is a float (`ViewerState.scale`, `None` = fit, max 200 %);
   keys step through `ZOOM_STOPS`. `core/navigation.py` (next unmarked), `core/recent.py`.
 - `platform/reveal.py`: show a file in Finder / Explorer / the freedesktop file manager.
-- `ui/sidebar.py`: the information sidebar (folder, progress, filter chips, group, photo info,
-  view, thumbnail size). Group names are edited in the gallery (`ui/group_name_edit.py`, opened by
+- `ui/sidebar.py`: the information sidebar (folder, progress, filter chips, group, people, type,
+  photo info, view, thumbnail size). Each section is a `_SectionArea` with a draggable `_Grip`
+  below it (dragged heights in the preference `view.sidebar_layout`, JSON; double-click = natural). Group names are edited in the gallery (`ui/group_name_edit.py`, opened by
   `GalleryList.start_rename` over the band title or header). The status bar only carries short `notify()` messages.
 - Feature 003: `core/similarity.py` (CPU descriptors: pHash, Lab grid, HSV histogram),
   `core/grouping.py` (`suggest`, `Grouping`, merge/split/move/rename/regroup), `core/export.py`

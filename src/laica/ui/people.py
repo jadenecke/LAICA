@@ -356,6 +356,38 @@ class PeopleController:
         self.apply(fz.name_faces(faces, person, new=new))
         return f"{len({f.item for f in faces})} photos named {person.name}"
 
+    def merge_many(self, keys: Sequence[str], into: str) -> str:
+        """Merge several rows (persons or face groups) into one person, in one undoable step.
+
+        The row merged into is kept, except that a name the user gave wins over a placeholder
+        ("Unnamed person N"): dropping Anna onto "Unnamed person 4" keeps Anna. A face group
+        merged into nothing named yet becomes a new placeholder person.
+        """
+        rows = [k for k in dict.fromkeys([into, *keys]) if self.faces_of(k) or k in self.persons]
+        if len(rows) < 2:
+            return "Select two or more people to merge"
+
+        def user_named(k: str) -> bool:
+            return k in self.persons and not fz.is_auto_name(self.persons[k].name)
+
+        keep_key = into if user_named(into) else next((k for k in rows if user_named(k)), into)
+        new_person = keep_key not in self.persons
+        keep = self.persons[keep_key] if not new_person else Person(
+            uuid.uuid4().hex, fz.next_auto_names([p.name for p in self.persons.values()], 1)[0])
+        before: list[Face] = []
+        gone: list[Person] = []
+        for k in rows:
+            if k == keep_key and not new_person:
+                continue
+            before.extend(self.faces_of(k))
+            if k in self.persons:
+                gone.append(self.persons[k])
+        after = tuple(replace(f, person_id=keep.id) if f.person_id  # named, confirmed or suggested
+                      else replace(f, state=FaceState.NAMED, person_id=keep.id, similarity=None) for f in before)
+        self.apply(PeopleChange(tuple(before), after, "Merge persons", tuple(gone),
+                                (keep,) if new_person else ()))
+        return f"{len(rows)} merged into {keep.name}"
+
     def merge(self, key: str, into: str) -> str:
         """Merge row ``key`` into row ``into`` (persons or clusters)."""
         if key in self.persons and into in self.persons:

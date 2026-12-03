@@ -84,6 +84,8 @@ file. {key:edit.undo} undoes any decision.</p>
 zoom where the pointer is (up to 200 %); swipe with two fingers or drag to move around.
 {key:zoom.toggle} switches between fit and 100 %. The sidebar on the right shows the camera,
 lens and exposure of the selected photo and your progress; {key:view.sidebar} hides or shows it.
+Drag the line below a section to make it taller or smaller (double-click the line for its natural
+size); LAICA remembers the sizes.
 {key:loupe.leave} goes back to the gallery.</p>
 
 <h3>5. Series of photos</h3>
@@ -121,13 +123,16 @@ between stacks; {key:filter.composites}, {key:filter.brackets}, {key:filter.pano
 <p>LAICA can find the faces in your photos — after you allow it once, and only on this computer.
 Faces that look alike join the person library as “Unnamed person 1, 2 …” and appear in the
 sidebar's People list ({key:people.focus} goes there, or right-click a row):
-{key:people.name} names or renames one, {key:people.merge_next} merges it with the next,
+{key:people.name} names or renames one, {key:people.merge_next} merges it with the next; select
+several (⌘ / Ctrl / Shift + click) and press {key:people.merge_selected}, or drag rows onto another
+row, to make them one person;
 {key:people.ignore} forgets faces you don't care about. {key:people.filter_this}
 shows only that person's photos ({key:people.filter_add_all} / {key:people.filter_add_any} add a
 second person, together or either); {key:people.find} finds a person by typing a name. In other
 folders LAICA suggests these people (marked “?”): {key:people.confirm} confirms the
 suggestions in a photo, {key:people.confirm_person} all of a person. {key:people.frames} shows face
-frames in the large view. {key:people.library} opens the person library, where you can delete a
+frames in the large view. {key:people.library} opens the person library, where {key:library.data} shows everything stored
+about a person and you can delete a
 person or clear all people data — that cannot be undone, and your photos are never touched.</p>
 
 <h3>9. Finish</h3>

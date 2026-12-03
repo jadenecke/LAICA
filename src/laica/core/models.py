@@ -180,6 +180,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "view.chrome_hidden": "false",
     # Information sidebar
     "view.sidebar": "true",
+    "view.sidebar_layout": "",  # dragged section heights, JSON {title: px}; "" = natural heights
     # Feature 003 (specs/003-photo-groups/data-model.md, Preferences)
     "view.groups": "true",
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each

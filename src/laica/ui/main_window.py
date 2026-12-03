@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import OrderedDict
 from collections.abc import Callable, Hashable, Sequence
 from datetime import datetime
@@ -288,6 +289,13 @@ class MainWindow(QMainWindow):
         # -- information sidebar (the status bar only carries short messages) ----------------
         self.sidebar = Sidebar(self.gallery.size_slider)
         self.sidebar.filter_clicked.connect(self.on_filter_chip)
+        # Section sizes (dragged separators) survive restarts
+        try:
+            layout = json.loads(self.store.get_setting("view.sidebar_layout") or "{}")
+        except ValueError:
+            layout = {}
+        self.sidebar.restore_layout(layout if isinstance(layout, dict) else {})
+        self.sidebar.sizes_changed.connect(self._save_sidebar_layout)
         # Feature 005: people (a separate database next to the catalog, research F7)
         self.people = PeopleController(self, PeopleStore(self.store.db_path.parent / "people.sqlite3"))
         self.people.on_changed = self._refresh_people
@@ -299,6 +307,7 @@ class MainWindow(QMainWindow):
         self.model.people_of = self._people_badge
         self.sidebar.people.row_activated.connect(lambda key: self.filter_by_person(key))
         self.sidebar.people.menu_requested.connect(lambda _key, pos: self.show_people_menu(pos))
+        self.sidebar.people.list.merge_dropped.connect(self.merge_people)
         self.loupe.faces_for = self._face_frames
         self.loupe.face_clicked.connect(self._face_menu)
         self.gallery.list.rename_committed.connect(self.finish_rename)
@@ -527,6 +536,8 @@ class MainWindow(QMainWindow):
         r.register("people.name", "Name person…", ["F2"], [P], self.name_person, group="People")
         r.register("people.merge_next", "Merge with the next person", ["M"], [P], self.merge_person_next,
                    group="People")
+        r.register("people.merge_selected", "Merge the selected people into one", ["Shift+M"], [P],
+                   self.merge_selected_people, group="People")
         r.register("people.ignore", "Ignore these faces", ["Delete", "Backspace"], [P], self.ignore_person_row,
                    group="People")
         r.register("people.leave", "Back to the photos", ["Escape"], [P], self.leave_people, group="People")
@@ -548,6 +559,8 @@ class MainWindow(QMainWindow):
                    group="People")
         lib = lambda name: (lambda: self._library_call(name))  # noqa: E731
         r.register("library.rename", "Rename person", ["F2"], [B], lib("rename_current"), group="Person library")
+        r.register("library.data", "Show stored data of this person", ["I"], [B], lib("show_data"),
+                   group="Person library")
         r.register("library.merge", "Merge selected persons", ["M"], [B], lib("merge_selected"),
                    group="Person library")
         r.register("library.delete", "Delete person…", ["Delete", "Backspace"], [B], lib("delete_current"),
@@ -1808,6 +1821,9 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         named = row is not None and row.is_person and not is_auto_name(row.title)
         add(menu, "people.name", ok, "Rename…" if named else "Name…")
+        n_sel = len(sec.selected_keys())
+        if n_sel > 1:
+            add(menu, "people.merge_selected", True, f"Merge {n_sel} people into one")
         add(menu, "people.merge_next", ok and row is not None and sec.next_row(row.key) is not None)
         if row is not None:
             key = row.key
@@ -2630,6 +2646,10 @@ class MainWindow(QMainWindow):
     @property
     def sidebar_on(self) -> bool:
         return self.store.get_bool("view.sidebar")
+
+    def _save_sidebar_layout(self, sizes: dict[str, int]) -> None:
+        if not self.store.read_only:
+            self.store.set_setting("view.sidebar_layout", json.dumps(sizes) if sizes else "")
 
     def toggle_sidebar(self) -> None:
         self.set_sidebar_visible(self.sidebar.isHidden())
@@ -3604,6 +3624,21 @@ class MainWindow(QMainWindow):
             self.notify("No next person to merge with", 2000)
             return
         self._people_message(lambda: self.people.merge(nxt.key, row.key))
+
+    def merge_people(self, keys: list[str], into: str) -> None:
+        """Rows dragged onto another row, or several selected rows: one person (undoable)."""
+        self._people_message(lambda: self.people.merge_many(keys, into))
+
+    def merge_selected_people(self) -> None:
+        """Shift+M / right-click: the selected rows become one person (the current row's, unless
+        only another one has a real name)."""
+        sec = self.sidebar.people
+        keys = sec.selected_keys()
+        into = sec.current_key() if sec.current_key() in keys else (keys[0] if keys else None)
+        if into is None or len(keys) < 2:
+            self.notify("Select two or more people (Mod / Shift + click) to merge them", 2500)
+            return
+        self.merge_people([k for k in keys if k != into], into)
 
     def ignore_person_row(self) -> None:
         row = self.sidebar.people.current_row()

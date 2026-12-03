@@ -42,6 +42,7 @@ class PersonLibraryDialog(QDialog):
         self.window_ = parent
         self.open_folder: tuple[str, str] | None = None  # (folder, person id) to open after closing
         self.last_report = ""
+        self.last_data = ""
         self.setWindowTitle("Person library")
         self.setModal(True)
         self.resize(620, 460)
@@ -67,6 +68,7 @@ class PersonLibraryDialog(QDialog):
         lay.addWidget(self.report)
         buttons = QHBoxLayout()
         for text, slot in (("Rename  F2", self.rename_current), ("Merge  M", self.merge_selected),
+                           ("Stored data…  I", self.show_data),
                            ("Delete…  Del", self.delete_current), ("Clear all people data…", self.clear_all)):
             b = QPushButton(text)
             b.setAutoDefault(False)
@@ -218,6 +220,20 @@ class PersonLibraryDialog(QDialog):
         self.last_report = f"{counts['persons']} persons and {counts['faces']} faces removed"
         self.report.setText(self.last_report)
         self.rebuild()
+
+    def show_data(self) -> None:
+        """Everything stored about the selected person (not the photos they are in)."""
+        pid = self.current_person()
+        if pid is None:
+            return
+        from laica.ui.person_data import PersonDataDialog, person_report
+
+        store = self.people.store
+        text = person_report(self.people.sync(lambda: store.person_record(pid)))
+        self.last_data = text
+        if getattr(self.window_, "_confirm_override", None) is not None:  # tests: no modal dialog
+            return
+        PersonDataDialog(self, self.people.label(pid), text).exec()
 
     def open_current_folder(self) -> None:
         item = self.folders.currentItem()

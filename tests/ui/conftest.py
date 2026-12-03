@@ -31,7 +31,9 @@ def window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     import sys
 
     sys.setswitchinterval(0.001)  # as in laica.app.create_app
-    apply_theme(app)  # type: ignore[arg-type]
+    if app.property("laica_themed") is None:  # once: re-styling repolishes every widget alive
+        apply_theme(app)  # type: ignore[arg-type]
+        app.setProperty("laica_themed", True)
     store = SessionStore(tmp_path / "sessions.sqlite3")
     gc_guard.install(app)  # as in laica.app.create_app
     registry = ActionRegistry()
@@ -43,6 +45,8 @@ def window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     yield w
     w.shutdown()
     w.close()
+    w.deleteLater()  # closed windows would otherwise pile up for the whole session
+    QApplication.processEvents()
     store.close()
 
 

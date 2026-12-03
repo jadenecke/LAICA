@@ -201,6 +201,27 @@ class PeopleStore:
                     (p.id, p.name, name_key(p.name), now, now),
                 )
 
+    def person_record(self, person_id: str) -> dict[str, object]:
+        """Everything stored about one person, as plain rows (the "stored data" view, FR-016):
+        the person, its example faces, the folder faces linked to it and its rejections."""
+        with self._lock:
+            c = self._conn
+            person = c.execute("SELECT * FROM person WHERE id=?", (person_id,)).fetchone()
+            examples = c.execute("SELECT * FROM example_face WHERE person_id=? ORDER BY position",
+                                 (person_id,)).fetchall()
+            faces = c.execute("SELECT * FROM face WHERE person_id=? ORDER BY folder, item, id",
+                              (person_id,)).fetchall()
+            rejections = c.execute(
+                "SELECT r.face_id, f.folder, f.item FROM rejection r LEFT JOIN face f ON f.id = r.face_id "
+                "WHERE r.person_id=? ORDER BY f.folder, f.item", (person_id,)).fetchall()
+        return {
+            "person": dict(person) if person is not None else None,
+            "examples": [dict(r) for r in examples],
+            "faces": [dict(r) for r in faces],
+            "rejections": [dict(r) for r in rejections],
+            "path": str(self.path),
+        }
+
     def person_folders(self, person_id: str) -> list[tuple[str, int]]:
         """``(folder, number of photos)`` where the person counts (named, confirmed, suggested)."""
         with self._lock:

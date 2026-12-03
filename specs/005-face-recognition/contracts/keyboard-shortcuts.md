@@ -12,6 +12,8 @@ Extends features 001–004. "Mod" = Ctrl / Cmd. Contexts: G gallery, L large vie
 | `people.filter_this` | Show this person's photos | Enter | P | Filter by the selected person / cluster (Shift+Enter: add "together", Alt+Enter: add "either") |
 | `people.name` | Name person… | F2 | P | Name the selected cluster (new or existing person) or rename the person |
 | `people.merge_next` | Merge with next | M | P | Merge the selected person / cluster with the next in the list |
+| `library.data` | Show stored data of this person | I | B | Everything stored about the person (record, example faces as numbers, linked faces, "not this person" answers); thumbnails listed by size only. Copy all |
+| `people.merge_selected` | Merge the selected people into one | Shift+M | P | Several rows selected (Mod / Shift + click), also from the right-click menu; dragging rows onto another row does the same. One undoable step; a name the user gave wins over "Unnamed person N" |
 | `people.ignore` | Ignore faces | Delete, Backspace | P | Mark the selected cluster's faces as ignored |
 | `people.leave` | Back to the photos | Escape | P | Focus returns to the gallery / large view |
 | `people.confirm` | Confirm suggestions in this photo | Y | G, L | Suggested names in the current photo become confirmed |
