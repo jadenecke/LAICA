@@ -12,8 +12,8 @@ Constants are provisional until calibrated on the user's samples; any change bum
 | `MIN_FACE_PX` | 24 px | Smaller faces (in that preview) are dropped |
 | `MIN_SCORE` | 0.85 | Detection confidence below this is dropped |
 | `MAX_FACES` | 40 | Per photo, largest first |
-| `CLUSTER_SIM` | 0.45 | Cosine similarity that links two unnamed faces |
-| `CLUSTER_MEAN` | 0.40 | A cluster whose members are on average less alike is split (no chaining) |
+| `CLUSTER_SIM` | 0.30 | Average cosine similarity at which two groups of unnamed faces join (calibrated 2026-12-03 on a private sample set of labelled faces; 0.45 split people into ~2.5× as many pieces) |
+| `CLUSTER_MEAN` | 0.30 | A cluster whose members are on average less alike is split (no chaining) |
 | `MATCH_SIM` | 0.50 | Minimum similarity to a person's best example face for a suggestion |
 | `MATCH_MARGIN` | 0.08 | Required lead over the next-best person |
 | `EXAMPLES_MAX` | 20 | Example faces per person used for recognition (`LAICA_FACE_EXAMPLES=n` overrides it for calibration). **Temporary (T050):** while `EXAMPLES_STORE_ALL` is on, every named / confirmed face is stored as an example and recognition uses `EXAMPLES_MAX` of them; switched off before the release |
@@ -23,7 +23,9 @@ Constants are provisional until calibrated on the user's samples; any change bum
 1. **Finding** runs only when `faces.enabled` and consent is `given`, after the folder's
    descriptors, at `Priority.ANALYSIS`, cancellable, per item once (a JPG+RAW pair once; each
    stack frame); cached by item signature; never writes into photo folders.
-2. **Clusters** are computed for UNNAMED faces of the open folder only; deterministic numbering by
+2. **Clusters** are computed for UNNAMED faces of the open folder only, by average linkage; two
+   faces of the same photo are never in one cluster (one person is not twice in one photo — this
+   keeps look-alikes apart at the lower `CLUSTER_SIM`); deterministic numbering by
    first appearance in gallery order; a one-face cluster is listed under "Other faces".
    2a. **Clusters join the library** (change request 2026-12-03): once the folder's analysis has
    finished, every cluster of two or more faces becomes a library person named "Unnamed person N"

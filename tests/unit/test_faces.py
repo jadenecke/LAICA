@@ -243,3 +243,26 @@ def test_lookalike_order_puts_alike_people_side_by_side() -> None:
     assert sorted(order) == [0, 1, 2, 3]
     assert abs(order.index(0) - order.index(2)) == 1  # a and its look-alike next to each other
     assert fz.lookalike_order([], []) == []
+
+
+def test_faces_of_one_photo_are_never_one_group() -> None:
+    """Calibration 2026-12-03: one person is not twice in one photo, so two alike faces of the
+    same photo (twins, a mirror, siblings) stay apart while the others still join them."""
+    a = person(20)
+    vs = faces(a, 4, seed=3)
+    same_photo = [mk("IMG1", vs[0]), mk("IMG1", vs[1])]
+    rest = [mk("IMG2", vs[2]), mk("IMG3", vs[3])]
+    groups = fz.clusters(same_photo + rest)
+    together = [g for g in groups if len(g) > 1]
+    assert all(len({f.item for f in g}) == len(g) for g in groups)
+    assert together and max(len(g) for g in together) == 3
+
+
+def test_clustering_a_thousand_faces_is_fast() -> None:
+    import time
+
+    all_faces, _ = shoot(40, 30)
+    t = time.perf_counter()
+    groups = fz.clusters(all_faces)
+    assert time.perf_counter() - t < 2.0
+    assert len([g for g in groups if len(g) > 1]) >= 40

@@ -22,8 +22,8 @@ from laica.core.models import ExampleFace, Face, FaceState, PeopleChange, Person
 FACES_VERSION = 1
 
 # contracts/recognition-rules.md (version 1); provisional until calibrated (tasks T050)
-CLUSTER_SIM = 0.45
-CLUSTER_MEAN = 0.40
+CLUSTER_SIM = 0.30  # calibrated 2026-12-03 on a private sample set (was 0.45: people split up)
+CLUSTER_MEAN = 0.30
 MATCH_SIM = 0.50
 MATCH_MARGIN = 0.08
 
@@ -84,11 +84,13 @@ def _components(sims: Vec, threshold: float) -> list[list[int]]:
     return list(groups.values())
 
 
-def _average_link(idx: list[int], sims: Vec) -> list[list[int]]:
+def _average_link(idx: list[int], sims: Vec, apart: NDArray[np.bool_]) -> list[list[int]]:
     """Average-linkage clustering of one component: two groups merge only while their faces are
-    alike on average (≥ CLUSTER_SIM) — one unclear face resembling two people cannot join them.
+    alike on average (≥ CLUSTER_SIM) — one unclear face resembling two people cannot join them —
+    and never when they share a photo (``apart``: one person is not twice in one photo).
 
-    Vectorised: ``total[a, b]`` is the sum of similarities between groups a and b.
+    Each group keeps its best partner, so a merge only re-checks the rows it touched (fast for
+    a component of a thousand faces). ``total[a, b]`` is the sum of similarities of groups a, b.
     """
     k = len(idx)
     if k == 1:
@@ -96,29 +98,47 @@ def _average_link(idx: list[int], sims: Vec) -> list[list[int]]:
     total = sims[np.ix_(idx, idx)].astype(np.float64)
     size = np.ones(k)
     alive = np.ones(k, dtype=bool)
+    blocked = apart[np.ix_(idx, idx)].copy()
+    np.fill_diagonal(blocked, True)
+    avg = np.where(blocked, -np.inf, total)
+    best_j = avg.argmax(axis=1)
+    best = avg[np.arange(k), best_j]
     members: list[list[int]] = [[i] for i in idx]
-    while alive.sum() > 1:
-        avg = total / np.outer(size, size)
-        avg[~alive, :] = -np.inf
-        avg[:, ~alive] = -np.inf
-        np.fill_diagonal(avg, -np.inf)
-        a, b = divmod(int(np.argmax(avg)), k)
-        if avg[a, b] < CLUSTER_SIM:
+    while True:
+        a = int(np.argmax(best))
+        if best[a] < CLUSTER_SIM:
             break
-        a, b = min(a, b), max(a, b)
+        a, b = sorted((a, int(best_j[a])))
         total[a, :] += total[b, :]
-        total[:, a] += total[:, b]
+        total[:, a] = total[a, :]
         size[a] += size[b]
         alive[b] = False
+        blocked[a, :] |= blocked[b, :]
+        blocked[:, a] = blocked[a, :]
         members[a] = members[a] + members[b]
+        row = total[a, :] / (size[a] * size)
+        row[blocked[a, :] | ~alive] = -np.inf
+        avg[a, :] = row
+        avg[:, a] = row
+        avg[b, :] = -np.inf
+        avg[:, b] = -np.inf
+        best[b] = -np.inf
+        stale = np.nonzero(alive & ((best_j == a) | (best_j == b)))[0].tolist()
+        for i in {*stale, a}:
+            best_j[i] = int(np.argmax(avg[i]))
+            best[i] = avg[i, best_j[i]]
+        better = alive & (avg[:, a] > best)
+        better[a] = False
+        best_j[better] = a
+        best[better] = avg[better, a]
     return [members[i] for i in range(k) if alive[i]]
 
 
-def _split(idx: list[int], sims: Vec) -> list[list[int]]:
+def _split(idx: list[int], sims: Vec, apart: NDArray[np.bool_]) -> list[list[int]]:
     """Split a single-link component into average-link groups whose members are alike on
     average (≥ CLUSTER_MEAN within a group)."""
     out: list[list[int]] = []
-    for g in _average_link(idx, sims):
+    for g in _average_link(idx, sims, apart):
         if len(g) >= 3:
             sub = sims[np.ix_(g, g)]
             mean = (float(sub.sum()) - len(g)) / (len(g) * (len(g) - 1))
@@ -138,9 +158,11 @@ def clusters(faces: Sequence[Face], order: Mapping[str, int] | None = None) -> l
         return []
     m = _matrix(unnamed)
     sims = m @ m.T
+    photo = np.array([f.item for f in unnamed])
+    apart = photo[:, None] == photo[None, :]  # faces of one photo are different people
     groups: list[list[int]] = []
     for comp in _components(sims, CLUSTER_SIM):
-        groups.extend(_split(sorted(comp), sims))
+        groups.extend(_split(sorted(comp), sims, apart))
     groups.sort(key=lambda g: (len(g) == 1, min(g)))
     return [[unnamed[i] for i in sorted(g)] for g in groups]
 
