@@ -8,8 +8,7 @@
 
 After the similarity descriptors, LAICA measures every photo once in the background (decode pool,
 1600 px preview): exposure statistics and a 12 × 8 sharpness map, cached in the culling catalog.
-Pure rules turn these measurements — together with stacks, faces, the camera's focus point and the
-chosen level — into explainable suggestions (black, blurred, subject out of focus, white, badly
+Pure rules turn these measurements — together with stacks, faces and the chosen level — into explainable suggestions (black, blurred, subject out of focus, white, badly
 exposed, accidental, eyes closed). Suggested photos are shown in a "Suggested to remove" section
 after the last group, ordered by reason; the section is only a view, so a photo's group membership
 never changes and taking it back (not a reject / keep / unmark) puts it back where it belongs.
@@ -95,7 +94,6 @@ src/laica/
 │   ├── history.py           # + apply / undo SuggestionChange
 │   ├── session_store.py     # schema v4: item_quality, suggestion_state, photo_group.dup_check
 │   ├── grouping.py          # dup_check follows rename / merge / split
-│   ├── makernotes.py        # + ShotInfo.focus_point (Fujifilm FocusPixel)
 │   ├── people_store.py      # + face.eyes_closed
 │   └── finalize.py          # (unchanged rules; the dialog shows the open count)
 ├── imaging/

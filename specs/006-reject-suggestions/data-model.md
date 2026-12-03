@@ -33,7 +33,7 @@ unmark); undo restores the previous state exactly. A new reason that was not dis
 
 `Suggestion(item_key, reasons: tuple[ReasonHit, ...])` with `ReasonHit(reason, strength 0–1,
 detail: str)` — computed by `core/rejects.py` from QualityMeasure + context (stack role, faces,
-focus point, eye states, level, switches, user decision, SuggestionState). Section membership:
+eye states, level, switches, user decision, SuggestionState). Section membership:
 open suggestions and `CONFIRMED` items; never items the user marked keep/reject themselves without
 a suggestion (FR-002, FR-011a).
 

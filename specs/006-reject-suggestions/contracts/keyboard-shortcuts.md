@@ -12,7 +12,7 @@ implementation.
 | `rejects.prev` | Previous suggestion | Shift+B | G, L | |
 | `rejects.reject_all` | Reject all suggested | Mod+Shift+B | G, L | All open suggestions (active filters respected) → rejected, stay in the section; one undo step; message with the number |
 | `rejects.dismiss` | Not a reject | D | G, L | Selected suggested photo(s) / marked duplicates leave the section / lose the tab, unmarked, not suggested again; one undo step |
-| `rejects.details` | Show why | Shift+D | L | Marks the checked area (face / focus point / sharpest area) and shows the detail text |
+| `rejects.details` | Show why | Shift+D | L | Marks the checked faces and the sharpest area and shows the detail text |
 | `rejects.group_duplicates` | Suggest weaker duplicates in this group on / off | Mod+Shift+D | G, L | For the current photo's group; also in the group's right-click menu |
 | `rejects.group_reject_marked` | Reject marked duplicates of this group | Alt+Shift+X | G, L | One undo step; frames stay in the group, shown as rejected |
 | `filter.suggested` | Filter: suggested to remove | Alt+B | G, L | Sidebar filter chip; shows only the section |

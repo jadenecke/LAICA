@@ -26,9 +26,10 @@
    (group / single); re-open the folder — not suggested again.
 5. **V5** Merge two groups while a photo is in the section, then take it back: it appears in the
    merged group.
-6. **V6** A night sky with stars, an HDR bracket and a panning shot with a sharp subject are not
-   suggested.
-7. **V7** Large view on a "Subject out of focus" photo, `Shift+D`: the face / focus area is marked
+6. **V6** A night sky with stars, an HDR bracket, a panning shot with a sharp subject, a photo
+   with a soft face in front of a sharp face further back, and a focus-and-recompose shot with the
+   sharp person at the side are not suggested.
+7. **V7** Large view on a "Subject out of focus" photo, `Shift+D`: the checked faces and the sharpest area are marked
    and the reason text is shown.
 8. **V8** Right-click a burst group → "Suggest weaker duplicates in this group": softer frames get
    a tab and stay in the group; `Alt+Shift+X` rejects them; other groups are untouched.

@@ -40,9 +40,12 @@ From the user's description:
    misfire.
 2. **Blurred photo** — the whole photo is unsharp: camera shake, motion blur, or focus missed
    everywhere.
-3. **Subject out of focus** — the main subject is soft while something else in the photo is sharp
-   (focus hit the background or foreground). The subject is a found face (feature 005) or, when
-   the camera recorded it, the focus point.
+3. **Subject out of focus** — **no** face in the photo is sharp while something else in the photo
+   is clearly sharp (focus hit the background or foreground). Faces come from feature 005. One
+   sharp face is enough to keep the photo out of this reason, whether it is the largest face or a
+   smaller face further back (a soft face in front of a sharp one is normal depth of field). The
+   camera's recorded focus point is **not** used: with focus-and-recompose (focus in the centre,
+   then shift the camera) it no longer marks where the subject is.
 
 Additional reasons proposed for this feature:
 
@@ -86,6 +89,11 @@ only at the edge of the frame. They may be revisited in a later feature.
   heading per reason in the order of the reason list (black, blurred, subject out of focus, white,
   badly exposed, accidental, eyes closed), in time order within each; a photo with several reasons
   appears once, under its first reason in that order, with all its reasons on the tile.
+- Q: Which face decides "Subject out of focus" — and may the camera's focus point be used? → A:
+  **Any sharp face** keeps the photo out of this reason (a soft large face in front of a sharp
+  smaller face further back is fine); the reason applies only when **every** usable face is soft
+  while something else is sharp. The **focus point is not used**, because the user focuses and
+  recomposes (focus fixed, camera shifted sideways / up / down), so it does not mark the subject.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -172,7 +180,7 @@ checked area are shown; step through suggestions only with the keyboard.
 1. **Given** a suggested photo in the large view, **When** it is shown, **Then** its reason(s)
    are visible in words and visibly distinct from a user decision.
 2. **Given** a "Subject out of focus" suggestion, **When** the user asks for details, **Then** the
-   subject area that was checked (face or focus point) is marked on the photo.
+   faces that were checked (and the sharpest area of the photo) are marked on the photo.
 3. **Given** suggestions exist, **When** the user presses the "next suggestion" key, **Then** the
    next suggested photo is selected, in gallery and large view.
 
@@ -247,10 +255,15 @@ marked frames of that group.
   creative defocus): the cautious default only suggests photos without any sharp area; a sharp
   subject on a blurred background is fine.
 - **Closed stacks** are suggested and taken back as one unit (the stack), not frame by frame.
-- **No face and no focus point recorded**: "Subject out of focus" cannot be judged and is not
-  suggested; the other reasons still apply.
-- **Face recognition off or not allowed**: "Subject out of focus" uses only the focus point;
-  "Eyes closed" is not available. No face data is created by this feature.
+- **No usable face** (none found, or all too small): "Subject out of focus" cannot be judged and is
+  not suggested; the other reasons still apply.
+- **Several faces at different distances**: one sharp face is enough — the photo is not suggested
+  for "Subject out of focus", even if a larger face in front is soft.
+- **Focus and recompose** (focus locked in the centre, camera shifted so the subject sits at a
+  side, top or bottom): the subject is found where it is in the photo (faces), never assumed at the
+  camera's focus point, so these photos are judged like any other.
+- **Face recognition off or not allowed**: "Subject out of focus" and "Eyes closed" are not
+  available; the other reasons still apply. No face data is created by this feature.
 - **Unreadable or missing files**: not analysed, never suggested.
 - **Photo changed on disk** (edited, replaced): the analysis is repeated; earlier "not a reject"
   answers for the old version no longer apply.
@@ -279,8 +292,10 @@ marked frames of that group.
   Measured on a reference set, at most 3 % of the photos a user wants to keep may be suggested.
 - **FR-005**: Exposure reasons MUST NOT be applied to single frames of an exposure bracket or HDR
   stack, and "Accidental shot" MUST NOT be applied to frames of a panorama stack.
-- **FR-006**: "Subject out of focus" MUST only be suggested when a subject is known (a found face,
-  or the camera's recorded focus point) and another part of the photo is clearly sharper.
+- **FR-006**: "Subject out of focus" MUST only be suggested when at least one usable face was found
+  (face recognition on), **none** of the usable faces is sharp (a face counts as sharp when its
+  sharpest part is), and another part of the photo is clearly sharp. The camera's recorded focus
+  point MUST NOT be used to locate the subject (focus-and-recompose).
 - **FR-007**: "Eyes closed" MUST only be available when face recognition (feature 005) is on and
   allowed; it MUST only be suggested when every found face in the photo has closed eyes.
 
@@ -384,8 +399,8 @@ marked frames of that group.
   (constitution Principle VI).
 - Sharpness is judged on the best available preview (embedded JPEG or paired JPEG) at a reduced
   size; a full RAW decode is not needed for these reasons.
-- The camera's focus point is used only where the camera records it in the file and LAICA can
-  read it (feature 004's maker-note reader); otherwise only faces define the subject.
+- The subject is defined by found faces only. Photos without faces (landscapes, products) can be
+  suggested as "Blurred" (nothing sharp) but not as "Subject out of focus".
 - Calibration of the limits on the user's own photos (with a few labelled failed frames) is done at
   the end of the feature, as in feature 005; until then the limits are provisional and cautious.
 - All analysis runs on the CPU within the existing background analysis (after the photo

@@ -43,16 +43,17 @@ calibration on the user's photos (last task, as in feature 005).
 ## R3 — Deciding a reason (cautious by design)
 
 - **Decision**: pure rules in `core/rejects.py` over the measurements plus context (stack role,
-  faces, focus point, level). Each reason has a *strength* in 0–1; a reason is suggested when its
+  faces, level). Each reason has a *strength* in 0–1; a reason is suggested when its
   strength reaches the level's limit (`cautious` default, `normal`). Exact limits and their
   meaning are in the contract. Highlights:
   - **Black / White frame**: 99th percentile ≤ limit and ≥ 98 % near-black (or the mirror for
     white). A night sky with stars or a low-key portrait has a 99th percentile far above it.
-  - **Blurred**: `sharp_peak` below the blur limit **and** no face / focus area is sharp. A
-    panning shot with a sharp subject keeps a sharp tile → not suggested.
-  - **Subject out of focus**: subject sharpness (tiles under the largest face, or around the focus
-    point) ≤ 25 % of `sharp_peak` **and** `sharp_peak` is clearly sharp (something else is in
-    focus). Faces smaller than 4 % of the image width are not used as subject (too few pixels).
+  - **Blurred**: `sharp_peak` below the blur limit **and** no face is sharp. A panning shot with a
+    sharp subject keeps a sharp tile → not suggested.
+  - **Subject out of focus**: **every** usable face is soft — a face's sharpness is its *sharpest*
+    tile (eyes in focus are enough) — at ≤ 25 % of `sharp_peak`, **and** `sharp_peak` is clearly
+    sharp (something else is in focus). One sharp face anywhere (also a smaller one further back)
+    keeps the photo out. Faces smaller than 4 % of the image width are not used (too few pixels).
   - **Badly exposed**: ≥ 70 % near-black or ≥ 50 % near-white (cautious), not a frame of a bracket
     / HDR stack (FR-005); a whole closed stack is judged by its best frame.
   - **Accidental shot**: luminance standard deviation and detail both very low **and** blurred;
@@ -64,18 +65,19 @@ calibration on the user's photos (last task, as in feature 005).
   strong, explainable signal, and each reason states what was measured (FR-003) — e.g. "Nothing is
   sharp (sharpest area 12 % of a typical sharp photo)", "Face soft, background sharp".
 
-## R4 — The subject: faces and the camera's focus point
+## R4 — The subject: faces only (user clarification)
 
-- **Decision**: (1) faces from feature 005 when face recognition is on and the photo is analysed
-  (boxes are in the people database; the largest face is the subject, every face ≥ 4 % wide is
-  checked); (2) otherwise the camera's focus point where `core/makernotes.py` can read it —
-  Fujifilm `FocusPixel` (maker note 0x1023, x/y in sensor pixels) first, Canon / Sony / Nikon
-  later only if their fields are reliable; (3) otherwise "Subject out of focus" is not judged
-  (FR-006). The focus point is read in the existing metadata pass (`ShotInfo.focus_point`, as a
-  fraction of width / height).
-- **Rationale**: No new detector: faces already exist, and the focus point is what the
-  photographer chose. The user's samples are Fujifilm (testdata/mixed).
-- **Alternatives**: a saliency model (another model, weaker explanation).
+- **Decision**: the subject is the set of faces found by feature 005 (face recognition on, photo
+  analysed; boxes from the people database), each ≥ 4 % of the image width. Each face is checked;
+  the photo is suggested only if none of them is sharp. Without a usable face, "Subject out of
+  focus" is not judged (FR-006).
+- **Rationale**: The user often has a soft face in front and the intended, sharp face further back
+  (largest face ≠ subject), and focuses and recomposes (focus locked in the centre, camera shifted):
+  the recorded focus point then points at the wrong place and would make a well-focused photo look
+  "out of focus". Faces are located where they really are in the frame.
+- **Alternatives**: the largest face as subject (rejected: wrong for foreground faces); the camera's
+  focus point, Fujifilm `FocusPixel` (rejected: wrong after focus-and-recompose); a saliency model
+  (another model, weaker explanation).
 
 ## R5 — Storage
 
@@ -107,7 +109,7 @@ calibration on the user's photos (last task, as in feature 005).
 - **Decision**: inside one group with `dup_check` on (or all groups when switched on in the
   settings): photos form a *duplicate set* when their similarity descriptor score (feature 003) is
   ≥ `DUP_SIM` (very close) and their capture times are ≤ `DUP_GAP` = 2 s apart (single linkage
-  within the group). In each set the sharpest photo (subject sharpness if a subject is known, else
+  within the group). In each set the sharpest photo (the sharpest face if the frames have faces, else
   `sharp_peak`) is the reference; others are marked when their sharpness ≤ `DUP_RATIO` × the
   reference's. The reference and photos marked keep are never marked (FR-015d). Marks stay in the
   group with a tab naming the reference photo.

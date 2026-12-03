@@ -2,7 +2,7 @@
 
 Pure rules in `src/laica/core/rejects.py` (mypy strict, no Qt). Inputs: the photo's
 QualityMeasure ([data-model.md](../data-model.md)), its stack role (feature 004), its faces and
-eye states (feature 005, only when face recognition is on), its focus point, the user's decision
+eye states (feature 005, only when face recognition is on), the user's decision
 and SuggestionState, the level and the reason switches.
 
 ## Constants
@@ -15,7 +15,7 @@ and SuggestionState, the level and the reason switches.
 | `BLACK_SHARE` | ≥ 0.98 | ≥ 0.95 | share of near-black pixels (≤ 6/255) |
 | `WHITE_P01` / `WHITE_SHARE` | ≥ 0.95 / ≥ 0.98 | ≥ 0.92 / ≥ 0.95 | mirror of black |
 | `BLUR_PEAK` | ≤ 0.15 | ≤ 0.22 | `sharp_peak` relative to `SHARP_REF` (a typical sharp photo = 1.0) |
-| `SUBJECT_RATIO` | ≤ 0.25 | ≤ 0.35 | subject sharpness / `sharp_peak` for "Subject out of focus" |
+| `SUBJECT_RATIO` | ≤ 0.25 | ≤ 0.35 | sharpness of the *sharpest* usable face / `sharp_peak` for "Subject out of focus" |
 | `SUBJECT_PEAK_MIN` | ≥ 0.50 | ≥ 0.40 | `sharp_peak` must be clearly sharp (something else is in focus) |
 | `FACE_MIN_WIDTH` | 0.04 | 0.04 | faces narrower (share of image width) are not used |
 | `DARK_SHARE` / `BRIGHT_SHARE` | ≥ 0.70 / ≥ 0.50 | ≥ 0.60 / ≥ 0.40 | "Badly exposed" |
@@ -37,11 +37,12 @@ of the measurements bumps `QUALITY_VERSION`; a change of limits does not (reason
 3. **Stacks**: `EXPOSURE`, `BLACK`, `WHITE` are never applied to single frames of a bracket / HDR
    stack; `ACCIDENTAL` never to frames of a panorama stack (FR-005).
 4. **BLACK**: p99 ≤ `BLACK_P99` and black share ≥ `BLACK_SHARE`. **WHITE** mirrored.
-5. **BLURRED**: `sharp_peak` ≤ `BLUR_PEAK` and no subject tile is sharper than `BLUR_PEAK`.
-6. **SUBJECT_SOFT**: a subject exists (largest face ≥ `FACE_MIN_WIDTH`, else the focus point);
-   subject sharpness (mean of the tiles under the face box, or the 3 × 3 tiles around the focus
-   point) ≤ `SUBJECT_RATIO` × `sharp_peak`, and `sharp_peak` ≥ `SUBJECT_PEAK_MIN`. Not combined with
-   BLURRED (BLURRED wins).
+5. **BLURRED**: `sharp_peak` ≤ `BLUR_PEAK` and no face tile is sharper than `BLUR_PEAK`.
+6. **SUBJECT_SOFT**: at least one usable face (≥ `FACE_MIN_WIDTH`); a face's sharpness is the
+   **maximum** of the tiles its box covers (eyes in focus suffice); the **sharpest** usable face
+   ≤ `SUBJECT_RATIO` × `sharp_peak` (so one sharp face anywhere — also a smaller one behind a soft
+   foreground face — keeps the photo out), and `sharp_peak` ≥ `SUBJECT_PEAK_MIN`. The camera's
+   focus point is never used (focus-and-recompose). Not combined with BLURRED (BLURRED wins).
 7. **EXPOSURE**: dark share ≥ `DARK_SHARE` or bright share ≥ `BRIGHT_SHARE`, and not BLACK / WHITE.
 8. **ACCIDENTAL**: luminance std ≤ `ACCIDENTAL_STD`, detail ≤ `ACCIDENTAL_DETAIL` and BLURRED would
    apply; listed instead of BLURRED.
