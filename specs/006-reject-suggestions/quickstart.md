@@ -33,8 +33,8 @@
    and the reason text is shown.
 8. **V8** Right-click a burst group → "Suggest weaker duplicates in this group": softer frames get
    a tab and stay in the group; `Alt+Shift+X` rejects them; other groups are untouched.
+9. **V9** Finalize with open suggestions: the overview says "N suggestions not decided yet" and they
+   are not in the list of files to remove; `R` jumps to the section.
 10. **V10** Large view on a portrait with a blurred background, `Shift+S`: the sharp eyes / hair are
    covered by the coloured mask, the background is not; zoom to 100 % and pan — the mask stays
    aligned; next photo — the mask follows; in the comparison view each cell shows its mask.
-9. **V9** Finalize with open suggestions: the overview says "N suggestions not decided yet" and they
-   are not in the list of files to remove; `R` jumps to the section.

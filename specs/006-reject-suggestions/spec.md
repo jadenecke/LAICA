@@ -439,6 +439,9 @@ in and check the mask stays aligned; switch it off.
 - **SC-006**: While the analysis runs, browsing and marking photos keep the existing speed budgets;
   suggestions for a 1,000-photo folder are complete within 5 minutes on a typical laptop without a
   graphics card, and re-opening the folder shows them at once (cached).
+- **SC-007**: The sharpness mask appears within half a second of switching it on (or of moving to
+  the next photo while it is on) and covers the sharp areas a photographer points out on test
+  photos (sharp subject on a blurred background) with no visible misalignment at any zoom.
 
 ## Assumptions
 
