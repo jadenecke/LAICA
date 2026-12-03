@@ -24,7 +24,10 @@ class SettingsDialog(QDialog):
     shortcut_context = None  # widgets handle their own keys (Space toggles, Esc closes)
 
     def __init__(self, parent: QWidget, store: SessionStore, on_reset: Callable[[], None] | None = None,
-                 on_shortcuts: Callable[[], None] | None = None) -> None:
+                 on_shortcuts: Callable[[], None] | None = None,
+                 faces_enabled: Callable[[], bool] | None = None,
+                 on_toggle_faces: Callable[[], None] | None = None,
+                 on_clear_people: Callable[[], None] | None = None) -> None:
         super().__init__(parent)
         self.store = store
         self.setWindowTitle("Settings")
@@ -66,6 +69,25 @@ class SettingsDialog(QDialog):
         hint3.setWordWrap(True)
         hint3.setContentsMargins(28, 0, 0, 10)
         lay.addWidget(hint3)
+
+        # Feature 005: face recognition (on by default, asked once) and deleting all people data
+        self.faces = QCheckBox("Find and recognise people in photos (only on this computer)")
+        self.faces.setChecked(bool(faces_enabled and faces_enabled()))
+        if on_toggle_faces is not None:
+            self.faces.toggled.connect(lambda _v: on_toggle_faces())
+        lay.addWidget(self.faces)
+        people_row = QHBoxLayout()
+        people_row.setContentsMargins(28, 0, 0, 10)
+        hint4 = QLabel("Face data stays in LAICA's own data folder.")
+        hint4.setObjectName("dim")
+        people_row.addWidget(hint4)
+        people_row.addStretch(1)
+        self.clear_people_button = QPushButton("Clear all people data…")
+        self.clear_people_button.setToolTip("Removes all persons and faces of all folders; cannot be undone")
+        if on_clear_people is not None:
+            self.clear_people_button.clicked.connect(on_clear_people)
+        people_row.addWidget(self.clear_people_button)
+        lay.addLayout(people_row)
 
         row = QHBoxLayout()
         self.shortcuts_button = QPushButton("Keyboard shortcuts…")

@@ -586,6 +586,108 @@ class PanoPair:
     peak: float
 
 
+# --------------------------------------------------------------------------------------------
+# Feature 005: faces and persons (specs/005-face-recognition/data-model.md)
+# --------------------------------------------------------------------------------------------
+
+PERSON_NAME_MAX = 120
+FACE_VECTOR_BYTES = 128 * 4  # SFace description: 128 float32, little-endian
+
+
+class FaceState(StrEnum):
+    """data-model.md FolderFace.state."""
+
+    UNNAMED = "UNNAMED"
+    SUGGESTED = "SUGGESTED"
+    NAMED = "NAMED"
+    CONFIRMED = "CONFIRMED"
+    IGNORED = "IGNORED"
+
+
+def validate_person_name(name: str) -> str:
+    """data-model.md Person.name: 1–120 characters, trimmed."""
+    text = " ".join(str(name).split())
+    if not text:
+        raise ValueError("a person needs a name")
+    if len(text) > PERSON_NAME_MAX:
+        raise ValueError(f"a name has at most {PERSON_NAME_MAX} characters")
+    return text
+
+
+@dataclass(frozen=True)
+class Person:
+    """data-model.md Person: a name in the person library, shared by all folders."""
+
+    id: str
+    name: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", validate_person_name(self.name))
+
+
+@dataclass(frozen=True)
+class Face:
+    """data-model.md FolderFace: one face found in one photo of a folder."""
+
+    id: int
+    folder: str
+    item: str
+    signature: str
+    box: tuple[float, float, float, float]  # x, y, w, h as fractions of the upright photo
+    landmarks: tuple[float, ...]  # 5 points (x, y), fractions
+    score: float
+    vector: bytes  # FACE_VECTOR_BYTES
+    crop: bytes | None = None  # 96 px JPEG for the sidebar
+    state: FaceState = FaceState.UNNAMED
+    person_id: str | None = None
+    similarity: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "state", FaceState(self.state))
+        if len(self.vector) != FACE_VECTOR_BYTES:
+            raise ValueError("a face description has 128 float32 values")
+        if self.state in (FaceState.SUGGESTED, FaceState.NAMED, FaceState.CONFIRMED) and not self.person_id:
+            raise ValueError(f"a {self.state.value.lower()} face needs a person")
+        if self.state in (FaceState.UNNAMED, FaceState.IGNORED) and self.person_id:
+            raise ValueError(f"an {self.state.value.lower()} face has no person")
+
+    @property
+    def counts_for(self) -> str | None:
+        """The person this face counts for in filters and counts (named, confirmed, suggested)."""
+        return self.person_id if self.state is not FaceState.IGNORED else None
+
+
+@dataclass(frozen=True)
+class ExampleFace:
+    """data-model.md ExampleFace: comparison data only, no image."""
+
+    person_id: str
+    vector: bytes
+    year: int | None = None
+    source: str = ""
+
+
+@dataclass(frozen=True)
+class PeopleChange:
+    """One undoable people edit (data-model.md PeopleChange); undo restores ``before``.
+
+    ``faces_*`` are full face records, ``persons_*`` person records (a person only in
+    ``persons_before`` was removed, only in ``persons_after`` created); ``rejections_added`` are
+    (face id, person id) pairs this change records as "not this person".
+    """
+
+    faces_before: tuple[Face, ...]
+    faces_after: tuple[Face, ...]
+    label: str
+    persons_before: tuple[Person, ...] = ()
+    persons_after: tuple[Person, ...] = ()
+    rejections_added: tuple[tuple[int, str], ...] = ()
+
+    @property
+    def item_keys(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(f.item for f in (*self.faces_after, *self.faces_before)))
+
+
 @dataclass(frozen=True)
 class ItemMetadata:
     capture_time: datetime | None

@@ -17,17 +17,30 @@ metadata and licence files, and for the models from their own pages (research.md
 | ExifRead | 3.5.1 | BSD-3-Clause | |
 | Send2Trash | 2.2.0 | BSD-3-Clause | |
 | platformdirs | 4.14.9 | MIT | |
-| **OpenCV** (`opencv-python-headless`) — **new in feature 005** | ≥ 4.10 (PyPI 5.1.0.95) | **Apache-2.0** | "All wheels ship with **FFmpeg** licensed under the **LGPLv2.1**" (dynamically linked, not used by LAICA); further bundled parts in the wheel's LICENSE-3RD-PARTY.txt (copied into the licences folder at implementation and listed here) |
+| **OpenCV** (`opencv-python-headless`) — **new in feature 005** | 5.1.0.95 (≥ 4.10 required) | **Apache-2.0** (OpenCV); opencv-python packaging scripts **MIT** | "All wheels ship with **FFmpeg** licensed under the **LGPLv2.1**" (dynamically linked, not used by LAICA); further bundled parts in the wheel's LICENSE-3RD-PARTY.txt (copied into the licences folder at implementation and listed here) |
 
 ## Bundled models (shipped inside LAICA) — new in feature 005
 
 | Model | File | Licence | Copyright / source |
 |-------|------|---------|--------------------|
 | **YuNet** face detector | `face_detection_yunet_2023mar.onnx` | **MIT** | © 2020 Shiqi Yu; github.com/opencv/opencv_zoo, models/face_detection_yunet (LICENSE in that directory) |
-| **SFace** face recognition | `face_recognition_sface_2021dec.onnx` | **Apache-2.0** | OpenCV model zoo, models/face_recognition_sface (LICENSE in that directory); paper arXiv 2205.12010 |
+| **SFace** face recognition (int8 variant) | `face_recognition_sface_2021dec_int8.onnx` | **Apache-2.0** | OpenCV model zoo, models/face_recognition_sface (LICENSE in that directory); paper arXiv 2205.12010 |
 
 Training data of both models is not stated on their pages; their licences grant use and
-redistribution. File sizes and SHA-256 checksums are recorded here at implementation.
+redistribution.
+
+| File (src/laica/models/) | Size | SHA-256 |
+|--------------------------|------|---------|
+| `face_detection_yunet_2023mar.onnx` | 232,589 bytes | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` |
+| `face_recognition_sface_2021dec_int8.onnx` | 9,896,933 bytes | `2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a` |
+
+The int8 SFace variant was chosen over the fp32 file (38.7 MB): model-card accuracy 99.32 % vs
+99.40 % (LFW), a quarter of the size, faster on the CPU (T003, 2026-12-03).
+
+Licence texts shipped with LAICA: `src/laica/licenses/` (index in its `README.txt`). The OpenCV
+wheel's own files are copied there: `OpenCV-third-party.txt` (OpenCV, FFmpeg, libvpx, libpng,
+zlib, codecs … — about 30 bundled libraries, each with its licence) and `opencv-python-MIT.txt`
+(the packaging scripts, MIT).
 
 ## Rejected for licence reasons
 

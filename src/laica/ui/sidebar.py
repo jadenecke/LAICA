@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.ui import theme
+from laica.ui.people_section import PeopleSection
 
 WIDTH = 272
 # Filter chips (feature 003, research G14): label → what it filters.
@@ -194,6 +195,14 @@ class Sidebar(QScrollArea):
         self.group_note.setWordWrap(True)
         for w in (self.group_name, self.group_position, self.group_counts, self.group_note):
             lay.addWidget(w)
+
+        # People (feature 005): the folder's persons and unnamed face clusters
+        lay.addSpacing(8)
+        lay.addWidget(_rule())
+        lay.addSpacing(6)
+        lay.addWidget(_heading("People"))
+        self.people = PeopleSection()
+        lay.addWidget(self.people)
 
         # Type (feature 004, FR-005): what the photo is and what the camera recorded
         lay.addSpacing(8)

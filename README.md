@@ -23,6 +23,19 @@ folder only after you have reviewed and confirmed a list of them.
   lint rule and a test enforce it.
 - **Originals are never modified.** Marks and ratings live in LAICA's own catalog in the per-user
   data folder, not in your photo folders.
+- **Faces stay on your computer.** Face recognition (find the people in a shoot, filter by
+  person) runs only after you allow it once, entirely offline with bundled models. Face data is
+  kept in a separate `people.sqlite3` in the per-user data folder; deleting a person, a folder's
+  faces or all people data removes it completely (the file is rewritten), and it can be switched
+  off in the People menu.
+
+## Licences
+
+LAICA uses only open-source components; their licences are listed in
+`specs/005-face-recognition/contracts/licenses.md`, shipped in `src/laica/licenses/` (index in its
+`README.txt`) and shown under Help → About → Licences. The bundled face models are YuNet (MIT) and
+SFace (Apache-2.0) from the OpenCV model zoo, run with OpenCV (Apache-2.0; its wheels bundle FFmpeg
+under the LGPL-2.1). LAICA's own licence: to be chosen before publication.
 
 ## Install
 

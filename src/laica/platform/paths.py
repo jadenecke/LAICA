@@ -18,6 +18,11 @@ def app_data_dir() -> Path:
     return path
 
 
+def people_db_path() -> Path:
+    """The people database (feature 005): face data of all folders, only in the user data dir."""
+    return app_data_dir() / "people.sqlite3"
+
+
 def app_cache_dir() -> Path:
     override = os.environ.get("LAICA_CACHE_DIR")
     path = Path(override) if override else Path(platformdirs.user_cache_dir(APP_NAME, appauthor=False))

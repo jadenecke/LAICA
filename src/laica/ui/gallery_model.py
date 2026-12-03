@@ -23,6 +23,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QImage
 
+from laica.core.faces import PersonFilter
 from laica.core.grouping import Grouping
 from laica.core.imagetypes import ImageType, TypeKind, classify
 from laica.core.models import Item, Mark, PreviewState, SortOrder, Stack, StackKind
@@ -34,6 +35,7 @@ KeyRole = Qt.ItemDataRole.UserRole + 3
 GroupRole = Qt.ItemDataRole.UserRole + 4
 TypeRole = Qt.ItemDataRole.UserRole + 5
 StackRole = Qt.ItemDataRole.UserRole + 6
+PeopleRole = Qt.ItemDataRole.UserRole + 7  # feature 005: (number of persons, only suggested?)
 
 # Feature 004 type filters (FR-019): what each shows.
 TYPE_FILTERS = {"composites": "Composites / HDR", "brackets": "Brackets", "panoramas": "Panoramas",
@@ -112,6 +114,8 @@ class GalleryModel(QAbstractListModel):
         self.stacks: dict[str, Stack] = {}
         self._stack_of: dict[str, str] = {}
         self.open_stacks: set[str] = set()
+        # Feature 005: who is in a photo, set by the window: key → (persons, all only suggested)
+        self.people_of: Callable[[str], tuple[int, bool]] = lambda _key: (0, False)
 
     # -- Qt model API --------------------------------------------------------------------
 
@@ -132,6 +136,8 @@ class GalleryModel(QAbstractListModel):
             return self.type_of(it.base_key)
         if role == StackRole:
             return self.stack_info(it.base_key)
+        if role == PeopleRole:
+            return self.people_of(it.base_key)
         if role == ThumbRole:
             img = self.thumbs.get(it.base_key)
             if img is None and it.preview_state in (PreviewState.PENDING, PreviewState.READY):
@@ -347,12 +353,17 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         self.unrated_only = False
         self.collapse_stacks = True  # feature 004: a closed stack shows only its cover
         self.type_filter: str | None = None  # feature 004: a key of TYPE_FILTERS
+        self.person_filter: PersonFilter | None = None  # feature 005
+        self.persons_of: Callable[[str], set[str]] = lambda _key: set()
         self.setDynamicSortFilter(False)
 
     @property
     def active(self) -> bool:
         return (self.mark_filter is not None or self.min_rating > 0 or self.unrated_only
-                or self.type_filter is not None)
+                or self.type_filter is not None or self.person_filter is not None)
+
+    def set_person_filter(self, flt: PersonFilter | None) -> None:
+        self._refilter(lambda: setattr(self, "person_filter", flt))
 
     def set_type_filter(self, name: str | None) -> None:
         self._refilter(lambda: setattr(self, "type_filter", name))
@@ -394,6 +405,7 @@ class GalleryFilterProxy(QSortFilterProxyModel):
             self.min_rating = 0
             self.unrated_only = False
             self.type_filter = None
+            self.person_filter = None
 
         self._refilter(apply)
 
@@ -411,6 +423,8 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         if self.collapse_stacks and model.is_hidden_frame(it.base_key):
             return False
         if self.type_filter is not None and model.type_group(it.base_key) != self.type_filter:
+            return False
+        if self.person_filter is not None and not self.person_filter.matches(self.persons_of(it.base_key)):
             return False
         return self.accepts(it)
 

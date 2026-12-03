@@ -205,6 +205,28 @@ def panorama_pair_task(
     return out
 
 
+def face_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, list[Any] | None]]:
+    """Faces of several photos (feature 005, research F3): ``(item key, signature, faces)`` per
+    item, ``faces`` ``None`` if the photo cannot be read. Never raises for a single item.
+
+    Runs in the decode-pool workers; the models are loaded once per process.
+    """
+    from laica.imaging.face_models import DETECT_EDGE, analyse
+
+    out: list[tuple[str, str, list[Any] | None]] = []
+    for it in items:
+        try:
+            res = load_preview(it, folder, DETECT_EDGE)
+            if isinstance(res, PreviewFailure):
+                out.append((it.base_key, it.signature, None))
+                continue
+            out.append((it.base_key, it.signature, analyse(res.image)))
+        except Exception:  # noqa: BLE001 - one bad photo must not fail the batch
+            log.debug("face analysis failed for %s", it.base_key, exc_info=True)
+            out.append((it.base_key, it.signature, None))
+    return out
+
+
 def _init_worker() -> None:
     # Background work: the GUI process must win any contention for CPU time.
     if hasattr(os, "nice"):

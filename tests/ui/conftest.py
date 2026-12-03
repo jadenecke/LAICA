@@ -36,6 +36,7 @@ def window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     gc_guard.install(app)  # as in laica.app.create_app
     registry = ActionRegistry()
     w = MainWindow(store, registry)
+    w._consent_override = False  # feature 005: no face analysis unless a test asks for it
     qtbot.addWidget(w)
     w.show()
     qtbot.waitExposed(w)

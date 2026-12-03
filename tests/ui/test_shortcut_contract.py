@@ -9,11 +9,13 @@ from PySide6.QtGui import QKeyEvent
 from laica.ui.main_window import MainWindow
 from laica.ui.shortcuts import (
     ActionRegistry,
+    B,
     C,
     E,
     F,
     G,
     L,
+    P,
     R,
     ShortcutClashError,
     chord,
@@ -104,6 +106,20 @@ CONTRACT = [
     (G, "Alt+Shift+Up", "stack.prev"), (L, "Alt+Shift+Up", "stack.prev"),
     *[(ctx, f"Mod+{n}", f"filter.{name}") for ctx in (G, L)
       for n, name in ((5, "composites"), (6, "brackets"), (7, "panoramas"), (8, "plain"))],
+    # Feature 005 (specs/005-face-recognition/contracts/keyboard-shortcuts.md)
+    (G, "Shift+P", "people.focus"), (L, "Shift+P", "people.focus"),
+    (P, "Enter", "people.filter_this"), (P, "Shift+Enter", "people.filter_add_all"),
+    (P, "Alt+Enter", "people.filter_add_any"), (P, "F2", "people.name"), (P, "M", "people.merge_next"),
+    (P, "Delete", "people.ignore"), (P, "Backspace", "people.ignore"), (P, "Escape", "people.leave"),
+    (G, "Mod+F", "people.find"), (L, "Mod+F", "people.find"),
+    (G, "Mod+9", "people.filter_toggle"), (L, "Mod+9", "people.filter_toggle"),
+    (G, "Y", "people.confirm"), (L, "Y", "people.confirm"),
+    (G, "Shift+Y", "people.confirm_person"), (L, "Shift+Y", "people.confirm_person"),
+    (P, "Shift+Y", "people.confirm_person"),
+    (L, "Shift+F", "people.frames"),
+    (G, "Mod+Shift+P", "people.library"), (L, "Mod+Shift+P", "people.library"),
+    (B, "F2", "library.rename"), (B, "M", "library.merge"), (B, "Delete", "library.delete"),
+    (B, "Enter", "library.open_folder"), (B, "Mod+Shift+Delete", "library.clear_all"),
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

@@ -9,7 +9,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 (Spec Kit). Features 001 (core culling gallery), 002 (help menu, gesture zoom, quality-of-life actions;
 `specs/002-help-zoom-qol/`), 003 (photo groups, comparison grid, grouped export;
 `specs/003-photo-groups/`) and 004 (image types and stacks: HDR, composites, brackets, panoramas;
-`specs/004-image-type-recognition/`) are implemented.
+`specs/004-image-type-recognition/`) and 005 (face recognition and person search;
+`specs/005-face-recognition/`) are implemented.
 
 ## Environment and commands
 
@@ -63,6 +64,17 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   `testdata/` (not committed) holds the user's Fujifilm samples; `testdata/mixed` is the
   reference set (`tests/helpers/sample_reference.py`, opt-in tests marked `samples`,
   `python -m tests.tools.stack_report testdata/mixed --expect mixed`).
+- Feature 005: `imaging/face_models.py` (YuNet + SFace through OpenCV, bundled in
+  `src/laica/models/`, SHA-256 checked), `decode_pool.face_batch_task`, `core/faces.py` (clusters by
+  average linkage, suggestions, examples, edits returning `PeopleChange`, `PersonFilter`),
+  `core/people_store.py` (a separate `people.sqlite3` next to the catalog: `secure_delete`, WAL
+  truncation, "clear all" rewrites the file with `VACUUM` — never removes it), `ui/people.py`
+  (`PeopleController`: analysis after the descriptors, only with consent; recompute off the GUI
+  thread above 500 faces), `ui/people_section.py` (sidebar, context P), `ui/person_library.py`
+  (context B), `ui/person_find.py`, `ui/face_consent.py`. Licences of every component:
+  `src/laica/licenses/` + `tests/unit/test_licenses.py`. UI tests store synthetic faces
+  (`tests/helpers/face_vectors.py`) before opening a folder; window fixtures answer the consent
+  with `_consent_override`.
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.

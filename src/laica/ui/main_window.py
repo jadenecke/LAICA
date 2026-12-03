@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from laica.core import recent
 from laica.core import stacks as stack_edits
+from laica.core.faces import FilterMode, PersonFilter
 from laica.core.grouping import Grouping, merge, merge_many, move, regroup_all, split, suggest
 from laica.core.history import DecisionHistory, mark_change, rating_change
 from laica.core.imagetypes import stack_name
@@ -43,6 +44,7 @@ from laica.core.models import (
     ItemMetadata,
     Mark,
     PanoPair,
+    PeopleChange,
     PreviewState,
     RestoreDecision,
     SessionMatch,
@@ -52,6 +54,7 @@ from laica.core.models import (
     StackOrigin,
 )
 from laica.core.navigation import find_unmarked
+from laica.core.people_store import PeopleStore
 from laica.core.recent import RecentFolder
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
@@ -87,11 +90,13 @@ from laica.ui.loupe_view import (
     LoupeView,
     zoom_percent,
 )
+from laica.ui.people import PeopleController
+from laica.ui.people_section import PeopleRow
 from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_thread
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcut_reference import ShortcutReference
-from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, C, E, G, L, R, chord
+from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, E, G, L, P, R, chord
 from laica.ui.sidebar import InfoPanelContent, Sidebar
 from laica.ui.toast import Toast
 
@@ -185,6 +190,7 @@ class MainWindow(QMainWindow):
             "meta": self._on_metadata_result,
             "info": self._on_exposure_result,
             "desc": self._on_descriptor_result,
+            "face": lambda key, result: self.people.on_result(key, result),
             "pano": self._on_pano_result,
         }
         # Exposure data for the sidebar: read on demand, kept in memory (H7).
@@ -282,6 +288,18 @@ class MainWindow(QMainWindow):
         # -- information sidebar (the status bar only carries short messages) ----------------
         self.sidebar = Sidebar(self.gallery.size_slider)
         self.sidebar.filter_clicked.connect(self.on_filter_chip)
+        # Feature 005: people (a separate database next to the catalog, research F7)
+        self.people = PeopleController(self, PeopleStore(self.store.db_path.parent / "people.sqlite3"))
+        self.people.on_changed = self._refresh_people
+        self._consent_override: bool | None = None  # tests answer the consent dialog
+        self._last_person_filter: PersonFilter | None = None
+        self._pending_person_filter: str | None = None  # the library opened a folder for a person
+        self._library_dialog: object | None = None
+        self.proxy.persons_of = self._persons_of
+        self.model.people_of = self._people_badge
+        self.sidebar.people.row_activated.connect(lambda key: self.filter_by_person(key))
+        self.loupe.faces_for = self._face_frames
+        self.loupe.face_clicked.connect(self._face_menu)
         self.gallery.list.rename_committed.connect(self.finish_rename)
         self.gallery.list.rename_cancelled.connect(self.focus_main_view)
         self._renaming: str | None = None  # id of the group whose name is being edited
@@ -321,7 +339,7 @@ class MainWindow(QMainWindow):
 
         self.menus: dict[str, QMenu] = {}
         self._menu_actions: list[tuple[str, QAction]] = []
-        for name in ("&File", "&Edit", "&View", "&Cull", "&Group", "&Stack", "&Help"):
+        for name in ("&File", "&Edit", "&View", "&Cull", "&Group", "&Stack", "&People", "&Help"):
             self.menus[name.replace("&", "")] = self.menuBar().addMenu(name)
         self._register_actions()
         self._load_custom_shortcuts()
@@ -497,6 +515,46 @@ class MainWindow(QMainWindow):
         r.register("stack.confirm", "Confirm suggested stack", ["Shift+K"], [G, L], self.confirm_stack,
                    group="Stack")
         r.register("stack.dissolve", "Dissolve stack", ["Shift+U"], [G, L], self.dissolve_stack, group="Stack")
+        # People (feature 005, contracts/keyboard-shortcuts.md)
+        r.register("people.focus", "Go to the People list", ["Shift+P"], [G, L], self.focus_people, group="People")
+        r.register("people.filter_this", "Show this person's photos", ["Enter"], [P],
+                   lambda: self.filter_by_person(), group="People")
+        r.register("people.filter_add_all", "Add person: together", ["Shift+Enter"], [P],
+                   lambda: self.filter_by_person(mode=FilterMode.ALL), group="People")
+        r.register("people.filter_add_any", "Add person: either", ["Alt+Enter"], [P],
+                   lambda: self.filter_by_person(mode=FilterMode.ANY), group="People")
+        r.register("people.name", "Name person…", ["F2"], [P], self.name_person, group="People")
+        r.register("people.merge_next", "Merge with the next person", ["M"], [P], self.merge_person_next,
+                   group="People")
+        r.register("people.ignore", "Ignore these faces", ["Delete", "Backspace"], [P], self.ignore_person_row,
+                   group="People")
+        r.register("people.leave", "Back to the photos", ["Escape"], [P], self.leave_people, group="People")
+        r.register("people.find", "Find person…", ["Mod+F"], [G, L], self.find_person, group="People")
+        r.register("people.filter_toggle", "Person filter on / off", ["Mod+9"], [G, L], self.toggle_person_filter,
+                   group="People")
+        r.register("people.confirm", "Confirm the suggested names in this photo", ["Y"], [G, L],
+                   self.confirm_people_here, group="People")
+        r.register("people.confirm_person", "Confirm all suggestions of this person", ["Shift+Y"], [G, L, P],
+                   self.confirm_person_all, group="People")
+        r.register("people.reject", "Not this person", [], [G, L, P], self.reject_people_here, group="People")
+        r.register("people.frames", "Face frames on / off", ["Shift+F"], [L], self.toggle_face_frames,
+                   group="People")
+        r.register("people.library", "Person library…", ["Mod+Shift+P"], [G, L], self.open_person_library,
+                   group="People")
+        r.register("people.clear_folder", "Clear face data of this folder…", [], [G], self.clear_folder_faces,
+                   group="People")
+        r.register("view.faces_enabled", "Face recognition on / off", [], [G, L], self.toggle_faces_enabled,
+                   group="People")
+        lib = lambda name: (lambda: self._library_call(name))  # noqa: E731
+        r.register("library.rename", "Rename person", ["F2"], [B], lib("rename_current"), group="Person library")
+        r.register("library.merge", "Merge selected persons", ["M"], [B], lib("merge_selected"),
+                   group="Person library")
+        r.register("library.delete", "Delete person…", ["Delete", "Backspace"], [B], lib("delete_current"),
+                   group="Person library")
+        r.register("library.open_folder", "Open folder filtered to this person", ["Enter"], [B],
+                   lib("open_current_folder"), group="Person library")
+        r.register("library.clear_all", "Clear all people data…", ["Mod+Shift+Delete"], [B], lib("clear_all"),
+                   group="Person library")
         r.register("group.reject_rest", "Reject the group's unmarked photos", ["Shift+X"], [G, L],
                    lambda: self.reject_group(unmarked_only=True), group="Group")
         r.register("group.reject_all", "Reject the whole group", ["Mod+Shift+X"], [G, L],
@@ -587,6 +645,9 @@ class MainWindow(QMainWindow):
         for aid in ("stack.next", "stack.prev", "stack.toggle", "stack.cover", "stack.make", "stack.take_out",
                     "stack.confirm", "stack.dissolve"):
             self.add_menu_action("Stack", aid)
+        for aid in ("people.find", "people.filter_toggle", "people.focus", "people.confirm", "people.confirm_person",
+                    "people.reject", "people.frames", "people.library", "people.clear_folder", "view.faces_enabled"):
+            self.add_menu_action("People", aid)
         self.add_menu_action("Group", "compare.open")
         self.menus["Group"].addSeparator()
         self.add_menu_action("Group", "group.regroup")
@@ -764,6 +825,8 @@ class MainWindow(QMainWindow):
         base = [L] if page == LOUPE_PAGE else [C] if page == COMPARE_PAGE else [G]
         if self.restore_banner is not None and self.restore_banner.has_focus_within():
             return [R, *base]
+        if self.sidebar.people.has_focus_within():
+            return [P, *base]  # feature 005: the People list's keys first
         return base
 
     @staticmethod
@@ -853,6 +916,8 @@ class MainWindow(QMainWindow):
 
         pending_saves = self._persist_queue.submit(lambda: None)  # queued after any group save
 
+        people = self.people
+
         def work() -> FolderSession:
             pending_saves.result()  # groups saved for the previous folder are in the catalog first
             session = store.open(folder, scan_folder(folder))
@@ -864,6 +929,7 @@ class MainWindow(QMainWindow):
             extra["stacks"] = store.load_stacks(folder)
             extra["dismissed"] = store.dismissed_sets(folder)
             extra["pano_pairs"] = store.load_pano_pairs(folder)
+            extra["people"] = people.load(SessionStore.key(folder), session.items)
             if stored:
                 extra["grouping"] = suggest(session.items, descs, keep=extra["stored"],
                                             folder=SessionStore.key(folder), stacks=extra["stacks"])
@@ -897,6 +963,8 @@ class MainWindow(QMainWindow):
             self.store.save_groups, folder_path, groups, removed)
         history = self.history
         self.history.on_stack_change = self._on_stack_change
+        self.history.write_people = self.people.write
+        self.history.on_people_change = self.people.changed
         self.history.write_stacks = lambda st, removed, dismiss, undismiss: self._persist_queue.submit(
             history._store_stacks, st, removed, dismiss, undismiss)  # noqa: SLF001
         self.gallery.list.folder_key = SessionStore.key(session.folder_path)
@@ -927,6 +995,13 @@ class MainWindow(QMainWindow):
         self.model.open_stacks.clear()
         self.model.set_items(session.items, self._initial_order(session))
         self.model.set_stacks(self.stacks)
+        self.proxy.person_filter = None
+        self._last_person_filter = None
+        self.people.folder_loaded(SessionStore.key(session.folder_path), extra.get("people"))
+        if self._pending_person_filter is not None:
+            self.proxy.person_filter = PersonFilter(frozenset({self._pending_person_filter}))
+            self._last_person_filter = self.proxy.person_filter
+            self._pending_person_filter = None
         self.proxy.refilter()
         if self.grouping is not None:
             self._persist_grouping(extra.get("stored"), self.grouping)
@@ -1114,6 +1189,7 @@ class MainWindow(QMainWindow):
         self.queue_descriptors()
         if not self._desc_pending:
             self.queue_pano_pairs()
+            self.people.start()  # feature 005: faces after the analysis
 
     def descriptors_missing(self) -> list[Item]:
         return [it for it in self.model.items
@@ -1159,6 +1235,7 @@ class MainWindow(QMainWindow):
         self.request_regroup(immediate=not self._desc_pending)
         if not self._desc_pending:
             self.queue_pano_pairs()  # feature 004: patterns need the analysis first
+            self.people.start()  # feature 005: faces after the descriptors
 
     def _flush_descriptors(self) -> None:
         rows, self._desc_buffer = self._desc_buffer, []
@@ -1699,6 +1776,12 @@ class MainWindow(QMainWindow):
         add(menu, "stack.confirm", st is not None and st.origin is StackOrigin.SUGGESTED)
         add(menu, "stack.dissolve", st is not None)
         menu.addSeparator()
+        suggested_here = key is not None and any(f.state.value == "SUGGESTED"
+                                                 for f in self.people.faces_in_photo(key))
+        add(menu, "people.confirm", suggested_here)
+        add(menu, "people.reject", suggested_here)
+        add(menu, "people.focus", bool(self.people.faces), "People in this folder…")
+        menu.addSeparator()
         add(menu, "file.reveal", key is not None)
         add(menu, "file.copy_path", key is not None)
         return menu
@@ -1841,6 +1924,8 @@ class MainWindow(QMainWindow):
                 situation = "stack_open"
             elif st is not None:
                 situation = "stack_suggested" if st.origin is StackOrigin.SUGGESTED else "stack_closed"
+        if self.sidebar.people.has_focus_within():
+            situation = "people"
         if not self.key_hints_on or not situation:
             self.key_hints.hide()
             return
@@ -2565,6 +2650,7 @@ class MainWindow(QMainWindow):
             return
         self._update_group_section(it)
         self._update_type_section(it)
+        self._highlight_people()
         if self.stack.currentIndex() == LOUPE_PAGE:
             self._request_exposure([it.base_key, *self._neighbour_keys(1)])
         elif self.stack.currentIndex() == COMPARE_PAGE:
@@ -2747,6 +2833,9 @@ class MainWindow(QMainWindow):
         from laica.ui.settings_dialog import SettingsDialog
 
         dialog = SettingsDialog(self, self.store, on_reset=self.reset_all_settings,
+                                faces_enabled=lambda: self.people.store.enabled,
+                                on_toggle_faces=self.toggle_faces_enabled,
+                                on_clear_people=self.clear_all_people,
                                 on_shortcuts=self.open_shortcut_reference)
         self.registry.attach(dialog)
         dialog.exec()
@@ -2870,6 +2959,10 @@ class MainWindow(QMainWindow):
             parts.append("Unrated")
         if self.proxy.type_filter is not None:
             parts.append(TYPE_FILTERS[self.proxy.type_filter])
+        pf = self.proxy.person_filter
+        if pf is not None:
+            joiner = " and " if pf.mode is FilterMode.ALL else " or "
+            parts.append(joiner.join(self.people.label(k) for k in sorted(pf.ids, key=self.people.label)))
         chips = []
         if self.proxy.mark_filter is not None:
             chips.append(names[self.proxy.mark_filter])
@@ -2907,15 +3000,15 @@ class MainWindow(QMainWindow):
             self.notify(f"Redone: {self._describe(change)}", 3000)
 
     @staticmethod
-    def _describe(change: DecisionChange | GroupingChange | StackChange) -> str:
-        if isinstance(change, GroupingChange | StackChange):
+    def _describe(change: DecisionChange | GroupingChange | StackChange | PeopleChange) -> str:
+        if isinstance(change, GroupingChange | StackChange | PeopleChange):
             return change.label.lower()
         n = len(change.item_keys)
         what = {"mark": "mark", "rating": "rating", "restore": "restore"}[change.kind.value]
         return f"{what} on {n} photo{'s' if n != 1 else ''}"
 
-    def _reveal(self, change: DecisionChange | GroupingChange | StackChange) -> None:
-        if isinstance(change, GroupingChange | StackChange):
+    def _reveal(self, change: DecisionChange | GroupingChange | StackChange | PeopleChange) -> None:
+        if isinstance(change, GroupingChange | StackChange | PeopleChange):
             return  # the selection stays where the user is
         if self.stack.currentIndex() in (LOUPE_PAGE, COMPARE_PAGE) or not change.item_keys:
             return
@@ -3294,6 +3387,379 @@ class MainWindow(QMainWindow):
             assert parent is not None
             self.overlay.setGeometry(parent.rect())
 
+    # -- people (feature 005) ------------------------------------------------------------------
+
+    def ask_face_consent(self) -> bool:
+        """The one-time explanation (FR-018a); the answer is stored. ``False`` if declined."""
+        asked = self._consent_override is None
+        if not asked:
+            allowed = bool(self._consent_override)
+        else:
+            from laica.ui.face_consent import FaceConsentDialog
+
+            dialog = FaceConsentDialog(self)
+            self.registry.attach(dialog)
+            allowed = dialog.exec() == FaceConsentDialog.DialogCode.Accepted
+        self.people.store.set_setting("faces.consent", "given" if allowed else "declined")
+        if not allowed:
+            self.people.store.set_setting("faces.enabled", "false")
+            if asked:
+                self.notify("Face recognition is off (the People menu switches it on)", 4000)
+        self._refresh_people()
+        return allowed
+
+    def _persons_of(self, key: str) -> set[str]:
+        """Who is in the photo — for a closed stack, in any of its frames (FR-007)."""
+        st = self.model.stack_of(key)
+        if st is not None and st.id not in self.model.open_stacks:
+            out: set[str] = set()
+            for k in st.members:
+                out |= self.people.persons_in(k)
+            return out
+        return self.people.persons_in(key)
+
+    def _people_badge(self, key: str) -> tuple[int, bool]:
+        """(named persons in the photo or its closed stack, all of them only suggested?)"""
+        persons = self._persons_of(key)
+        named = {k for k in persons if not k.startswith("cluster:")}
+        if not named:
+            return (0, False)
+        st = self.model.stack_of(key)
+        members = st.members if st is not None and st.id not in self.model.open_stacks else (key,)
+        firm: set[str] = set()
+        for k in members:
+            firm |= self.people.persons_in(k) - self.people.suggested_only.get(k, set())
+        return (len(named), not (named & firm))
+
+    def _units(self, items: set[str]) -> int:
+        """Photos counted once per stack (feature 004)."""
+        return len({(st.id if (st := self.model.stack_of(k)) is not None else k) for k in items})
+
+    def _refresh_people(self) -> None:
+        """People section rows, highlight, filter and badges after any people change."""
+        pc = self.people
+        if not pc.store.enabled:
+            self.sidebar.people.set_rows([], "Face recognition is off (People menu)")
+        elif pc.store.consent != "given":
+            self.sidebar.people.set_rows([], "Faces are found after you allow it once")
+        else:
+            rows = self._people_rows()
+            note = "Finding faces …" if pc.busy else ("" if rows else "No faces found")
+            self.sidebar.people.set_rows(rows, note)
+        self._highlight_people()
+        if self.proxy.person_filter is not None:
+            self._apply_filter(self.proxy.refilter)
+        self.model.refresh_all()
+
+    def _people_rows(self) -> list[PeopleRow]:
+        pc = self.people
+        by_key: dict[str, set[str]] = {}
+        suggested: dict[str, set[str]] = {}
+        for item, keys in pc.item_persons.items():
+            for k in keys:
+                by_key.setdefault(k, set()).add(item)
+        for item, keys in pc.suggested_only.items():
+            for k in keys:
+                suggested.setdefault(k, set()).add(item)
+
+        def crop(key: str) -> bytes | None:
+            faces = sorted(pc.faces_of(key), key=lambda f: -f.score)
+            return next((f.crop for f in faces if f.crop), None)
+
+        persons = [PeopleRow(pid, pc.persons[pid].name, self._units(items), crop(pid),
+                             self._units(suggested.get(pid, set())), True)
+                   for pid, items in by_key.items() if pid in pc.persons]
+        persons.sort(key=lambda r: (-r.photos, r.title.casefold()))
+        clusters = [PeopleRow(key, pc.label(key), self._units(items), crop(key))
+                    for key, items in by_key.items() if key.startswith("cluster:")]
+        clusters.sort(key=lambda r: int(r.key.split(":")[1]))
+        return persons + clusters
+
+    def _highlight_people(self) -> None:
+        it = self.shown_item()
+        self.sidebar.people.set_highlight(self.people.persons_in(it.base_key) if it is not None else set())
+
+    def focus_people(self) -> None:
+        if not self.sidebar_on:
+            self.set_sidebar_visible(True)
+        lst = self.sidebar.people.list
+        if lst.count() == 0:
+            self.notify("No people found in this folder yet", 2500)
+            return
+        if lst.currentRow() < 0:
+            lst.setCurrentRow(0)
+        lst.setFocus()
+        self.update_key_hints()
+
+    def leave_people(self) -> None:
+        self.focus_main_view()
+        self.update_key_hints()
+
+    def filter_by_person(self, key: str | None = None, mode: FilterMode | None = None) -> None:
+        """Show only photos with the person (Enter); Shift+Enter / Alt+Enter add a person to the
+        filter as "together" / "either" (FR-005)."""
+        key = key or self.sidebar.people.current_key()
+        if key is None:
+            return
+        current = self.proxy.person_filter
+        new = current.with_person(key, mode) if mode is not None and current is not None \
+            else PersonFilter(frozenset({key}), mode or FilterMode.ALL)
+        self._set_person_filter(new)
+
+    def _set_person_filter(self, flt: PersonFilter | None) -> None:
+        self._apply_filter(lambda: self.proxy.set_person_filter(flt))
+        if flt is not None:
+            self._last_person_filter = flt
+            joiner = " and " if flt.mode is FilterMode.ALL else " or "
+            names = joiner.join(self.people.label(k) for k in sorted(flt.ids, key=self.people.label))
+            self.notify(f"Photos with {names} · {self.proxy.rowCount()} shown", 2500)
+
+    def toggle_person_filter(self) -> None:
+        if self.proxy.person_filter is not None:
+            self._set_person_filter(None)
+        elif self._last_person_filter is not None:
+            self._set_person_filter(self._last_person_filter)
+        else:
+            self.notify(f"Choose a person first ({self.registry.action('people.find').shortcut_label()})", 2500)
+
+    def name_person(self) -> None:
+        """F2 in the People list: name a cluster (new or existing person) or rename a person."""
+        row = self.sidebar.people.current_row()
+        if row is None:
+            return
+        name = self._name_prompt(row.title if row.is_person else "")
+        if not name:
+            return
+        self._people_message(lambda: self.people.name(row.key, name))
+
+    def _name_prompt(self, current: str) -> str | None:
+        """Ask for a name (tests set ``_name_override``)."""
+        override = getattr(self, "_name_override", None)
+        if override is not None:
+            return str(override)
+        from PySide6.QtWidgets import QCompleter, QInputDialog, QLineEdit
+
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle("Name person")
+        dialog.setLabelText("Name (an existing name adds these faces to that person):")
+        dialog.setTextValue(current)
+        edit = dialog.findChild(QLineEdit)
+        if edit is not None:
+            edit.setCompleter(QCompleter(sorted(p.name for p in self.people.persons.values())))
+        if dialog.exec() != QInputDialog.DialogCode.Accepted:
+            return None
+        return dialog.textValue().strip() or None
+
+    def _people_message(self, fn: Callable[[], str]) -> None:
+        try:
+            message = fn()
+        except ValueError as exc:
+            self.notify(str(exc), 3000)
+            return
+        undo = self.registry.action("edit.undo").shortcut_label()
+        self.notify(f"{message} ({undo} undoes)", 3000)
+
+    def merge_person_next(self) -> None:
+        sec = self.sidebar.people
+        row = sec.current_row()
+        nxt = sec.next_row(row.key) if row is not None else None
+        if row is None or nxt is None:
+            self.notify("No next person to merge with", 2000)
+            return
+        self._people_message(lambda: self.people.merge(nxt.key, row.key))
+
+    def ignore_person_row(self) -> None:
+        row = self.sidebar.people.current_row()
+        if row is not None:
+            self._people_message(lambda: self.people.ignore(row.key))
+
+    def _face_frames(self, key: str) -> list[tuple[int, tuple[float, float, float, float], str, str]]:
+        pc = self.people
+        out = []
+        for f in pc.faces_in_photo(key):
+            if f.state.value == "IGNORED":
+                continue
+            label = pc.label(f.person_id) if f.person_id else (pc.label(pc.cluster_of[f.id]) if f.id in pc.cluster_of
+                                                                else "+")
+            out.append((f.id, f.box, label, f.state.value))
+        return out
+
+    def _face_menu(self, face_id: int, global_pos: Any) -> None:
+        """A face frame was clicked: name, confirm, not this person, ignore (US5)."""
+        face = self.people.faces.get(face_id)
+        if face is None:
+            return
+        menu = QMenu(self)
+        name = menu.addAction("Name…")
+        confirm = menu.addAction("Confirm") if face.state.value == "SUGGESTED" else None
+        reject = menu.addAction("Not this person") if face.state.value == "SUGGESTED" else None
+        ignore = menu.addAction("Ignore this face")
+        chosen = menu.exec(global_pos)
+        if chosen is None:
+            return
+        actions = {id(name): "name", id(ignore): "ignore"}
+        if confirm is not None and reject is not None:
+            actions.update({id(confirm): "confirm", id(reject): "reject"})
+        self.face_action(face_id, actions.get(id(chosen), "ignore"))
+
+    def face_action(self, face_id: int, action: str) -> None:
+        """One face: name (prompt), confirm, reject, ignore — undoable."""
+        from laica.core import faces as fz
+
+        pc = self.people
+        face = pc.faces.get(face_id)
+        if face is None:
+            return
+        if action == "confirm":
+            pc.confirm([face])
+        elif action == "reject":
+            pc.reject([face])
+        elif action == "ignore":
+            pc.apply(fz.ignore_faces([face], True))
+        elif action == "name":
+            current = pc.label(face.person_id) if face.person_id else ""
+            name = self._name_prompt(current)
+            if not name:
+                return
+            existing = next((p for p in pc.persons.values() if p.name.casefold() == name.casefold()), None)
+            person = existing or pc.store.new_person(name)
+            pc.apply(fz.name_faces([face], person, new=existing is None))
+        self.loupe.update()
+
+    def _library_call(self, name: str) -> None:
+        dialog = self._library_dialog
+        if dialog is not None:
+            getattr(dialog, name)()
+
+    def find_person(self) -> None:
+        """Mod+F: type part of a name (FR-005)."""
+        choices = {k: self.people.label(k) for keys in self.people.item_persons.values() for k in keys}
+        choices.update({pid: p.name for pid, p in self.people.persons.items()})
+        if not choices:
+            self.notify("No people found in this folder yet", 2500)
+            return
+        override = getattr(self, "_find_override", None)
+        if override is not None:
+            from laica.ui.person_find import match
+
+            text, mode = override
+            key = match(text, choices)
+        else:
+            from laica.ui.person_find import PersonFindDialog
+
+            dialog = PersonFindDialog(self, choices)
+            if dialog.exec() != PersonFindDialog.DialogCode.Accepted:
+                return
+            key, mode = dialog.result_key, dialog.mode
+        if key is None:
+            self.notify("No person with that name", 2000)
+            return
+        self.filter_by_person(key, mode)
+
+    def _current_key(self) -> str | None:
+        return self.loupe.key if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
+
+    def confirm_people_here(self) -> None:
+        """Y: the suggested names in the current photo become confirmed (US3)."""
+        key = self._current_key()
+        faces = [f for f in self.people.faces_in_photo(key)] if key else []
+        n = self.people.confirm(faces)
+        self.notify(f"{n} name{'s' if n != 1 else ''} confirmed" if n else "No suggested name in this photo", 2500)
+
+    def confirm_person_all(self) -> None:
+        """Shift+Y: all suggestions of a person (the selected People row, else the person suggested
+        in the current photo) in one undoable step."""
+        pid = self.sidebar.people.current_key() if self.sidebar.people.has_focus_within() else None
+        if pid is None or pid not in self.people.persons:
+            key = self._current_key()
+            suggested = [f.person_id for f in self.people.faces_in_photo(key) if f.state.value == "SUGGESTED"] \
+                if key else []
+            pid = suggested[0] if suggested else None
+        if pid is None:
+            self.notify("No suggested person here", 2000)
+            return
+        faces = [f for f in self.people.faces_of(pid) if f.state.value == "SUGGESTED"]
+        n = self.people.confirm(faces)
+        self.notify(f"{n} suggestion{'s' if n != 1 else ''} of {self.people.label(pid)} confirmed", 2500)
+
+    def reject_people_here(self) -> None:
+        """Not this person: the suggested names in the current photo are rejected and remembered."""
+        key = self._current_key()
+        n = self.people.reject(self.people.faces_in_photo(key)) if key else 0
+        self.notify(f"{n} suggestion{'s' if n != 1 else ''} rejected" if n else "No suggested name in this photo",
+                    2500)
+
+    def toggle_face_frames(self) -> None:
+        """Shift+F in the large view (US5)."""
+        self.loupe.show_faces = not self.loupe.show_faces
+        self.loupe.update()
+        self.notify("Face frames shown" if self.loupe.show_faces else "Face frames hidden", 1500)
+
+    def open_person_library(self) -> None:
+        from laica.ui.person_library import PersonLibraryDialog
+
+        dialog = PersonLibraryDialog(self, self.people)
+        self.registry.attach(dialog)
+        self._library_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._library_dialog = None
+        if dialog.open_folder is not None:
+            folder, pid = dialog.open_folder
+            self._pending_person_filter = pid
+            self.open_folder(Path(folder))
+        self._refresh_people()
+
+    def clear_folder_faces(self) -> None:
+        """Remove the faces found in this folder (not undoable; persons keep their examples)."""
+        if self.session is None or self.people.folder is None:
+            return
+        if not self._confirm("Clear face data of this folder?",
+                             "All faces LAICA found in this folder are removed from this computer. Named "
+                             "persons stay in the library. This cannot be undone."):
+            return
+        folder, store = self.people.folder, self.people.store
+        n = self._persist_queue.submit(lambda: store.clear_folder(folder)).result()  # after queued edits
+        self.people.drop_folder()
+        self.notify(f"Face data of this folder cleared ({n} faces)", 3000)
+
+    def clear_all_people(self) -> None:
+        """Settings / library: remove all persons and faces (confirmed, not undoable)."""
+        if not self._confirm("Clear all people data?",
+                             "All persons, all faces of all folders and all example faces are removed from "
+                             "this computer. The photos are not touched. This cannot be undone."):
+            return
+        store = self.people.store
+        counts = self.people.sync(store.clear_all)
+        self.people.clear_everything()
+        self.notify(f"{counts['persons']} persons and {counts['faces']} faces removed", 4000)
+
+    def toggle_faces_enabled(self) -> None:
+        store = self.people.store
+        if store.enabled:
+            store.set_setting("faces.enabled", "false")
+            self.notify("Face recognition off — existing people data is kept until you clear it", 3500)
+        else:
+            store.set_setting("faces.enabled", "true")
+            if store.consent != "given":
+                store.set_setting("faces.consent", "unknown")
+                self.people._asked = False  # noqa: SLF001
+            self.notify("Face recognition on", 2000)
+            self.people.start()
+        self._refresh_people()
+
+    def _confirm(self, title: str, text: str) -> bool:
+        override = getattr(self, "_confirm_override", None)
+        if override is not None:
+            return bool(override)
+        from PySide6.QtWidgets import QMessageBox
+
+        box = QMessageBox(QMessageBox.Icon.Warning, title, text,
+                          QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Ok, self)
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        return box.exec() == QMessageBox.StandardButton.Ok
+
     def shutdown(self) -> None:
         """Persist view state and stop background work (idempotent)."""
         if self._shut_down:
@@ -3314,6 +3780,7 @@ class MainWindow(QMainWindow):
         self.jobs.shutdown()
         if self._raw_dev is not None:
             self._raw_dev.shutdown()
+        self.people.store.close()
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         self.shutdown()

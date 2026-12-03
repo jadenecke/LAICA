@@ -11,6 +11,7 @@ research H5). While zooming, frames are painted with fast scaling and one smooth
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
@@ -64,6 +65,7 @@ def zoom_percent(scale: float) -> str:
 
 class LoupeView(QWidget):
     zoom_changed = Signal()  # scale or position changed by the user (not by switching photos)
+    face_clicked = Signal(int, object)  # feature 005: face id, global position of the click
 
     def __init__(self) -> None:
         super().__init__()
@@ -90,6 +92,12 @@ class LoupeView(QWidget):
         self._zoom_label.setSingleShot(True)
         self._zoom_label.setInterval(ZOOM_LABEL_MS)
         self._zoom_label.timeout.connect(self.update)
+        # Feature 005 (US5): face frames on request; the window provides (id, box, label, state)
+        self.show_faces = False
+        self.faces_for: Callable[[str], list[tuple[int, tuple[float, float, float, float], str, str]]] = (
+            lambda _key: [])
+        self.face_rects: dict[int, QRectF] = {}
+        self._press_at: QPointF | None = None
 
     # -- content -------------------------------------------------------------------------
 
@@ -287,6 +295,7 @@ class LoupeView(QWidget):
         return super().event(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._press_at = event.position()
         if event.button() == Qt.MouseButton.LeftButton and self.zoomed:
             self._drag_from = event.position()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -301,6 +310,17 @@ class LoupeView(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self._drag_from = None
         self.unsetCursor()
+        pressed, self._press_at = self._press_at, None
+        if self.show_faces and pressed is not None and (event.position() - pressed).manhattanLength() < 4:
+            fid = self.face_at(event.position())
+            if fid is not None:
+                self.face_clicked.emit(fid, event.globalPosition().toPoint())
+
+    def face_at(self, pos: QPointF) -> int | None:
+        for fid, r in self.face_rects.items():
+            if r.contains(pos):
+                return fid
+        return None
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self.toggle_zoom(event.position())
@@ -326,7 +346,33 @@ class LoupeView(QWidget):
         else:
             self._note(p, QPointF(self.width() / 2, self.height() / 2),
                        self.message or "Loading…", theme.TEXT_DIM, center=True)
+        self._paint_faces(p, rect)
         self._paint_overlays(p, rect)
+
+    def _paint_faces(self, p: QPainter, rect: QRectF) -> None:
+        """Face frames with names, "?" for suggestions, "+" for unnamed faces (US5)."""
+        self.face_rects = {}
+        if not self.show_faces or self.item is None:
+            return
+        p.save()
+        p.setFont(theme.resized_font(p.font(), -1))
+        for fid, (x, y, w, h), label, state in self.faces_for(self.item.base_key):
+            r = QRectF(rect.x() + x * rect.width(), rect.y() + y * rect.height(), w * rect.width(), h * rect.height())
+            self.face_rects[fid] = r
+            colour = QColor(theme.TYPE_SUGGESTED if state == "SUGGESTED" else
+                            theme.ACCENT if state in ("NAMED", "CONFIRMED") else theme.TEXT_DIM)
+            p.setPen(QPen(colour, 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r, 4, 4)
+            text = label + (" ?" if state == "SUGGESTED" else "")
+            fm = p.fontMetrics()
+            tag = QRectF(r.x(), r.bottom() + 3, fm.horizontalAdvance(text) + 10, fm.height() + 4)
+            path = QPainterPath()
+            path.addRoundedRect(tag, 4, 4)
+            p.fillPath(path, QColor(0, 0, 0, 170))
+            p.setPen(colour)
+            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
+        p.restore()
 
     def _note(self, p: QPainter, at: QPointF, text: str, color: str, center: bool = False,
               right: bool = False) -> QRectF:

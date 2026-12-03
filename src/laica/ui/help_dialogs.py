@@ -39,8 +39,33 @@ class AboutDialog(QDialog):
         self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.label)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        licences = buttons.addButton("Licences…", QDialogButtonBox.ButtonRole.ActionRole)
+        licences.clicked.connect(self.show_licences)
         buttons.rejected.connect(self.close)
         lay.addWidget(buttons)
 
     def text(self) -> str:
         return self.label.text()
+
+    def show_licences(self) -> None:
+        """The licence texts shipped with LAICA (feature 005, contracts/licenses.md)."""
+        from PySide6.QtWidgets import QComboBox, QPlainTextEdit
+
+        texts = help_content.licence_texts()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Licences")
+        dialog.resize(720, 560)
+        v = QVBoxLayout(dialog)
+        pick = QComboBox()
+        pick.addItems(list(texts))
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        pick.currentTextChanged.connect(lambda name: view.setPlainText(texts.get(name, "")))
+        view.setPlainText(next(iter(texts.values()), ""))
+        v.addWidget(pick)
+        v.addWidget(view, 1)
+        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(dialog.close)
+        v.addWidget(close)
+        self.licences_dialog = dialog
+        dialog.open()

@@ -27,6 +27,11 @@ LICENCES: list[tuple[str, str]] = [
     ("ExifRead", "BSD-3-Clause"),
     ("Send2Trash", "BSD-3-Clause"),
     ("platformdirs", "MIT"),
+    # Feature 005 (specs/005-face-recognition/contracts/licenses.md)
+    ("OpenCV", "Apache-2.0"),
+    ("FFmpeg (in the OpenCV package)", "LGPL-2.1"),
+    ("YuNet face detector (model)", "MIT"),
+    ("SFace face recognition (model)", "Apache-2.0"),
 ]
 _DISTRIBUTIONS = {
     "Qt / PySide6": "PySide6",
@@ -36,7 +41,24 @@ _DISTRIBUTIONS = {
     "ExifRead": "ExifRead",
     "Send2Trash": "Send2Trash",
     "platformdirs": "platformdirs",
+    "OpenCV": "opencv-python-headless",
 }
+
+# Model files bundled with LAICA (component name in LICENCES → file in laica/models)
+MODELS = {
+    "YuNet face detector (model)": "face_detection_yunet_2023mar.onnx",
+    "SFace face recognition (model)": "face_recognition_sface_2021dec_int8.onnx",
+}
+
+
+def licence_texts() -> dict[str, str]:
+    """The licence files shipped in laica/licenses (name → text), README.txt first."""
+    from importlib import resources
+
+    root = resources.files("laica.licenses")
+    names = sorted(p.name for p in root.iterdir() if p.name.endswith(".txt"))
+    names.sort(key=lambda n: n != "README.txt")
+    return {n: root.joinpath(n).read_text(encoding="utf-8", errors="replace") for n in names}
 
 QUICK_START_TEMPLATE = """
 <h2>Quick start</h2>
@@ -95,7 +117,19 @@ out. LAICA also suggests hand-held panoramas and brackets the camera did not mar
 between stacks; {key:filter.composites}, {key:filter.brackets}, {key:filter.panoramas} and
 {key:filter.plain} show one kind of photo. Bursts stay single photos.</p>
 
-<h3>8. Finish</h3>
+<h3>8. People</h3>
+<p>LAICA can find the faces in your photos — after you allow it once, and only on this computer.
+Faces that look alike appear as “Unnamed person” in the sidebar's People list
+({key:people.focus} goes there): {key:people.name} names one, {key:people.merge_next} merges it
+with the next, {key:people.ignore} ignores faces you don't care about. {key:people.filter_this}
+shows only that person's photos ({key:people.filter_add_all} / {key:people.filter_add_any} add a
+second person, together or either); {key:people.find} finds a person by typing a name. In other
+folders LAICA suggests the people you have named (marked “?”): {key:people.confirm} confirms the
+suggestions in a photo, {key:people.confirm_person} all of a person. {key:people.frames} shows face
+frames in the large view. {key:people.library} opens the person library, where you can delete a
+person or clear all people data — that cannot be undone, and your photos are never touched.</p>
+
+<h3>9. Finish</h3>
 <p>{key:file.export} moves the kept photos into one folder per group (singles together in
 “Singles”, each stack in its own folder inside its group) after an overview; rejected and
 unmarked photos stay. {key:filter.mark_unmarked} and

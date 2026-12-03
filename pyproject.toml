@@ -17,6 +17,7 @@ dependencies = [
     "send2trash>=1.8.3",
     "platformdirs>=4",
     "numpy>=2",
+    "opencv-python-headless>=4.10",  # feature 005: face models (Apache-2.0; bundles FFmpeg LGPL-2.1)
 ]
 
 [project.optional-dependencies]
@@ -33,6 +34,10 @@ laica = "laica.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"laica.models" = ["*.onnx"]
+"laica.licenses" = ["*.txt"]
 
 # ---------------------------------------------------------------------------
 # ruff

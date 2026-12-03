@@ -1,0 +1,284 @@
+"""Faces and persons: clusters, examples, suggestions, edits, the person filter (feature 005,
+contracts/recognition-rules.md, data-model.md).
+
+Pure Python with NumPy; no Qt, no models (the 128-number face descriptions come from
+``laica.imaging.face_models``). Recognition only ever *suggests* (Principle II): faces the user
+named, confirmed or ignored are never changed here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from enum import StrEnum
+
+import numpy as np
+from numpy.typing import NDArray
+
+from laica.core.models import ExampleFace, Face, FaceState, PeopleChange, Person
+
+FACES_VERSION = 1
+
+# contracts/recognition-rules.md (version 1); provisional until calibrated (tasks T050)
+CLUSTER_SIM = 0.45
+CLUSTER_MEAN = 0.40
+MATCH_SIM = 0.50
+MATCH_MARGIN = 0.08
+EXAMPLES_MAX = 20
+
+Vec = NDArray[np.float32]
+
+
+def as_vec(data: bytes) -> Vec:
+    v = np.frombuffer(data, dtype="<f4").astype(np.float32)
+    n = float(np.linalg.norm(v))
+    return v / n if n > 0 else v
+
+
+def _matrix(faces: Sequence[Face]) -> Vec:
+    if not faces:
+        return np.zeros((0, 128), dtype=np.float32)
+    return np.stack([as_vec(f.vector) for f in faces])
+
+
+# --------------------------------------------------------------------------------------------
+# Clusters of unnamed faces (rule 2)
+# --------------------------------------------------------------------------------------------
+
+
+def _components(sims: Vec, threshold: float) -> list[list[int]]:
+    n = sims.shape[0]
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    rows, cols = np.nonzero(np.triu(sims >= threshold, k=1))
+    for i, j in zip(rows.tolist(), cols.tolist(), strict=True):
+        ri, rj = find(i), find(j)
+        if ri != rj:
+            parent[max(ri, rj)] = min(ri, rj)
+    groups: dict[int, list[int]] = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(i)
+    return list(groups.values())
+
+
+def _average_link(idx: list[int], sims: Vec) -> list[list[int]]:
+    """Average-linkage clustering of one component: two groups merge only while their faces are
+    alike on average (≥ CLUSTER_SIM) — one unclear face resembling two people cannot join them.
+
+    Vectorised: ``total[a, b]`` is the sum of similarities between groups a and b.
+    """
+    k = len(idx)
+    if k == 1:
+        return [idx]
+    total = sims[np.ix_(idx, idx)].astype(np.float64)
+    size = np.ones(k)
+    alive = np.ones(k, dtype=bool)
+    members: list[list[int]] = [[i] for i in idx]
+    while alive.sum() > 1:
+        avg = total / np.outer(size, size)
+        avg[~alive, :] = -np.inf
+        avg[:, ~alive] = -np.inf
+        np.fill_diagonal(avg, -np.inf)
+        a, b = divmod(int(np.argmax(avg)), k)
+        if avg[a, b] < CLUSTER_SIM:
+            break
+        a, b = min(a, b), max(a, b)
+        total[a, :] += total[b, :]
+        total[:, a] += total[:, b]
+        size[a] += size[b]
+        alive[b] = False
+        members[a] = members[a] + members[b]
+    return [members[i] for i in range(k) if alive[i]]
+
+
+def _split(idx: list[int], sims: Vec) -> list[list[int]]:
+    """Split a single-link component into average-link groups whose members are alike on
+    average (≥ CLUSTER_MEAN within a group)."""
+    out: list[list[int]] = []
+    for g in _average_link(idx, sims):
+        if len(g) >= 3:
+            sub = sims[np.ix_(g, g)]
+            mean = (float(sub.sum()) - len(g)) / (len(g) * (len(g) - 1))
+            if mean < CLUSTER_MEAN:
+                out.extend([i] for i in g)
+                continue
+        out.append(g)
+    return out
+
+
+def clusters(faces: Sequence[Face], order: Mapping[str, int] | None = None) -> list[list[Face]]:
+    """Groups of UNNAMED faces that look alike; groups ordered by first appearance (gallery
+    ``order`` of items, then face id), one-face groups last. Deterministic."""
+    unnamed = sorted((f for f in faces if f.state is FaceState.UNNAMED),
+                     key=lambda f: ((order or {}).get(f.item, 1 << 30), f.item, f.id))
+    if not unnamed:
+        return []
+    m = _matrix(unnamed)
+    sims = m @ m.T
+    groups: list[list[int]] = []
+    for comp in _components(sims, CLUSTER_SIM):
+        groups.extend(_split(sorted(comp), sims))
+    groups.sort(key=lambda g: (len(g) == 1, min(g)))
+    return [[unnamed[i] for i in sorted(g)] for g in groups]
+
+
+def cluster_key(n: int) -> str:
+    """Filter / list id of "Unnamed person n" (1-based, in the order of ``clusters``)."""
+    return f"cluster:{n}"
+
+
+def cluster_keys(groups: Sequence[Sequence[Face]]) -> dict[int, str]:
+    """Face id → cluster key, for clusters of two or more faces."""
+    return {f.id: cluster_key(i) for i, g in enumerate(groups, start=1) if len(g) > 1 for f in g}
+
+
+# --------------------------------------------------------------------------------------------
+# Example faces of a person (rule 4, research F6)
+# --------------------------------------------------------------------------------------------
+
+
+def choose_examples(vectors: Sequence[bytes], k: int = EXAMPLES_MAX) -> list[int]:
+    """Indices of up to ``k`` varied faces: the most typical first, then farthest-point."""
+    if len(vectors) <= k:
+        return list(range(len(vectors)))
+    m = np.stack([as_vec(v) for v in vectors])
+    centre = m.mean(axis=0)
+    first = int(np.argmax(m @ centre))
+    chosen = [first]
+    best = m @ m[first]  # similarity to the nearest chosen example
+    while len(chosen) < k:
+        nxt = int(np.argmin(np.where(np.isin(np.arange(len(m)), chosen), np.inf, best)))
+        chosen.append(nxt)
+        best = np.maximum(best, m @ m[nxt])
+    return chosen
+
+
+# --------------------------------------------------------------------------------------------
+# Suggestions (rule 3)
+# --------------------------------------------------------------------------------------------
+
+
+def suggest(faces: Sequence[Face], examples: Mapping[str, Sequence[ExampleFace]],
+            rejections: set[tuple[int, str]]) -> list[Face]:
+    """Faces whose suggestion changes: UNNAMED → SUGGESTED for a confident match, SUGGESTED →
+    another person or back to UNNAMED. NAMED, CONFIRMED and IGNORED faces are never touched."""
+    candidates = [f for f in faces if f.state in (FaceState.UNNAMED, FaceState.SUGGESTED)]
+    persons = [(pid, np.stack([as_vec(e.vector) for e in ex])) for pid, ex in examples.items() if ex]
+    if not candidates:
+        return []
+    changed: list[Face] = []
+    for f in candidates:
+        v = as_vec(f.vector)
+        scores = sorted(((float(np.max(m @ v)), pid) for pid, m in persons
+                         if (f.id, pid) not in rejections), reverse=True)
+        best, pid = scores[0] if scores else (0.0, "")
+        second = scores[1][0] if len(scores) > 1 else -1.0
+        if scores and best >= MATCH_SIM and best - second >= MATCH_MARGIN:
+            new = replace(f, state=FaceState.SUGGESTED, person_id=pid, similarity=round(best, 4))
+        else:
+            new = replace(f, state=FaceState.UNNAMED, person_id=None, similarity=None)
+        if (new.state, new.person_id) != (f.state, f.person_id):
+            changed.append(new)
+    return changed
+
+
+# --------------------------------------------------------------------------------------------
+# Edits (data-model.md FolderFace.state transitions); each one PeopleChange
+# --------------------------------------------------------------------------------------------
+
+
+def name_faces(faces: Iterable[Face], person: Person, new: bool) -> PeopleChange:
+    before = tuple(faces)
+    after = tuple(replace(f, state=FaceState.NAMED, person_id=person.id, similarity=None) for f in before)
+    return PeopleChange(before, after, "Name person", (), (person,) if new else ())
+
+
+def merge_persons(keep: Person, other: Person, faces_of_other: Iterable[Face]) -> PeopleChange:
+    before = tuple(faces_of_other)
+    after = tuple(replace(f, person_id=keep.id) for f in before)
+    return PeopleChange(before, after, "Merge persons", (other,), ())
+
+
+def move_faces(faces: Iterable[Face], person: Person | None) -> PeopleChange:
+    before = tuple(faces)
+    if person is None:
+        after = tuple(replace(f, state=FaceState.UNNAMED, person_id=None, similarity=None) for f in before)
+    else:
+        after = tuple(replace(f, state=FaceState.NAMED, person_id=person.id, similarity=None) for f in before)
+    return PeopleChange(before, after, "Move face")
+
+
+def ignore_faces(faces: Iterable[Face], on: bool) -> PeopleChange:
+    before = tuple(faces)
+    state = FaceState.IGNORED if on else FaceState.UNNAMED
+    after = tuple(replace(f, state=state, person_id=None, similarity=None) for f in before)
+    return PeopleChange(before, after, "Ignore face" if on else "Stop ignoring face")
+
+
+def confirm_faces(faces: Iterable[Face]) -> PeopleChange:
+    before = tuple(f for f in faces if f.state is FaceState.SUGGESTED)
+    after = tuple(replace(f, state=FaceState.CONFIRMED) for f in before)
+    return PeopleChange(before, after, "Confirm")
+
+
+def reject_faces(faces: Iterable[Face]) -> PeopleChange:
+    before = tuple(f for f in faces if f.state is FaceState.SUGGESTED and f.person_id)
+    after = tuple(replace(f, state=FaceState.UNNAMED, person_id=None, similarity=None) for f in before)
+    return PeopleChange(before, after, "Reject suggestion",
+                        rejections_added=tuple((f.id, str(f.person_id)) for f in before))
+
+
+def rename_person(person: Person, name: str) -> PeopleChange:
+    return PeopleChange((), (), "Rename person", (person,), (Person(person.id, name),))
+
+
+# --------------------------------------------------------------------------------------------
+# Who is in which photo; the person filter (research F9)
+# --------------------------------------------------------------------------------------------
+
+
+def photo_persons(faces: Iterable[Face], clusters_of: Mapping[int, str] | None = None
+                  ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """``item → person ids`` (and cluster keys of unnamed faces), and ``item → ids`` that rest only
+    on a suggestion. Ignored faces never count."""
+    persons: dict[str, set[str]] = {}
+    firm: dict[str, set[str]] = {}
+    for f in faces:
+        if f.state is FaceState.IGNORED:
+            continue
+        key = f.person_id if f.person_id else (clusters_of or {}).get(f.id)
+        if key is None:
+            continue
+        persons.setdefault(f.item, set()).add(key)
+        if f.state is not FaceState.SUGGESTED:
+            firm.setdefault(f.item, set()).add(key)
+    suggested_only = {item: ids - firm.get(item, set()) for item, ids in persons.items()
+                      if ids - firm.get(item, set())}
+    return persons, suggested_only
+
+
+class FilterMode(StrEnum):
+    ALL = "ALL"  # together: every chosen person is in the photo
+    ANY = "ANY"  # either: at least one of them
+
+
+@dataclass(frozen=True)
+class PersonFilter:
+    ids: frozenset[str]
+    mode: FilterMode = FilterMode.ALL
+
+    def matches(self, present: set[str] | frozenset[str]) -> bool:
+        if not self.ids:
+            return True
+        if self.mode is FilterMode.ALL:
+            return self.ids <= present
+        return bool(self.ids & present)
+
+    def with_person(self, pid: str, mode: FilterMode | None = None) -> PersonFilter:
+        return PersonFilter(self.ids | {pid}, mode or self.mode)

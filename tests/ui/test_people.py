@@ -1,0 +1,321 @@
+"""People in the window (feature 005): consent (T014), People section (T017), person filter
+(T025), library and deletion (T031), recognition across folders (T037), face frames (T041).
+
+Real faces cannot be generated, so the tests store faces made of synthetic descriptions in the
+people database before a folder is opened (with the photos' real signatures); everything after
+detection runs as in the app.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from laica.core.faces import FilterMode
+from laica.core.models import Face, FaceState
+from laica.core.scanner import scan_folder
+from laica.core.session_store import SessionStore
+from laica.ui.main_window import LOUPE_PAGE, MainWindow
+from tests.helpers.face_vectors import faces, person, to_bytes
+from tests.helpers.makernotes import fuji, fuji_series
+from tests.ui.conftest import open_and_wait, press
+
+SHIFT = Qt.KeyboardModifier.ShiftModifier
+ALT = Qt.KeyboardModifier.AltModifier
+MOD = Qt.KeyboardModifier.ControlModifier
+T0 = datetime(2026, 12, 1, 14, 0, 0)
+
+
+def photos(tmp_path: Path, name: str, n: int, start: datetime = T0) -> Path:
+    """``n`` photos one minute apart (separate groups, no stacks)."""
+    return fuji_series(tmp_path / name, [(f"IMG{i:03d}", start + timedelta(minutes=i), fuji(), None)
+                                         for i in range(n)])
+
+
+def seed(window: MainWindow, folder: Path, who: dict[int, list[int]], seed_base: int = 0) -> dict[int, list[int]]:
+    """Store faces before opening: photo index → person numbers in it (synthetic faces of
+    ``person(seed_base + p)``). Every photo counts as analysed."""
+    items = sorted(scan_folder(folder), key=lambda it: it.base_key)
+    store = window.people.store
+    store.set_setting("faces.consent", "given")
+    key = SessionStore.key(folder)
+    rng_seed = 0
+    results = []
+    for i, it in enumerate(items):
+        found = []
+        for p in who.get(i, []):
+            rng_seed += 1
+            v = faces(person(seed_base + p), 1, seed=rng_seed)[0]
+            found.append(Face(0, key, it.base_key, it.signature, (0.1 + 0.3 * len(found), 0.2, 0.2, 0.3),
+                              (0.2,) * 10, 0.95, to_bytes(v), None))
+        results.append((it.base_key, it.signature, found))
+    store.add_analysis(key, results, 1)
+    return who
+
+
+def opened(qtbot, window: MainWindow, folder: Path) -> None:  # noqa: ANN001
+    window._consent_override = True  # noqa: SLF001
+    open_and_wait(qtbot, window, folder)
+    qtbot.waitUntil(lambda: window.people.folder == SessionStore.key(folder), timeout=5000)
+    QApplication.processEvents()
+
+
+def rows(window: MainWindow) -> list[tuple[str, int]]:
+    return [(r.title, r.photos) for r in window.sidebar.people.rows]
+
+
+def wait_saved(window: MainWindow) -> None:
+    window._persist_queue.submit(lambda: None).result()  # noqa: SLF001
+    QApplication.processEvents()
+
+
+THREE = {0: [1], 1: [1], 2: [1, 2], 3: [2], 4: [2, 3], 5: [3], 6: [3], 7: []}
+
+
+# -- consent (T014) ---------------------------------------------------------------------------
+
+
+def test_declining_means_no_analysis(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 4)
+    window._consent_override = False  # noqa: SLF001
+    open_and_wait(qtbot, window, folder)
+    qtbot.waitUntil(lambda: window.people.store.consent == "declined", timeout=10000)
+    assert window.people.store.enabled is False
+    assert window.people.store.analysed(SessionStore.key(folder)) == {}
+    assert "off" in window.sidebar.people.note.text()
+
+
+def test_allowing_analyses_every_photo(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 4)
+    window._consent_override = True  # noqa: SLF001
+    open_and_wait(qtbot, window, folder)
+    key = SessionStore.key(folder)
+    qtbot.waitUntil(lambda: len(window.people.store.analysed(key)) == 4, timeout=30000)
+    assert window.people.store.consent == "given"
+    assert window.people.faces == {}  # generated photos contain no faces
+    qtbot.waitUntil(lambda: "No faces found" in window.sidebar.people.note.text(), timeout=5000)
+
+
+# -- People section (T017) ---------------------------------------------------------------------
+
+
+def test_clusters_name_merge_ignore_undo(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    assert rows(window) == [("Unnamed person 1", 3), ("Unnamed person 2", 3), ("Unnamed person 3", 3)]
+    press(qtbot, window, Qt.Key.Key_P, SHIFT)  # Shift+P: into the People list
+    assert window.sidebar.people.has_focus_within()
+    window._name_override = "Anna"  # noqa: SLF001
+    press(qtbot, window, Qt.Key.Key_F2)
+    wait_saved(window)
+    assert rows(window)[0] == ("Anna", 3) and window.people.store.person_by_name("anna") is not None
+    press(qtbot, window, Qt.Key.Key_Z, MOD)
+    assert ("Anna", 3) not in rows(window) and len(rows(window)) == 3
+    press(qtbot, window, Qt.Key.Key_Z, MOD | SHIFT)  # redo
+    assert rows(window)[0] == ("Anna", 3)
+    # M: merge the next row (Unnamed person 2) into Anna; Delete ignores the last cluster.
+    window.sidebar.people.select_key(window.sidebar.people.rows[0].key)
+    press(qtbot, window, Qt.Key.Key_M)
+    assert rows(window)[0] == ("Anna", 5)
+    window.sidebar.people.select_key(window.sidebar.people.rows[-1].key)
+    press(qtbot, window, Qt.Key.Key_Delete)
+    assert [t for t, _ in rows(window)] == ["Anna"]
+    press(qtbot, window, Qt.Key.Key_Escape)
+    assert not window.sidebar.people.has_focus_within()
+
+
+def test_highlight_follows_the_current_photo(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    window.gallery.list.select_row(window.proxy.row_of("img002"))  # persons 1 and 2
+    QApplication.processEvents()
+    keys = {r.key for r in window.sidebar.people.rows[:2]}
+    assert window.sidebar.people._highlight == keys  # noqa: SLF001
+
+
+# -- person filter (T025) -----------------------------------------------------------------------
+
+
+def test_filter_by_person_together_either(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    sec = window.sidebar.people
+    press(qtbot, window, Qt.Key.Key_P, SHIFT)
+    sec.select_key(sec.rows[0].key)
+    press(qtbot, window, Qt.Key.Key_Return)  # person 1
+    assert window.proxy.visible_keys() == ["img000", "img001", "img002"]
+    sec.select_key(sec.rows[1].key)
+    press(qtbot, window, Qt.Key.Key_Return, SHIFT)  # together with person 2
+    assert window.proxy.visible_keys() == ["img002"]
+    window._set_person_filter(None)  # noqa: SLF001
+    sec.select_key(sec.rows[0].key)
+    press(qtbot, window, Qt.Key.Key_Return)
+    sec.select_key(sec.rows[2].key)
+    press(qtbot, window, Qt.Key.Key_Return, ALT)  # either person 3
+    assert window.proxy.person_filter is not None and window.proxy.person_filter.mode is FilterMode.ANY
+    assert window.proxy.visible_keys() == ["img000", "img001", "img002", "img004", "img005", "img006"]
+    press(qtbot, window, Qt.Key.Key_Escape)  # leave the list
+    press(qtbot, window, Qt.Key.Key_Escape)  # clear the filters
+    assert window.proxy.person_filter is None and len(window.proxy.visible_keys()) == 8
+    press(qtbot, window, Qt.Key.Key_9, MOD)  # Mod+9: the last person filter again
+    assert window.proxy.person_filter is not None
+    press(qtbot, window, Qt.Key.Key_9, MOD)
+    assert window.proxy.person_filter is None
+
+
+def test_find_person_by_typing(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    window.people.name(window.sidebar.people.rows[0].key, "Anna Maier")
+    window._find_override = ("mai", None)  # noqa: SLF001
+    press(qtbot, window, Qt.Key.Key_F, MOD)
+    assert window.proxy.visible_keys() == ["img000", "img001", "img002"]
+    # After naming, the unnamed clusters are numbered again: "Unnamed person 2" is now person 3.
+    window._find_override = ("unnamed person 2", FilterMode.ANY)  # noqa: SLF001
+    press(qtbot, window, Qt.Key.Key_F, MOD)
+    assert window.proxy.visible_keys() == ["img000", "img001", "img002", "img004", "img005", "img006"]
+
+
+# -- library and deletion (T031) ----------------------------------------------------------------
+
+
+def test_library_delete_and_clear_all(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    window.people.name(window.sidebar.people.rows[0].key, "Annabelle")
+    window.people.name(window.sidebar.people.rows[1].key, "Bertrand")
+    wait_saved(window)
+    from laica.ui.person_library import PersonLibraryDialog
+
+    window._confirm_override = True  # noqa: SLF001
+    dialog = PersonLibraryDialog(window, window.people)
+    names = [dialog.persons.item(i).text().split("\n")[0] for i in range(dialog.persons.count())]
+    assert names == ["Annabelle", "Bertrand"]
+    dialog.persons.setCurrentRow(0)
+    assert dialog.folders.count() == 1 and str(folder.name) in dialog.folders.item(0).text()
+    dialog.delete_current()
+    assert "Annabelle deleted" in dialog.last_report
+    assert window.people.store.person_by_name("Annabelle") is None
+    assert "Annabelle" not in [t for t, _ in rows(window)]
+    raw = b"".join(p.read_bytes() for p in window.people.store.path.parent.glob("people.sqlite3*"))
+    assert b"Annabelle" not in raw  # gone from the file and its WAL (secure_delete)
+    dialog.clear_all()
+    assert window.people.store.persons() == [] and window.people.faces == {}
+    raw = b"".join(p.read_bytes() for p in window.people.store.path.parent.glob("people.sqlite3*"))
+    assert b"Bertrand" not in raw
+    dialog.close()
+
+
+def test_library_opens_a_folder_filtered(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    a = photos(tmp_path, "a", 8)
+    b = photos(tmp_path, "b", 4, T0 + timedelta(days=1))
+    seed(window, a, THREE)
+    seed(window, b, {0: [1], 2: [1]})
+    opened(qtbot, window, a)
+    window.people.name(window.sidebar.people.rows[0].key, "Anna")
+    wait_saved(window)
+    # Mark Anna in folder b too (as if named there), then open b from the library.
+    store = window.people.store
+    anna = store.person_by_name("Anna")
+    assert anna is not None
+    from dataclasses import replace
+
+    fb = store.faces(SessionStore.key(b))
+    store.save_faces([replace(f, state=FaceState.NAMED, person_id=anna.id) for f in fb])
+    from laica.ui.person_library import PersonLibraryDialog
+
+    dialog = PersonLibraryDialog(window, window.people)
+    dialog.persons.setCurrentRow(0)
+    folders = [dialog.folders.item(i).text() for i in range(dialog.folders.count())]
+    assert len(folders) == 2
+    from laica.ui.person_library import FolderRole
+
+    row = next(i for i in range(dialog.folders.count())
+               if dialog.folders.item(i).data(FolderRole) == SessionStore.key(b))
+    dialog.folders.setCurrentRow(row)
+    window._pending_person_filter = anna.id  # noqa: SLF001  (what open_person_library does)
+    window.open_folder(b)
+    qtbot.waitUntil(lambda: window.session is not None and window.session.folder_path == b.resolve(), timeout=10000)
+    qtbot.waitUntil(lambda: window.proxy.person_filter is not None, timeout=5000)
+    assert window.proxy.visible_keys() == ["img000", "img002"]
+    dialog.close()
+
+
+# -- recognition across folders (T037) ------------------------------------------------------------
+
+
+def test_known_person_is_suggested_in_another_folder(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    a = photos(tmp_path, "a", 8)
+    b = photos(tmp_path, "b", 5, T0 + timedelta(days=1))
+    seed(window, a, THREE)
+    seed(window, b, {0: [1], 1: [9], 3: [1]}, seed_base=0)  # Anna twice, a stranger (person 9)
+    opened(qtbot, window, a)
+    window.people.name(window.sidebar.people.rows[0].key, "Anna")
+    wait_saved(window)
+    opened(qtbot, window, b)
+    anna = window.people.store.person_by_name("Anna")
+    assert anna is not None
+    states = {f.item: (f.state, f.person_id) for f in window.people.faces.values()}
+    assert states["img000"] == (FaceState.SUGGESTED, anna.id) and states["img003"] == (FaceState.SUGGESTED, anna.id)
+    assert states["img001"][0] is FaceState.UNNAMED
+    assert rows(window)[0] == ("Anna", 2) and window.sidebar.people.rows[0].suggested == 2
+    window.filter_by_person(anna.id)
+    assert window.proxy.visible_keys() == ["img000", "img003"]  # suggestions count (clarification)
+    window._set_person_filter(None)  # noqa: SLF001
+    window.gallery.list.select_row(window.proxy.row_of("img000"))
+    press(qtbot, window, Qt.Key.Key_Y)  # confirm in this photo
+    assert window.people.faces[next(f.id for f in window.people.faces.values() if f.item == "img000")].state \
+        is FaceState.CONFIRMED
+    window.gallery.list.select_row(window.proxy.row_of("img003"))
+    window.reject_people_here()  # not this person
+    f3 = next(f for f in window.people.faces.values() if f.item == "img003")
+    assert f3.state is FaceState.UNNAMED and (f3.id, anna.id) in window.people.rejections
+    wait_saved(window)
+    # The rejection is remembered after reopening.
+    window.open_folder(a)
+    qtbot.waitUntil(lambda: window.people.folder == SessionStore.key(a), timeout=10000)
+    opened(qtbot, window, b)
+    f3 = next(f for f in window.people.faces.values() if f.item == "img003")
+    assert f3.state is FaceState.UNNAMED
+
+
+# -- face frames (T041) -------------------------------------------------------------------------
+
+
+def test_face_frames_in_the_large_view(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    window.people.name(window.sidebar.people.rows[0].key, "Anna")
+    window.gallery.list.select_row(window.proxy.row_of("img002"))
+    window.open_loupe()
+    assert window.stack.currentIndex() == LOUPE_PAGE
+    press(qtbot, window, Qt.Key.Key_F, SHIFT)
+    window.loupe.repaint()
+    assert len(window.loupe.face_rects) == 2
+    labels = [lab for _id, _box, lab, _st in window._face_frames("img002")]  # noqa: SLF001
+    assert "Anna" in labels and any(lab.startswith("Unnamed person") for lab in labels)
+    fid = next(i for i, _b, lab, _s in window._face_frames("img002") if lab != "Anna")  # noqa: SLF001
+    window._name_override = "Ben"  # noqa: SLF001
+    window.face_action(fid, "name")
+    pid = window.people.faces[fid].person_id
+    assert pid is not None and window.people.persons[pid].name == "Ben"
+
+
+def test_person_badge_on_thumbnails(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    window.people.name(window.sidebar.people.rows[0].key, "Anna")
+    window.people.name(window.sidebar.people.rows[1].key, "Ben")
+    window.gallery.list.viewport().repaint()
+    badges = window.gallery.delegate.people_badges
+    assert badges.get("img002") == "◉2" and badges.get("img000") == "◉1" and "img007" not in badges

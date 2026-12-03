@@ -19,6 +19,7 @@ from laica.ui.gallery_model import (
     GroupInfo,
     GroupRole,
     ItemRole,
+    PeopleRole,
     StackInfo,
     StackRole,
     ThumbRole,
@@ -59,6 +60,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self.show_type_badges = True  # feature 004 (preference view.type_badges)
         self.type_badge_rects: dict[str, QRectF] = {}  # where each type badge was drawn (tests)
         self.stack_tiles: dict[str, str] = {}  # feature 004: key → "closed" / "open" as last painted
+        self.people_badges: dict[str, str] = {}  # feature 005: key → badge text as last painted
 
     # -- geometry ------------------------------------------------------------------------
 
@@ -166,6 +168,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self._paint_pair_badge(painter, image_rect, it)
         self.paint_type_badge(painter, image_rect, it.base_key, index.data(TypeRole))
         self.paint_stack(painter, option, image_rect, it.base_key, index.data(StackRole))
+        self.paint_people(painter, image_rect, it.base_key, index.data(PeopleRole))
         self.paint_mark(painter, image_rect, it)
         self.paint_rating(painter, image_rect, it)
         if it.missing:
@@ -444,6 +447,24 @@ class GalleryDelegate(QStyledItemDelegate):
         fg = theme.TYPE_BADGE if t.from_camera else theme.TYPE_SUGGESTED
         self.type_badge_rects[key] = self._paint_pill(
             painter, image_rect.right() - 4 - w, image_rect.top() + 4 + h, t.label, fg, QColor(0, 0, 0, 165))
+
+    def paint_people(self, painter: QPainter, image_rect: QRect, key: str, info: object) -> None:
+        """Number of persons in the photo, top-right under the type badge; "?" when every one of
+        them is only suggested (feature 005)."""
+        self.people_badges.pop(key, None)
+        if not self.show_type_badges or not isinstance(info, tuple) or not info[0]:
+            return
+        n, suggested = info
+        text = f"◉{n}{'?' if suggested else ''}"
+        painter.save()
+        painter.setFont(self._badge_font(painter))
+        w = painter.fontMetrics().horizontalAdvance(text) + 8
+        h = painter.fontMetrics().height() + 2
+        painter.restore()
+        y = image_rect.top() + 4 + h + (h + 3 if key in self.type_badge_rects else 0)
+        fg = theme.TYPE_SUGGESTED if suggested else theme.TEXT
+        self.people_badges[key] = text
+        self._paint_pill(painter, image_rect.right() - 4 - w, y, text, fg, QColor(0, 0, 0, 165))
 
     # -- stacks (feature 004) ----------------------------------------------------------------
 

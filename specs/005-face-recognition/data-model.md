@@ -51,6 +51,11 @@ State transitions (each a `PeopleChange`, undoable, research F10):
 - Recognition (research F5) sets UNNAMED → SUGGESTED only; never touches NAMED / CONFIRMED /
   IGNORED or faces with a Rejection for that person.
 
+## AnalysedItem (table `analysed_item`) — added in implementation
+
+`folder`, `item`, `signature`: every analysed photo, with or without faces, so photos without
+faces are not analysed again; a changed signature drops the item's faces and record.
+
 ## Rejection (table `rejection`)
 
 `face_id` → FolderFace, `person_id` → Person (both cascade): "this face is not this person".
@@ -86,4 +91,4 @@ and drop history entries that touch the removed data.
 |--------|---------|-----|
 | Delete person | Person, its ExampleFaces, its Rejections and **all FolderFaces linked to it** (vectors and crops) in every folder; those photos are marked for re-analysis, so their faces come back as ordinary unnamed faces the next time the folder is analysed (FR-015: "their faces become unnamed") | rows deleted with `secure_delete`, WAL truncated |
 | Clear folder face data | All FolderFaces (vectors, crops) and FolderAnalysis of that folder | rows deleted with `secure_delete`, WAL truncated |
-| Clear all people data | Everything in `people.sqlite3` | file and its `-wal` / `-shm` deleted, empty database created |
+| Clear all people data | Everything in `people.sqlite3` except the two settings | all rows deleted, the file rewritten with `VACUUM` (no old pages remain), WAL truncated — the file itself is not removed, because only finalize and export may remove files (project rule) |

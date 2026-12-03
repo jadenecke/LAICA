@@ -67,6 +67,15 @@ HINTS: dict[str, list[tuple[tuple[str, ...], str]]] = {
         (("compare.open",), "Compare the frames 2×2"),
         (("stack.toggle",), "Close the stack"),
     ],
+    # Feature 005: the People list has focus
+    "people": [
+        (("people.filter_this",), "Show this person's photos"),
+        (("people.filter_add_all", "people.filter_add_any"), "Add: together / either"),
+        (("people.name",), "Name person"),
+        (("people.merge_next",), "Merge with the next"),
+        (("people.ignore",), "Ignore these faces"),
+        (("people.leave",), "Back to the photos"),
+    ],
     "compare": [
         (("compare.focus_left", "compare.focus_right"), "Move between photos"),
         (("compare.remove",), "Reject the focused photo"),

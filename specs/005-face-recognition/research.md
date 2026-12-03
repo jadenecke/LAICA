@@ -46,8 +46,11 @@ from the components' own pages (URLs below).
   Qt. The full list is in the wheel's LICENSE-3RD-PARTY.txt (to be copied into the licences
   folder at implementation).
 - **Rationale**: wheels for Windows, macOS (arm64 **and x86_64**) and Linux (Principle VIII); the
-  two models need only a few lines; optional GPU acceleration through OpenCL
-  (`DNN_TARGET_OPENCL`, Principle V) with the CPU as default.
+  two models need only a few lines; GPU acceleration through OpenCL (`DNN_TARGET_OPENCL`,
+  Principle V) with the CPU as default. **Implementation note (2026-12-03)**: OpenCV 5.1's new DNN
+  graph engine does not support targets yet ("Targets are not supported by the new graph engine
+  for now"), so faces run on the CPU for now (well within the budget); the wrapper requests
+  OpenCL only where OpenCV reports support.
 - **Alternative**: **ONNX Runtime** (MIT, verified on pypi.org/project/onnxruntime, 1.32.0): no
   macOS x86_64 wheel in the current release, and own pre-/post-processing would be needed.
   Rejected for portability; can be revisited.

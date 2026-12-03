@@ -21,7 +21,7 @@ Extends features 001–004. "Mod" = Ctrl / Cmd. Contexts: G gallery, L large vie
 | `people.library` | Person library… | Mod+Shift+P | G, L | Opens the library dialog (context B) |
 | `library.delete` | Delete person… | Delete | B | Confirmation (not undoable) |
 | `library.rename` | Rename | F2 | B | |
-| `library.merge` | Merge selected persons | M | B | |
+| `library.merge` | Merge selected persons | M | B | All folders; confirmed, **not undoable** (the history covers only the open folder; M in the People list stays undoable) |
 | `library.open_folder` | Open folder filtered to this person | Enter | B | On a folder row of the selected person |
 | `library.clear_all` | Clear all people data… | Mod+Shift+Delete | B | Confirmation (not undoable) |
 | `people.clear_folder` | Clear face data of this folder… | — (People menu) | G | Confirmation |

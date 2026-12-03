@@ -16,8 +16,9 @@ spec FR-013–FR-019, clarifications).
    undoable; the confirmation lists the number of folders and faces and says so.
 5. **Clear folder face data**: removes every face (vector and crop) and the analysis record of the
    open folder the same way; persons and their example faces stay.
-6. **Clear all people data**: closes the database, deletes `people.sqlite3`, `-wal` and `-shm`,
-   and creates an empty database; reports what was removed. Not undoable.
+6. **Clear all people data**: deletes every row, rewrites `people.sqlite3` with `VACUUM` (no old
+   page survives) and truncates the WAL; reports what was removed. Not undoable. (The file is not
+   removed: only finalize and export may remove files.)
 7. **No hidden copies**: face crops are never written to the thumbnail cache; in-memory caches
    and the undo history drop removed data at once.
 8. **Logs**: log lines never contain names, vectors or crops (counts only).
@@ -26,7 +27,7 @@ spec FR-013–FR-019, clarifications).
 
 - After delete person: no row and no byte sequence of the person's name, vectors or crops remain
   in `people.sqlite3`, `-wal` or `-shm` (scan the raw files).
-- After clear all: the three files are new (no old content), the library is empty, folders show
-  no names.
+- After clear all: no old content in the three files, the library is empty, folders show no
+  names.
 - No face data in `sessions.sqlite3`, the thumbnail cache or the photo folders (scan).
 - With faces disabled or consent not given: opening a folder runs no face task.

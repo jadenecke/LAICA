@@ -52,6 +52,7 @@ def perf_window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     store = SessionStore(tmp_path / "s.sqlite3")
     registry = ActionRegistry()
     w = MainWindow(store, registry)
+    w._consent_override = False  # feature 005: no face analysis unless a test asks for it
     gc_guard.install(app)  # type: ignore[arg-type]  # as in laica.app.create_app
     qtbot.addWidget(w)
     w.resize(1440, 900)
@@ -371,6 +372,63 @@ def test_004_p10_stack_actions(qtbot, perf_window: MainWindow, tmp_path: Path) -
     for name, values in samples.items():
         RESULTS[f"004-P10 stack {name} p95"] = f"{_p95(values):.0f} ms"
     assert all(_p95(v) <= 100 for v in samples.values()), {k: round(_p95(v)) for k, v in samples.items()}
+
+
+# -- feature 005 (specs/005-face-recognition/plan.md, P11) ------------------------------------
+
+
+def test_005_p11_faces(tmp_path: Path) -> None:
+    """005-P11: face analysis of 1,000 photos ≤ 10 min on one CPU process (extrapolated from 30
+    camera-sized photos); clusters + suggestions for 3,000 faces and the person filter over 1,000
+    photos fast enough for a responsive People list (≤ 1 s, edits ≤ 100 ms)."""
+    from datetime import datetime
+
+    from laica.core import faces as fz
+    from laica.core.models import ExampleFace, Face
+    from laica.core.scanner import scan_folder
+    from laica.imaging.decode_pool import face_batch_task
+    from tests.helpers import scenes
+    from tests.helpers.face_vectors import faces, person, to_bytes
+    from tests.helpers.makernotes import fuji, fuji_series
+
+    img = scenes.scene("forest", 3, size=(3000, 2000))
+    folder = fuji_series(tmp_path / "big", [(f"IMG{i:03d}", datetime(2026, 12, 1, 9, 0, i), fuji(), None)
+                                            for i in range(30)], image=img)
+    items = scan_folder(folder)
+    face_batch_task(items[:1], folder)  # load the models once (as each worker does)
+    t0 = time.perf_counter()
+    face_batch_task(items, folder)
+    per_photo = (time.perf_counter() - t0) / len(items)
+
+    all_faces: list[Face] = []
+    n = 0
+    for p in range(60):
+        for v in faces(person(p), 50, seed=p):
+            n += 1
+            all_faces.append(Face(n, "/f", f"i{n % 1000:04d}", "s", (0, 0, .1, .1), (0.,) * 10, .9, to_bytes(v)))
+    examples = {f"p{p}": [ExampleFace(f"p{p}", to_bytes(v)) for v in faces(person(p), 20, seed=900 + p)]
+                for p in range(30)}
+    t0 = time.perf_counter()
+    fz.suggest(all_faces, examples, set())
+    groups = fz.clusters(all_faces)
+    persons, _ = fz.photo_persons(all_faces, fz.cluster_keys(groups))
+    recompute = time.perf_counter() - t0
+    flt = fz.PersonFilter(frozenset({fz.cluster_key(1), fz.cluster_key(2)}), fz.FilterMode.ANY)
+    t0 = time.perf_counter()
+    shown = [k for k in (f"i{i:04d}" for i in range(1000)) if flt.matches(persons.get(k, set()))]
+    filtering = time.perf_counter() - t0
+    from laica.core.models import Person
+
+    t0 = time.perf_counter()
+    fz.name_faces(groups[0], Person("a", "A"), new=True)
+    naming = time.perf_counter() - t0
+    assert shown
+    RESULTS["005-P11 faces per photo (1 process)"] = f"{per_photo * 1000:.0f} ms → 1,000 photos {per_photo * 1000:.0f} s"
+    RESULTS["005-P11 suggest + clusters, 3,000 faces"] = f"{recompute * 1000:.0f} ms"
+    RESULTS["005-P11 person filter, 1,000 photos"] = f"{filtering * 1000:.1f} ms"
+    assert per_photo * 1000 <= 600
+    assert recompute <= 1.0
+    assert filtering <= 1.0 and naming <= 0.1
 
 
 def test_zz_report() -> None:

@@ -23,6 +23,7 @@ from laica.core.models import (
     Group,
     GroupingChange,
     Mark,
+    PeopleChange,
     RestoreDecision,
     Stack,
     StackChange,
@@ -31,7 +32,7 @@ from laica.core.models import (
 )
 from laica.core.session_store import SessionStore
 
-Change = DecisionChange | GroupingChange | StackChange
+Change = DecisionChange | GroupingChange | StackChange | PeopleChange
 
 
 def mark_change(session: FolderSession, keys: Sequence[str], mark: Mark) -> DecisionChange:
@@ -84,6 +85,10 @@ class DecisionHistory:
         self.write_stacks: Callable[
             [Sequence[Stack], tuple[str, ...], Sequence[Sequence[str]], Sequence[Sequence[str]]], object
         ] = self._store_stacks
+        # Feature 005: people edits are written to the people database by the UI (``undo`` tells
+        # the direction) and reported back through ``on_people_change``.
+        self.write_people: Callable[[PeopleChange, bool], object] = lambda _c, _u: None
+        self.on_people_change: Callable[[PeopleChange, bool], None] = lambda _c, _u: None
 
     def _store_stacks(self, stacks: Sequence[Stack], removed: tuple[str, ...],
                       dismiss: Sequence[Sequence[str]], undismiss: Sequence[Sequence[str]]) -> None:
@@ -153,7 +158,14 @@ class DecisionHistory:
         self.session.restore_decision = decision
         self.store.set_restore_decision(self.session.folder_path, decision, source)
 
+    def _people(self, change: PeopleChange, undo: bool) -> None:
+        self.write_people(change, undo)
+        self.on_people_change(change, undo)
+
     def _do(self, change: Change) -> None:
+        if isinstance(change, PeopleChange):
+            self._people(change, undo=False)
+            return
         if isinstance(change, GroupingChange):
             self._write_groups(change, change.before, change.after)
             return
@@ -165,6 +177,9 @@ class DecisionHistory:
             self._set_restore_decision(RestoreDecision.RESTORED, self.session.restored_from)
 
     def _undo_one(self, change: Change) -> None:
+        if isinstance(change, PeopleChange):
+            self._people(change, undo=True)
+            return
         if isinstance(change, GroupingChange):
             self._write_groups(change, change.after, change.before)
             return
@@ -189,6 +204,26 @@ class DecisionHistory:
         """Write a grouping edit to the store, report it and make it undoable."""
         self._write_groups(change, change.before, change.after)
         self._push(change)
+
+    def apply_people(self, change: PeopleChange) -> None:
+        """Apply a people edit (feature 005), report it and make it undoable."""
+        self._people(change, undo=False)
+        self._push(change)
+
+    def drop_people(self, face_ids: set[int], person_ids: set[str]) -> None:
+        """Forget people edits that touch deleted faces or persons (not undoable deletions)."""
+        def touches(c: Change) -> bool:
+            if not isinstance(c, PeopleChange):
+                return False
+            ids = {f.id for f in (*c.faces_before, *c.faces_after)}
+            pids = {p.id for p in (*c.persons_before, *c.persons_after)} | {
+                f.person_id for f in (*c.faces_before, *c.faces_after) if f.person_id}
+            return bool(ids & face_ids or pids & person_ids)
+
+        kept = [c for c in self._undo if not touches(c)]
+        self._undo.clear()
+        self._undo.extend(kept)
+        self._redo = [c for c in self._redo if not touches(c)]
 
     def apply_stacks(self, change: StackChange) -> None:
         """Write a stack edit to the store, report it and make it undoable (feature 004)."""
