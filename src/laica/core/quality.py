@@ -1,42 +1,59 @@
 """Photo quality measurements for suggested rejects (feature 006, research R2 / R12).
 
 Pure NumPy: a greyscale image (0–1) in, numbers out. One pass measures the exposure statistics
-and a coarse sharpness map (``GRID`` tiles); the reasons are derived later from the stored numbers
+and a sharpness map (``GRID`` tiles); the reasons are derived later from the stored numbers
 (``laica.core.rejects``), so changing a limit never needs a new analysis. ``sharpness_mask`` gives
-the fine per-pixel version of the same "sharp" for the overlay in the large view.
+the per-pixel version of the same "sharp" for the overlay in the large view.
 
-Sharpness of an area = Laplacian energy of the lightly smoothed image, divided by the area's
-contrast (plus a floor): a dark but sharp scene is not "blurred" for being dark, and a flat,
-noisy sky is not "sharp" for its noise. Values are relative to ``SHARP_REF`` (a typical sharp
-photo ≈ 1); provisional until calibrated (contracts/suggestion-rules.md).
+Sharpness is **edge acuity**, not edge strength (version 2, user feedback): at every clear edge
+the slope seen at a fine scale is compared with the slope after more blurring. A focused edge is
+steep and loses much of its slope when blurred further (ratio well above 1); an out-of-focus edge
+is already soft and hardly changes (ratio near 1). The ratio does not depend on brightness or
+contrast, so dark night scenes are judged like bright ones. The edge threshold follows the
+photo's own noise level (high-ISO grain is not taken for detail and does not lower the result),
+and edges next to bright lights on a dark background (bokeh discs, lamps, stars) are ignored —
+they look crisp although they are out of focus. Tile scores are relative to ``R_SHARP`` (a
+focused edge ≈ 1); a tile without usable edges is unknown (NaN), not "blurred".
 """
 
 from __future__ import annotations
 
+import math
 import struct
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
 
-QUALITY_VERSION = 1
+QUALITY_VERSION = 2  # 2: edge acuity (v1 measured edge strength, misled by bokeh and contrast)
 QUALITY_EDGE = 1600  # long edge of the analysed preview (research R1)
 GRID_COLS, GRID_ROWS = 12, 8
 TILES = GRID_COLS * GRID_ROWS
-CONTRAST_FLOOR = 0.0025  # (0.05)²: flat areas (sky, noise) never count as sharp
-SHARP_REF = 0.08  # tile score of a typical sharp photo: 233 of the user's samples, 2026-12-03 (T057 refines)
-DETAIL_TILE = 0.20  # a tile with at least this relative sharpness has detail
+FINE_R = 1  # box radius of the fine scale; the coarse one is two 3×3 boxes at half size
+R_SHARP = 2.6  # slope ratio of a focused edge: typical sharp photos of the user's samples (T057 refines)
+EDGE_MIN = 0.003  # minimum coarse slope of an edge (per pixel, 0–1 scale)
+EDGE_NOISE = 4.0  # … and at least this many times the slope of its flattest tenth (grain)
+EDGE_MAX = 0.02  # … but never more (a photo without flat areas)
+GRAIN_K = 1.5  # the grain's typical fine slope (× this) is taken out of every fine slope
+EDGE_SHARE = 0.02  # a tile needs this share of edge pixels (and ≥ EDGE_PIXELS) to be judged
+EDGE_PIXELS = 150
+EDGE_PCT = 70  # the tile's score: this percentile of its edge ratios (its typical sharp edge)
+STRUCTURE_STD = 0.04  # a tile with this much contrast has structure (something to be sharp)
+LIGHT_HI, LIGHT_LO, LIGHT_R = 0.80, 0.12, 6  # a bright light next to darkness: ignored (bokeh)
+CLIP = 0.97  # blown highlights: their edges are ignored too
 BLACK_LEVEL = 6 / 255
 WHITE_LEVEL = 250 / 255
-MASK_SHARP = 0.35  # relative sharpness at which the mask starts (same scale as the tiles)
+MASK_FROM = 0.45  # relative sharpness at which the mask starts (tile scale)
 
 Grey = NDArray[np.float32]
+F64 = NDArray[np.floating]  # float32 or float64
 _HEAD = struct.Struct("<H9f")
 
 
 @dataclass(frozen=True)
 class QualityMeasure:
-    """data-model.md QualityMeasure.data, unpacked. ``tiles`` row by row, relative sharpness."""
+    """data-model.md QualityMeasure.data, unpacked. ``tiles`` row by row, relative sharpness
+    (NaN: no usable edges in the tile); ``detail`` is the share of tiles with structure."""
 
     mean: float
     std: float
@@ -66,21 +83,22 @@ class QualityMeasure:
                 cx = (c + 0.5) / GRID_COLS
                 if x <= cx <= x + w:
                     v = self.tile(c, r)
-                    best = v if best is None else max(best, v)
+                    if not math.isnan(v):
+                        best = v if best is None else max(best, v)
         if best is not None:
             return best
         c = max(0, min(GRID_COLS - 1, int((x + w / 2) * GRID_COLS)))
         r = max(0, min(GRID_ROWS - 1, int((y + h / 2) * GRID_ROWS)))
-        return self.tile(c, r)
+        return self.tile(c, r)  # NaN: nothing to judge under the box
 
     def sharpest_box(self) -> tuple[float, float, float, float]:
         """The sharpest tile as a box (for the "Show why" overlay)."""
-        i = int(np.argmax(self.tiles))
+        i = int(np.nanargmax(np.array(self.tiles))) if not all(math.isnan(t) for t in self.tiles) else 0
         r, c = divmod(i, GRID_COLS)
         return (c / GRID_COLS, r / GRID_ROWS, 1 / GRID_COLS, 1 / GRID_ROWS)
 
 
-def _box_mean(a: NDArray[np.float64], r: int) -> NDArray[np.float64]:
+def _box_mean(a: F64, r: int) -> F64:
     """Mean over a (2r+1)² window (edges replicated), via cumulative sums."""
     if r <= 0:
         return a
@@ -91,49 +109,121 @@ def _box_mean(a: NDArray[np.float64], r: int) -> NDArray[np.float64]:
     return (c[:, k:] - c[:, :-k]) / k
 
 
-def _laplacian_sq(g: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Squared Laplacian of the lightly smoothed image (same size; border rows / columns 0)."""
-    s = _box_mean(g, 1)
-    lap = np.zeros_like(s)
-    lap[1:-1, 1:-1] = 4 * s[1:-1, 1:-1] - s[:-2, 1:-1] - s[2:, 1:-1] - s[1:-1, :-2] - s[1:-1, 2:]
-    return lap * lap
+def _extreme(a: F64, r: int, fn: np.ufunc) -> F64:
+    """Running max / min over a (2r+1)² window (separable shifts, edges replicated)."""
+    out = a
+    for axis in (0, 1):
+        n = out.shape[axis]
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r, r)
+        p = np.pad(out, pad, mode="edge")
+        acc = p[r:r + n] if axis == 0 else p[:, r:r + n]
+        acc = acc.copy()
+        for s in range(2 * r + 1):
+            part = p[s:s + n] if axis == 0 else p[:, s:s + n]
+            fn(acc, part, out=acc)
+        out = acc
+    return out
+
+
+def _down(a: F64, f: int) -> F64:
+    h, w = (a.shape[0] // f) * f, (a.shape[1] // f) * f
+    return a[:h, :w].reshape(h // f, f, w // f, f).mean(axis=(1, 3))
+
+
+def _up(a: NDArray[np.bool_], f: int, shape: tuple[int, ...]) -> NDArray[np.bool_]:
+    big = np.repeat(np.repeat(a, f, axis=0), f, axis=1)
+    out = np.zeros(shape, dtype=bool)
+    out[:big.shape[0], :big.shape[1]] = big[:shape[0], :shape[1]]
+    if big.shape[0] < shape[0]:
+        out[big.shape[0]:, :big.shape[1]] = big[-1:, :shape[1]]
+    if big.shape[1] < shape[1]:
+        out[:, big.shape[1]:] = out[:, big.shape[1] - 1:big.shape[1]]
+    return out
+
+
+def _slope(a: F64) -> F64:
+    """Gradient magnitude by central differences (borders 0)."""
+    gx = np.zeros_like(a)
+    gy = np.zeros_like(a)
+    gx[:, 1:-1] = (a[:, 2:] - a[:, :-2]) / 2
+    gy[1:-1, :] = (a[2:, :] - a[:-2, :]) / 2
+    return np.hypot(gx, gy)
+
+
+def _acuity(g: F64) -> tuple[F64, NDArray[np.bool_]]:
+    """Per-pixel slope ratio fine / coarse, and which pixels are usable edges."""
+    fine = _slope(_box_mean(g, FINE_R))
+    # The coarse scale at half size (about 10 px of blur at full size): four times less work.
+    half = _down(g, 2)
+    coarse_half = _slope(_box_mean(_box_mean(half, 1), 1)) / 2  # per full-size pixel
+    coarse = np.repeat(np.repeat(coarse_half, 2, axis=0), 2, axis=1)
+    if coarse.shape != g.shape:
+        coarse = np.pad(coarse, ((0, g.shape[0] - coarse.shape[0]), (0, g.shape[1] - coarse.shape[1])),
+                        mode="edge")
+    # The flattest tenth of the photo shows its grain: edges must stand clearly above it, and the
+    # grain's share of the fine slope is taken out (grain must not make a soft edge look crisp).
+    noise = float(np.percentile(coarse[::4, ::4], 10))
+    threshold = min(EDGE_MAX, max(EDGE_MIN, EDGE_NOISE * noise))
+    flat = coarse[::4, ::4] < threshold
+    grain = float(np.median(fine[::4, ::4][flat])) if flat.any() else 0.0
+    fine = np.sqrt(np.maximum(fine * fine - (GRAIN_K * grain) ** 2, 0.0))
+    small = _down(g, 4)  # bright lights next to darkness and blown highlights, at ¼ size
+    lights = (_extreme(small, max(1, LIGHT_R // 4), np.maximum) >= LIGHT_HI) & \
+             (_extreme(small, max(1, LIGHT_R // 4), np.minimum) <= LIGHT_LO)
+    clipped = _extreme(small, 1, np.maximum) >= CLIP
+    ignore = _up(lights | clipped, 4, g.shape)
+    edges = (coarse >= threshold) & ~ignore
+    ratio = np.divide(fine, coarse, out=np.zeros_like(fine), where=coarse > 0)
+    return ratio, edges
 
 
 def measure(grey: Grey) -> QualityMeasure:
     """Exposure statistics and the sharpness map of one photo (research R2)."""
-    g = np.asarray(grey, dtype=np.float64)
+    g = np.asarray(grey, dtype=np.float32)
     if g.ndim != 2 or g.shape[0] < GRID_ROWS * 4 or g.shape[1] < GRID_COLS * 4:
         raise ValueError(f"image too small for a quality measurement: {g.shape}")
     p01, p99 = (float(v) for v in np.percentile(g, (1, 99)))
-    lap2 = _laplacian_sq(g)
+    ratio, edges = _acuity(g)
     h, w = g.shape
     ys = np.linspace(0, h, GRID_ROWS + 1).astype(int)
     xs = np.linspace(0, w, GRID_COLS + 1).astype(int)
     scores: list[float] = []
+    structured = 0
     for r in range(GRID_ROWS):
         for c in range(GRID_COLS):
-            tile = g[ys[r]:ys[r + 1], xs[c]:xs[c + 1]]
-            energy = float(lap2[ys[r]:ys[r + 1], xs[c]:xs[c + 1]].mean())
-            scores.append(energy / (float(tile.var()) + CONTRAST_FLOOR) / SHARP_REF)
+            sl = (slice(ys[r], ys[r + 1]), slice(xs[c], xs[c + 1]))
+            tile_edges = edges[sl]
+            n = int(tile_edges.sum())
+            has_structure = float(g[sl].std()) >= STRUCTURE_STD
+            structured += has_structure
+            if n >= max(EDGE_PIXELS, EDGE_SHARE * tile_edges.size):
+                rv = float(np.percentile(ratio[sl][tile_edges], EDGE_PCT))
+                scores.append(min(1.5, max(0.0, (rv - 1.0) / (R_SHARP - 1.0))))
+            elif has_structure:
+                scores.append(0.0)  # contrast, but no edge at all: soft
+            else:
+                scores.append(math.nan)  # flat (sky, darkness): nothing to judge
     arr = np.array(scores)
-    ordered = np.sort(arr)
+    known = np.sort(arr[~np.isnan(arr)])
+    peak = float(known[-2]) if len(known) >= 2 else (float(known[-1]) if len(known) else 0.0)
     return QualityMeasure(
         mean=float(g.mean()), std=float(g.std()), p01=p01, p99=p99,
         black=float((g <= BLACK_LEVEL).mean()), white=float((g >= WHITE_LEVEL).mean()),
-        peak=float(ordered[-2]), median=float(np.median(arr)), detail=float((arr >= DETAIL_TILE).mean()),
+        peak=peak, median=float(np.median(known)) if len(known) else 0.0, detail=structured / TILES,
         tiles=tuple(float(v) for v in np.asarray(arr, dtype=np.float16)),
     )
 
 
 def pack(m: QualityMeasure) -> bytes:
-    """data-model.md QualityMeasure.data: version, 9 float32, 96 float16 (~200 bytes)."""
+    """data-model.md QualityMeasure.data: version, 9 float32, 96 float16 (~230 bytes)."""
     head = _HEAD.pack(m.version, m.mean, m.std, m.p01, m.p99, m.black, m.white, m.peak, m.median, m.detail)
     return head + np.asarray(m.tiles, dtype="<f2").tobytes()
 
 
 def unpack(data: bytes) -> QualityMeasure:
     if len(data) != _HEAD.size + TILES * 2:
-        raise ValueError("not a quality measurement")
+        raise ValueError("not a quality measurement of this version")
     version, mean, std, p01, p99, blk, wht, peak, median, detail = _HEAD.unpack_from(data)
     tiles = np.frombuffer(data, dtype="<f2", offset=_HEAD.size).astype(np.float64)
     return QualityMeasure(mean, std, p01, p99, blk, wht, peak, median, detail,
@@ -141,14 +231,11 @@ def unpack(data: bytes) -> QualityMeasure:
 
 
 def sharpness_mask(grey: Grey) -> NDArray[np.uint8]:
-    """Per-pixel "sharp" as an alpha mask 0–255 (research R12): the tiles' measure on a small
-    window, with a soft ramp above ``MASK_SHARP``. Same size as ``grey``."""
-    g = np.asarray(grey, dtype=np.float64)
-    h, w = g.shape
-    r = max(2, round(max(h, w) * 0.003))
-    energy = _box_mean(_laplacian_sq(g), r)
-    mean = _box_mean(g, r)
-    var = np.maximum(_box_mean(g * g, r) - mean * mean, 0.0)
-    rel = energy / (var + CONTRAST_FLOOR) / SHARP_REF
-    alpha = np.clip((rel - MASK_SHARP) / MASK_SHARP, 0.0, 1.0)
+    """Per-pixel "sharp" as an alpha mask 0–255 (research R12): the focused edges (same acuity as
+    the tiles), slightly widened so they are visible. Same size as ``grey``."""
+    g = np.asarray(grey, dtype=np.float32)
+    ratio, edges = _acuity(g)
+    rel = (ratio - 1.0) / (R_SHARP - 1.0)
+    alpha = np.where(edges, np.clip((rel - MASK_FROM) / (1.0 - MASK_FROM), 0.0, 1.0), 0.0)
+    alpha = _extreme(alpha, 1, np.maximum)
     return (alpha * 255).astype(np.uint8)

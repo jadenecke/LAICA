@@ -331,6 +331,8 @@ class MainWindow(QMainWindow):
         self.rejects.on_changed = self._refresh_rejects
         self.model.suggestion_of = self._suggestion_info
         self._mask_cache: OrderedDict[str, QImage] = OrderedDict()
+        self._histogram_key: tuple[str, int] | None = None
+        self._histogram: Any = None
         self._mask_pending: set[str] = set()
         self.model.people_of = self._people_badge
         self.sidebar.people.row_activated.connect(lambda key: self.filter_by_person(key))
@@ -2825,9 +2827,11 @@ class MainWindow(QMainWindow):
         it = self.shown_item()
         if it is None:
             self.sidebar.set_photo(None)
+            self.sidebar.set_histogram(None)
             return
         if self.sidebar.isHidden():
             return
+        self._update_histogram(it.base_key)
         self._update_group_section(it)
         self._update_type_section(it)
         self._highlight_people()
@@ -2862,6 +2866,23 @@ class MainWindow(QMainWindow):
             ("Mark", mark),
             ("Rating", rating),
         )))
+
+    def _update_histogram(self, key: str) -> None:
+        """The sidebar histogram from the image already in memory: the large view's preview when
+        it shows this photo, else the gallery thumbnail (feature 006 change request)."""
+        from laica.ui.histogram import compute
+
+        img = self.loupe.image if (self.stack.currentIndex() == LOUPE_PAGE and self.loupe.key == key) else None
+        if img is None or img.isNull():
+            img = self.model.thumbs.get(key)
+        if img is None or img.isNull():
+            self.sidebar.set_histogram(None)
+            return
+        cache_key = (key, img.cacheKey())
+        if self._histogram_key != cache_key:
+            self._histogram_key = cache_key
+            self._histogram = compute(img)
+        self.sidebar.set_histogram(self._histogram)
 
     def _update_type_section(self, it: Item) -> None:
         """The sidebar's Type section (feature 004, FR-005): description, origin, evidence."""
@@ -3440,6 +3461,9 @@ class MainWindow(QMainWindow):
                 self.gallery.delegate.seed(item_key, qimg, display)
             self.model.set_thumbnail(item_key, qimg, state)
         self.on_preview_loaded(item_key, max_edge, state, qimg, info)
+        shown = self.shown_item()
+        if shown is not None and shown.base_key == item_key and not self.sidebar.isHidden():
+            self._update_histogram(item_key)  # a better image of the shown photo arrived
 
     # -- job results ---------------------------------------------------------------------
 

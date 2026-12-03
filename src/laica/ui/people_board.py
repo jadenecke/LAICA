@@ -24,7 +24,7 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, QSize, Qt
-from PySide6.QtGui import QIcon, QImage, QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 
 from laica.core import faces as fz
 from laica.core.models import ExampleFace, Face, FaceState
+from laica.ui.face_image import face_image
 from laica.ui.people_section import PeopleList, PeopleRow, RowRole
 
 if TYPE_CHECKING:
@@ -54,6 +55,28 @@ FOLDER, LIBRARY = "folder", "library"
 FolderRole = Qt.ItemDataRole.UserRole + 2
 FaceRole = Qt.ItemDataRole.UserRole + 3
 SPLIT_KEY = "view.people_split"  # preference: [tiles, faces] heights of the People window
+
+
+def _placeholder() -> QIcon:
+    """The tile of a person without a face crop: a grey disc with a question mark."""
+    from PySide6.QtGui import QColor, QFont, QPainter
+
+    from laica.ui import theme
+
+    pm = QPixmap(TILE, TILE)
+    pm.fill(QColor(0, 0, 0, 0))
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setBrush(QColor(theme.SURFACE_HI))
+    p.setPen(QColor(theme.BORDER))
+    p.drawEllipse(8, 8, TILE - 16, TILE - 16)
+    f = QFont(p.font())
+    f.setPointSize(28)
+    p.setFont(f)
+    p.setPen(QColor(theme.TEXT_DIM))
+    p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "?")
+    p.end()
+    return QIcon(pm)
 
 
 def single_key(face_id: int) -> str:
@@ -73,7 +96,9 @@ class BoardGrid(PeopleList):
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setMovement(QListView.Movement.Static)
         self.setWordWrap(True)
-        self.setUniformItemSizes(True)
+        # Every tile gets its size explicitly: a cached uniform size from before the icon size was
+        # set made the tiles 48 px high (face cut off, name hidden).
+        self.setUniformItemSizes(False)
         self.setSpacing(4)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -94,7 +119,8 @@ class FacesView(QListWidget):
         self.setMovement(QListView.Movement.Static)
         self.setIconSize(QSize(edge, edge))
         self.setGridSize(QSize(edge + 12, edge + 24))
-        self.setUniformItemSizes(True)
+        self.edge = edge
+        self.setUniformItemSizes(False)
         self.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumHeight(edge + 30)
@@ -107,11 +133,11 @@ class FacesView(QListWidget):
             f = faces[i]
             item = QListWidgetItem(f"{sim:.2f}")
             item.setData(FaceRole, f)
+            item.setSizeHint(QSize(self.edge + 8, self.edge + 22))
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
-            if f.crop:
-                img = QImage.fromData(f.crop)
-                if not img.isNull():
-                    item.setIcon(QIcon(QPixmap.fromImage(img)))
+            img = face_image(f.crop)
+            if not img.isNull():
+                item.setIcon(QIcon(QPixmap.fromImage(img)))
             item.setToolTip(f"{label(f)} · how alike: {sim:.2f}")
             self.addItem(item)
             if f.id in keep:
@@ -425,7 +451,7 @@ class PeopleWindow(QDialog):
         bar = self.grid.verticalScrollBar().value()
         new = [k for k in tiles if k not in self.order]
         if not self.order:
-            keys = [k for k in tiles if self._vectors(k)]
+            keys = [k for k in tiles if self._vectors(k) and (self.scope == FOLDER or tiles[k].photos)]
             rest = [k for k in tiles if k not in keys]
             self.order = [keys[i] for i in fz.lookalike_order(self._centres(keys), [tiles[k].photos for k in keys])]
             self.order += rest
@@ -443,12 +469,12 @@ class PeopleWindow(QDialog):
             row = tiles[key]
             item = QListWidgetItem(self._text(row))
             item.setData(RowRole, row)
+            item.setSizeHint(QSize(TILE + 30, TILE + 48))
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
-            if row.crop:
-                img = QImage.fromData(row.crop)
-                if not img.isNull():
-                    item.setIcon(QIcon(QPixmap.fromImage(img)))
-            item.setToolTip(row.title)
+            img = face_image(row.crop)
+            item.setIcon(QIcon(QPixmap.fromImage(img)) if not img.isNull() else _placeholder())
+            item.setToolTip(row.title if row.photos else f"{row.title}: no faces in any folder any more "
+                            "(kept for recognising them; delete with Del)")
             self.grid.addItem(item)
             if key in selected or key in new:
                 item.setSelected(True)
@@ -499,8 +525,9 @@ class PeopleWindow(QDialog):
         if self.scope != LIBRARY or key is None:
             return
         for folder, n in self._lib_folders.get(key, []):
-            item = QListWidgetItem(f"{folder}\n{n} photo{'s' if n != 1 else ''}")
+            item = QListWidgetItem(f"{folder.rstrip('/').rsplit('/', 1)[-1]}\n{n} photo{'s' if n != 1 else ''}")
             item.setData(FolderRole, folder)
+            item.setToolTip(folder)
             self.folders.addItem(item)
         if self.folders.count():
             self.folders.setCurrentRow(0)
@@ -554,6 +581,10 @@ class PeopleWindow(QDialog):
 
     def show_all_faces(self) -> None:
         """Space / double-click: all faces of the tile, large, in a window of their own."""
+        if self.faces_window is not None:  # Space again closes it (it does not open another one)
+            self.faces_window.accept()
+            self.faces_window = None
+            return
         key = self.current_key()
         if key is None:
             return

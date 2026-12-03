@@ -33,7 +33,7 @@ MEASURES = {
     "sharp": Q.pack(Q.measure(_SHARP)),
     "black": Q.pack(Q.measure(q.black())),
     "blurred": Q.pack(Q.measure(q.blurred(_SHARP, 8))),
-    "soft": Q.pack(Q.measure((_SHARP + q.blurred(_SHARP, 1)) / 2)),  # a weaker frame, not a failure
+    "soft": Q.pack(Q.measure(q.blurred(_SHARP, 1))),  # a weaker frame (≈ half as sharp), not a failure
 }
 
 
@@ -224,7 +224,7 @@ def test_large_view_shows_the_reason_and_details(qtbot, window: MainWindow, tmp_
     press(qtbot, window, Qt.Key.Key_D, SHIFT)
     assert window.loupe.show_details
     texts, faces, sharpest = window._suggestion_details(keys[1])  # noqa: SLF001
-    assert texts and texts[0].startswith("Blurred: Nothing is sharp") and faces == [] and sharpest is not None
+    assert texts and texts[0].startswith("Blurred: Nothing is in focus") and faces == [] and sharpest is not None
     window.loupe.repaint()  # paints without errors
 
 

@@ -42,8 +42,13 @@ def test_mask_in_the_large_view(qtbot, window: MainWindow, tmp_path: Path) -> No
     assert mask is not None
     w, h = mask.width(), mask.height()
     assert abs(w / h - img.shape[1] / img.shape[0]) < 0.01  # the photo's shape: drawn into its rectangle
-    assert mask.pixelColor(w // 2, h // 2).alpha() > 60  # the sharp subject
-    assert mask.pixelColor(w // 10, h // 10).alpha() < 10  # the soft background
+    def mean_alpha(x0: float, y0: float, x1: float, y1: float) -> float:
+        pts = [(int(x * w), int(y * h)) for x in (x0 + (x1 - x0) * i / 20 for i in range(21))
+               for y in (y0 + (y1 - y0) * j / 20 for j in range(21))]
+        return sum(mask.pixelColor(px, py).alpha() for px, py in pts) / len(pts)
+
+    assert mean_alpha(0.4, 0.35, 0.6, 0.65) > 25  # the sharp subject's edges
+    assert mean_alpha(0.02, 0.02, 0.25, 0.25) < 3  # the soft background
     assert window._mask_note(key) is None  # noqa: SLF001
     window.loupe.repaint()
     window.loupe_step(+1)  # the mask follows to the next photo

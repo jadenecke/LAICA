@@ -40,6 +40,21 @@ calibration on the user's photos (last task, as in feature 005).
 - **Alternatives**: A learned blur/quality model (e.g. NIMA, BRISQUE) — larger, slower, harder to
   explain (FR-003) and to license; FFT high-frequency ratio — similar quality, slower.
 
+## R2b — Edge acuity instead of edge strength (version 2, user feedback 2026-12-03)
+
+- **Decision**: replace the contrast-normalised Laplacian energy by an edge-acuity ratio (slope at
+  a fine scale ÷ slope after more blurring, at clear edges only); ignore edges at bright lights on
+  dark backgrounds and at blown highlights; set the edge threshold from the photo's grain and take
+  the grain out of the fine slope. Details and limits: contracts/suggestion-rules.md "Version 2".
+- **Rationale**: the user saw bokeh discs counted as sharp (strong edges, out of focus) and high-ISO
+  photos measured as softer. Edge strength depends on contrast and brightness; the acuity ratio
+  does not, and it rises only for steep (focused) transitions. On the user's 233 samples: focused
+  photos 1.0–1.3, night shots with a sharp subject 1.08–1.24, out-of-focus frames 0.19–0.40; a
+  camera focus bracket rises steadily as focus moves (0.22 → 0.62). Synthetic grain (σ up to 0.04)
+  changes the score of a sharp photo by < 3 %. ~120 ms per photo (was ~60 ms), within P12.
+- **Alternatives**: frequency-domain ratios (also fooled by bokeh edges, slower); a learned blur
+  model (licence, explainability).
+
 ## R3 — Deciding a reason (cautious by design)
 
 - **Decision**: pure rules in `core/rejects.py` over the measurements plus context (stack role,

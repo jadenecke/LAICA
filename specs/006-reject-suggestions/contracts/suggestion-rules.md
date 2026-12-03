@@ -1,4 +1,4 @@
-# Contract: Suggestion Rules (version 1, provisional until calibrated)
+# Contract: Suggestion Rules (version 2, provisional until calibrated)
 
 Pure rules in `src/laica/core/rejects.py` (mypy strict, no Qt). Inputs: the photo's
 QualityMeasure ([data-model.md](../data-model.md)), its stack role (feature 004), its faces and
@@ -57,3 +57,21 @@ of the measurements bumps `QUALITY_VERSION`; a change of limits does not (reason
     `CONFIRMED` keeps the photo in the section shown as rejected while its mark is reject.
 13. **Determinism**: same inputs → same suggestions and the same order (reason order, then capture
     time, then key).
+
+## Version 2 (2026-12-03, user feedback)
+
+- **Sharpness is edge acuity** (`QUALITY_VERSION` 2, research R2b): the slope of each clear edge at a
+  fine scale divided by its slope after more blurring; a focused edge ≈ `R_SHARP` (2.6, typical
+  sharp photos of the user's samples), an out-of-focus edge ≈ 1. Independent of brightness and
+  contrast. The edge threshold follows the photo's grain (4 × the slope of its flattest tenth,
+  0.003–0.02) and the grain's typical fine slope (× 1.5) is taken out, so high-ISO noise neither
+  lowers nor raises the result. Edges next to bright lights on a dark background (≥ 0.80 next to
+  ≤ 0.12 within ~6 px: bokeh discs, lamps, stars) and blown highlights (≥ 0.97) are ignored. A
+  tile (12 × 8) is judged with ≥ 150 edge pixels and ≥ 2 % of its area, by the 70th percentile of
+  its ratios; a tile with contrast but no edge scores 0, a flat tile is unknown (NaN).
+- **BLURRED** limits: `peak` ≤ 0.30 (cautious) / 0.45 (normal), only with ≥ 15 % / 10 % of tiles
+  with structure (a dark scene of lights cannot be judged) and < 40 % blown out.
+  **SUBJECT_SOFT**: `sharp_peak` ≥ 0.80 / 0.70, sharpest face ≤ 0.30 / 0.40 × `peak`.
+- **EXPOSURE** judges the bright end, not the dark share (night shots are mostly black on purpose):
+  underexposed when even the 99th percentile is ≤ 0.12 / 0.20; overexposed when ≥ 55 % / 45 % is
+  blown out **and** even the 1st percentile is ≥ 0.35 / 0.25 (no dark detail left).

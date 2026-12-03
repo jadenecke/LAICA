@@ -38,7 +38,7 @@ def sharp_texture(seed: int = 1, w: int = W, h: int = H, level: float = 0.5, con
     """A detailed scene: random edges and dots at several scales (sharp everywhere)."""
     rng = _rng(seed)
     img = np.full((h, w), level, dtype=np.float32)
-    for size in (64, 24, 8, 3):
+    for size in (64, 24, 8):
         cells = rng.random(((h + size - 1) // size, (w + size - 1) // size)).astype(np.float32) - 0.5
         layer = np.kron(cells, np.ones((size, size), dtype=np.float32))[:h, :w]
         img += layer * contrast * (0.6 if size > 8 else 1.0)

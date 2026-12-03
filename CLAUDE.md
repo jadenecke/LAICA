@@ -39,7 +39,7 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   keys step through `ZOOM_STOPS`. `core/navigation.py` (next unmarked), `core/recent.py`.
 - `platform/reveal.py`: show a file in Finder / Explorer / the freedesktop file manager.
 - `ui/sidebar.py`: the information sidebar (folder, progress, filter chips, group, people, type,
-  photo info, view, thumbnail size). Each section is a `_SectionArea` with a draggable `_Grip`
+  photo info, histogram (`ui/histogram.py`, from the image in memory), view, thumbnail size). Each section is a `_SectionArea` with a draggable `_Grip`
   below it (dragged heights in the preference `view.sidebar_layout`, JSON; double-click = natural). Group names are edited in the gallery (`ui/group_name_edit.py`, opened by
   `GalleryList.start_rename` over the band title or header). The status bar only carries short `notify()` messages.
 - Feature 003: `core/similarity.py` (CPU descriptors: pHash, Lab grid, HSV histogram),
@@ -82,7 +82,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   (`tests/helpers/face_vectors.py`) before opening a folder; window fixtures answer the consent
   with `_consent_override`.
 - Feature 006: `core/quality.py` (measurements from a greyscale preview: exposure stats, 12 × 8
-  sharpness map, per-pixel `sharpness_mask`; `SHARP_REF` calibrated on the user's samples),
+  sharpness map by **edge acuity** — fine ÷ coarse slope at clear edges, bokeh / highlights ignored,
+  grain-adaptive; per-pixel `sharpness_mask`; `R_SHARP` calibrated on the user's samples),
   `core/rejects.py` (reasons, levels, section membership and order, weaker near-duplicates; pure),
   `decode_pool.quality_batch_task` / `sharpness_mask_task`, `ui/rejects.py` (`RejectsController`:
   measure after the descriptors, derive on every change). Catalog schema v4 adds `item_quality`,

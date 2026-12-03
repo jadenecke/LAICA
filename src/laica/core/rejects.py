@@ -71,8 +71,10 @@ class Limits:
     subject_ratio: float
     subject_peak_min: float
     face_min_width: float
-    dark_share: float
-    bright_share: float
+    dark_p99: float  # underexposed: even the brightest 1 % stays at or below this (night lights keep it high)
+    bright_share: float  # overexposed: at least this share is blown out …
+    bright_p01: float  # … and even the darkest 1 % is at least this bright (no dark detail left)
+    structure_min: float  # "Blurred" needs at least this share of tiles with something to be sharp
     accidental_std: float
     accidental_detail: float
     eyes_closed: float
@@ -82,9 +84,9 @@ class Limits:
 
 
 LIMITS = {
-    Level.CAUTIOUS: Limits(0.05, 0.98, 0.95, 0.98, 0.15, 0.25, 0.50, 0.04, 0.70, 0.50, 0.04, 0.05, 0.90,
+    Level.CAUTIOUS: Limits(0.05, 0.98, 0.95, 0.98, 0.30, 0.30, 0.80, 0.04, 0.12, 0.55, 0.35, 0.15, 0.04, 0.05, 0.90,
                            0.92, 2.0, 0.60),
-    Level.NORMAL: Limits(0.08, 0.95, 0.92, 0.95, 0.22, 0.35, 0.40, 0.04, 0.60, 0.40, 0.06, 0.08, 0.80,
+    Level.NORMAL: Limits(0.08, 0.95, 0.92, 0.95, 0.45, 0.40, 0.70, 0.04, 0.20, 0.45, 0.25, 0.10, 0.06, 0.08, 0.80,
                          0.90, 3.0, 0.70),
 }
 
@@ -160,7 +162,7 @@ def judge(m: QualityMeasure, *, role: Role = Role.NONE, faces: Sequence[FaceBox]
         hits.append(ReasonHit(Reason.WHITE, _ramp(m.p01, lim.white_p01, 1.0),
                               f"Almost completely white ({_pct(m.white)} of the photo)"))
     sharpness_ok = role is not Role.FOCUS
-    blurred = (sharpness_ok and not is_black and not is_white and m.peak <= lim.blur_peak
+    blurred = (sharpness_ok and not is_black and not is_white and m.white < 0.4 and m.peak <= lim.blur_peak
                and all(s <= lim.blur_peak for s in face_sharp))
     if blurred:
         accidental = (role is not Role.PANORAMA and m.std <= lim.accidental_std
@@ -168,9 +170,9 @@ def judge(m: QualityMeasure, *, role: Role = Role.NONE, faces: Sequence[FaceBox]
         if accidental:
             hits.append(ReasonHit(Reason.ACCIDENTAL, _ramp(m.std, lim.accidental_std, 0.0),
                                   f"Almost no content: contrast {_pct(m.std)}, nothing sharp"))
-        else:
+        elif m.detail >= lim.structure_min:  # enough structure to judge (not a dark scene of lights)
             hits.append(ReasonHit(Reason.BLURRED, _ramp(m.peak, lim.blur_peak, 0.0),
-                                  f"Nothing is sharp: sharpest area {_pct(m.peak)} of a typical sharp photo"))
+                                  f"Nothing is in focus: sharpest edges {_pct(m.peak)} of a focused edge"))
     elif sharpness_ok and usable and not is_black and not is_white:
         best = max(face_sharp)
         if m.peak >= lim.subject_peak_min and best <= lim.subject_ratio * m.peak:
@@ -180,12 +182,12 @@ def judge(m: QualityMeasure, *, role: Role = Role.NONE, faces: Sequence[FaceBox]
                                   f"{who} soft ({_pct(best / m.peak)} of the sharpest area); "
                                   "something else is in focus"))
     if exposure_ok and not is_black and not is_white:
-        if m.black >= lim.dark_share:
-            hits.append(ReasonHit(Reason.EXPOSURE, _ramp(m.black, lim.dark_share, 1.0),
-                                  f"{_pct(m.black)} of the photo is pure black"))
-        elif m.white >= lim.bright_share:
+        if m.p99 <= lim.dark_p99:
+            hits.append(ReasonHit(Reason.EXPOSURE, _ramp(m.p99, lim.dark_p99, 0.0),
+                                  f"Underexposed: even the brightest parts reach only {_pct(m.p99)}"))
+        elif m.white >= lim.bright_share and m.p01 >= lim.bright_p01:
             hits.append(ReasonHit(Reason.EXPOSURE, _ramp(m.white, lim.bright_share, 1.0),
-                                  f"{_pct(m.white)} of the photo is pure white"))
+                                  f"Overexposed: {_pct(m.white)} blown out, no dark parts left"))
     measured = [f for f in usable if f.eyes_closed is not None]
     if usable and len(measured) == len(usable) and all(
             (f.eyes_closed or 0.0) >= lim.eyes_closed for f in measured):

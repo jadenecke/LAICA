@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.ui import theme
+from laica.ui.histogram import Histogram, HistogramWidget
 from laica.ui.people_section import PeopleSection
 
 WIDTH = 272
@@ -316,6 +317,14 @@ class Sidebar(QScrollArea):
         for w in (self.type_title, self.type_origin, self.type_evidence):
             lay.addWidget(w)
 
+        # Histogram of the current photo (feature 006 change request)
+        lay = self._section("Histogram")
+        self.histogram = HistogramWidget()
+        lay.addWidget(self.histogram)
+        self.histogram_note = QLabel("")
+        self.histogram_note.setObjectName("dim")
+        lay.addWidget(self.histogram_note)
+
         # Photo
         lay = self._section("Photo")
         self.photo_grid = QGridLayout()
@@ -414,6 +423,18 @@ class Sidebar(QScrollArea):
         self.filter_label.setText(text or "All photos")
         for name, chip in self.filter_chips.items():
             chip.setChecked(name in active)
+
+    def set_histogram(self, data: Histogram | None) -> None:
+        self.histogram.set_data(data)
+        if data is None:
+            self.histogram_note.setText("")
+            return
+        parts = []
+        if data.shadows >= 0.005:
+            parts.append(f"shadows clipped {data.shadows * 100:.1f} %")
+        if data.highlights >= 0.005:
+            parts.append(f"highlights clipped {data.highlights * 100:.1f} %")
+        self.histogram_note.setText(" · ".join(parts) if parts else "no clipping")
 
     def set_photo(self, info: InfoPanelContent | None) -> None:
         if info == self.photo:

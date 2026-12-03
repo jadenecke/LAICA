@@ -94,6 +94,10 @@ only at the edge of the frame. They may be revisited in a later feature.
   smaller face further back is fine); the reason applies only when **every** usable face is soft
   while something else is sharp. The **focus point is not used**, because the user focuses and
   recomposes (focus fixed, camera shifted sideways / up / down), so it does not mark the subject.
+- Change request (user feedback after use): sharpness is judged by **how steep the edges are** (edge
+  acuity), not by how strong — bokeh lights and grain no longer decide; "Badly exposed" judges the
+  **bright end** of the photo (night shots are mostly black on purpose); the sidebar gets a
+  **histogram** of the current photo.
 - Implementation note (T046): **"Eyes closed" is left out** of this feature — no closed-eye model
   with a clearly permissive licence (model and training data) was found; it can be added later.
 - Change request: a **sharpness mask** overlay in the large view and the comparison view shows

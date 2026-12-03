@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import numpy as np
 import pytest
 
 from laica.core import quality as Q
@@ -52,14 +53,23 @@ def test_stack_roles() -> None:
     assert [h.reason for h in judge(Q.measure(dark), role=Role.BRACKET)] == []
     assert [h.reason for h in judge(Q.measure(bright), role=Role.BRACKET)] == []
     pocket = Q.measure(q.pocket_shot())
-    assert [h.reason for h in judge(pocket, role=Role.PANORAMA)] == [Reason.BLURRED]  # never ACCIDENTAL
+    assert [h.reason for h in judge(pocket, role=Role.PANORAMA)] == []  # never ACCIDENTAL; no structure to judge
 
 
-def test_badly_exposed_but_not_black() -> None:
+def test_exposure_judges_the_bright_end_not_the_dark_share() -> None:
     img = q.sharp_texture(level=0.5)
-    img[:, : int(img.shape[1] * 0.8)] = 0.0  # 80 % pure black, the rest detailed
-    assert Reason.EXPOSURE in reasons(img)
-    assert Reason.BLACK not in reasons(img)
+    img[:, : int(img.shape[1] * 0.8)] = 0.0  # a night shot: 80 % black, lit detail in the rest
+    assert reasons(img) == []
+    assert reasons(q.night_sky()) == []
+    under = q.sharp_texture(level=0.05, contrast=0.05)  # everything dim, even the brightest parts
+    assert Reason.EXPOSURE in reasons(under) and Reason.BLACK not in reasons(under)
+    over = np.clip(q.sharp_texture(level=0.9) + 0.3, 0, 1).astype(np.float32)  # blown out, nothing dark
+    assert Reason.EXPOSURE in reasons(over)
+    snow = q.sharp_texture(level=0.9)
+    snow[:, :40] = 0.05  # snow with a dark tree: dark detail left
+    snow = np.clip(snow + 0.3, 0, 1).astype(np.float32)
+    snow[:, :40] = 0.05
+    assert Reason.EXPOSURE not in reasons(snow)
 
 
 def test_levels_and_switches() -> None:
@@ -73,7 +83,7 @@ def test_levels_and_switches() -> None:
 
 def test_hits_explain_themselves() -> None:
     (hit,) = judge(Q.measure(q.blurred(SHARP, 8)))
-    assert hit.label == "Blurred" and "Nothing is sharp" in hit.detail and 0 <= hit.strength <= 1
+    assert hit.label == "Blurred" and "Nothing is in focus" in hit.detail and 0 <= hit.strength <= 1
 
 
 # -- subject out of focus, by faces (rule 6, T027) ---------------------------------------------

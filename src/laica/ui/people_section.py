@@ -18,13 +18,13 @@ from PySide6.QtGui import (
     QDropEvent,
     QFont,
     QIcon,
-    QImage,
     QMouseEvent,
     QPixmap,
 )
 from PySide6.QtWidgets import QLabel, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
 from laica.ui import theme
+from laica.ui.face_image import face_image
 
 RowRole = Qt.ItemDataRole.UserRole + 1
 
@@ -156,7 +156,7 @@ class PeopleSection(QWidget):
             item = QListWidgetItem(self._text(row))
             item.setData(RowRole, row)
             if row.crop:
-                img = QImage.fromData(row.crop)
+                img = face_image(row.crop)
                 if not img.isNull():
                     item.setIcon(QIcon(QPixmap.fromImage(img)))
             if row.suggested and row.suggested == row.photos:

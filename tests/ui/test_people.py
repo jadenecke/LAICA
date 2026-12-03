@@ -661,8 +661,8 @@ def test_all_faces_window(qtbot, window: MainWindow, tmp_path: Path) -> None:  #
     dialog.move_faces()  # A in the faces window moves the faces selected there
     wait_saved(window)
     assert fw.view.count() == 5 and "1 face moved to Carla" in dialog.last_report
-    fw.close()
-    dialog.faces_window = None
+    send_key(qtbot, fw, Qt.Key.Key_Space)  # Space again closes it instead of opening another
+    assert dialog.faces_window is None and not fw.isVisible()
     close_window(window, dialog)
 
 
