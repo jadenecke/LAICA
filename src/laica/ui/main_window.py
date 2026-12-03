@@ -117,6 +117,7 @@ from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcut_reference import ShortcutReference
 from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, E, G, L, P, R, chord
 from laica.ui.sidebar import InfoPanelContent, Sidebar
+from laica.ui.status_items import StatusPanel, TaskTracker
 from laica.ui.toast import Toast
 
 EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE, COMPARE_PAGE = 0, 1, 2, 3
@@ -331,6 +332,20 @@ class MainWindow(QMainWindow):
         self.rejects.on_changed = self._refresh_rejects
         self.model.suggestion_of = self._suggestion_info
         self._mask_cache: OrderedDict[str, QImage] = OrderedDict()
+        # Folder-wide information and background work in the status bar (change request)
+        self.status = StatusPanel(self, lambda aid: self.registry.action(aid).shortcut_label())
+        self.statusBar().addPermanentWidget(self.status)
+        self.tasks = TaskTracker({
+            "Reading photo details": lambda: len(self._pending_meta),
+            "Grouping similar photos": lambda: len(self._desc_pending),
+            "Measuring panoramas": lambda: len(self._pano_pending),
+            "Finding faces": lambda: len(self.people._pending),  # noqa: SLF001
+            "Checking sharpness and exposure": lambda: len(self.rejects._pending),  # noqa: SLF001
+        })
+        self._task_timer = QTimer(self)
+        self._task_timer.setInterval(300)
+        self._task_timer.timeout.connect(lambda: self.status.set_tasks(self.tasks.update()))
+        self._task_timer.start()
         self._histogram_key: tuple[str, int] | None = None
         self._histogram: Any = None
         self._mask_pending: set[str] = set()
@@ -615,6 +630,12 @@ class MainWindow(QMainWindow):
                    lambda: self.reject_group_duplicates(), group="Suggestions")
         r.register("filter.suggested", "Filter: suggested to remove", ["Alt+B"], [G, L], self.toggle_suggested_filter,
                    group="Suggestions")
+        r.register("status.folder", "Folder details", ["Mod+Shift+L"], [G, L], lambda: self.status.show_folder(),
+                   group="View")
+        r.register("status.progress", "Culling progress details", ["Mod+Shift+I"], [G, L],
+                   lambda: self.status.show_progress(), group="View")
+        r.register("status.tasks", "Background work details", ["Mod+Shift+J"], [G, L],
+                   lambda: self.status.show_tasks(), group="View")
         r.register("view.sharpness_mask", "Sharpness mask on / off", ["Shift+S"], [L, C], self.toggle_sharpness_mask,
                    group="View")
         board = lambda name: (lambda: self._board_call(name))  # noqa: E731
@@ -3558,15 +3579,15 @@ class MainWindow(QMainWindow):
     def update_counts(self) -> None:
         """Folder, kept / rejected / unmarked / rated counts and progress (FR-020), in the sidebar."""
         if self.session is None:
-            self.sidebar.set_folder(None)
-            self.sidebar.set_counts(0, 0, 0, 0)
+            self.status.set_folder(None)
+            self.status.set_counts(0, 0, 0, 0)
             return
         folder = self.session.folder_path
-        self.sidebar.set_folder(folder.name, str(folder), len(self.model.items))
+        self.status.set_folder(folder.name, str(folder), len(self.model.items))
         c = self.model.counts()
         rated = sum(1 for it in self.model.items if it.rating)
         suggested = sum(1 for e in self.rejects.entries.values() if not e.confirmed)
-        self.sidebar.set_counts(c[Mark.KEEP], c[Mark.REJECT], c[Mark.NONE], rated, suggested)
+        self.status.set_counts(c[Mark.KEEP], c[Mark.REJECT], c[Mark.NONE], rated, suggested)
 
     def _save_view_state(self) -> None:
         if self.session is None or self._shut_down:
@@ -4310,6 +4331,7 @@ class MainWindow(QMainWindow):
         self._develop_timer.stop()
         self._exposure_timer.stop()
         self._regroup_timer.stop()
+        self._task_timer.stop()
         self._flush_descriptors()
         self.rejects.flush()
         self._persist_queue.shutdown(wait=True)  # a suggestion still being saved finishes first

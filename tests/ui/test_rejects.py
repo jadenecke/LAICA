@@ -93,13 +93,13 @@ def test_section_after_the_groups_reject_all_and_undo(qtbot, window: MainWindow,
     info = window.model.group_info(keys[3])
     assert info is not None and info.group_id == "rejects:BLACK" and "Black frame" in info.name
     assert all(mark(window, k) is Mark.NONE for k in keys)  # nothing decided (Principle II)
-    assert window.sidebar.count_labels["Suggested to remove"].text() == "2"
+    assert window.status.count_labels["Suggested to remove"].text() == "2"
 
     press(qtbot, window, Qt.Key.Key_B, MOD | SHIFT)
     wait_saved(window)
     assert mark(window, keys[1]) is Mark.REJECT and mark(window, keys[3]) is Mark.REJECT
     assert window.model.in_section(keys[1]) and window.rejects.entries[keys[1]].confirmed  # stays (FR-011)
-    assert window.sidebar.count_labels["Suggested to remove"].text() == "0"
+    assert window.status.count_labels["Suggested to remove"].text() == "0"
 
     press(qtbot, window, Qt.Key.Key_Z, MOD)  # one step undoes it all
     wait_saved(window)

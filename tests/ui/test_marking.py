@@ -78,10 +78,10 @@ def test_status_counts(qtbot, window: MainWindow, sample_folder: Path) -> None: 
     press(qtbot, window, Qt.Key.Key_P)
     press(qtbot, window, Qt.Key.Key_X)
     total = len(window.model.items)
-    counts = {name: label.text() for name, label in window.sidebar.count_labels.items()}
+    counts = {name: label.text() for name, label in window.status.count_labels.items()}
     assert counts == {"Kept": "1", "Rejected": "1", "Unmarked": str(total - 2), "Rated": "0",
                       "Suggested to remove": "0"}
-    assert window.sidebar.progress_text.text() == f"2 of {total} decided"
+    assert window.status.progress_text.text() == f"2 of {total} decided"
 
 
 def test_restore_banner_flow(qtbot, window: MainWindow, sample_folder: Path, tmp_path: Path) -> None:  # noqa: ANN001

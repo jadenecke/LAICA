@@ -136,6 +136,8 @@ CONTRACT = [
     (L, "Shift+D", "rejects.details"),
     (L, "Shift+S", "view.sharpness_mask"), (C, "Shift+S", "view.sharpness_mask"),
     (F, "R", "finalize.review_suggestions"),
+    *[(ctx, spec, aid) for ctx in (G, L) for spec, aid in (
+        ("Mod+Shift+L", "status.folder"), ("Mod+Shift+I", "status.progress"), ("Mod+Shift+J", "status.tasks"))],
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

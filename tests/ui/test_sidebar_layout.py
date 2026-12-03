@@ -62,7 +62,7 @@ def test_a_small_section_shows_its_scroll_bar(qtbot, window: MainWindow) -> None
     window.resize(1200, 700)
     window.show()
     window.set_sidebar_visible(True)
-    progress = window.sidebar.sections["Progress"]
+    progress = window.sidebar.sections["Photo"]
     progress.set_height(50)
     bar = progress.verticalScrollBar()
     QApplication.processEvents()

@@ -5,13 +5,15 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtWidgets import QApplication, QStyle
+from PySide6.QtWidgets import QApplication, QLabel, QStyle
 
 from laica.core.models import Mark
 from laica.ui.main_window import MainWindow
 from laica.ui.shortcuts import ActionRegistry
 from tests.helpers.raw_fixtures import EXPOSURE, ExifInfo, write_jpeg
 from tests.ui.conftest import open_and_wait, press
+
+MOD_SHIFT = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
 
 
 def _folder(tmp_path: Path) -> Path:
@@ -59,19 +61,29 @@ def test_shown_by_default_and_toggle_is_remembered(qtbot, window: MainWindow, tm
     assert not window.sidebar.isHidden() and window.store.get_bool("view.sidebar")
 
 
-def test_folder_and_progress(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
-    assert window.sidebar.folder_name.full_text() == "No folder open"
+def test_folder_and_progress_in_the_status_bar(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    st = window.status
+    assert st.folder_name.full_text() == "No folder open" and st.folder_item.isHidden()
     folder = _folder(tmp_path)
     open_and_wait(qtbot, window, folder)
-    sb = window.sidebar
-    assert sb.folder_name.full_text() == "shoot"
-    assert sb.folder_path.full_text() == str(folder.resolve())
-    assert sb.folder_count.text() == "3 photos"
+    assert st.folder_name.full_text() == "shoot" and "shoot" in st.folder_item.text()
+    assert st.folder_path == str(folder.resolve()) and st.folder_count == 3
     window.gallery.list.select_row(0)
     window.gallery.list.setFocus()
     press(qtbot, window, Qt.Key.Key_P)
-    assert sb.count_labels["Kept"].text() == "1" and sb.progress.value() == 1 and sb.progress.maximum() == 3
-    assert sb.progress_text.text() == "1 of 3 decided"
+    assert st.count_labels["Kept"].text() == "1" and st.progress.value() == 1 and st.progress.maximum() == 3
+    assert st.progress_text.text() == "1 of 3 decided"
+    label = st._counts_label().text()  # noqa: SLF001  # symbols and numbers only
+    assert "✓</span> 1" in label and "Kept" not in label
+    press(qtbot, window, Qt.Key.Key_I, MOD_SHIFT)  # the detail box names them
+    assert st.popup is not None and st.popup.isVisible() and st.popup.property("kind") == "progress"
+    texts = [w.text() for w in st.popup.findChildren(QLabel)]
+    assert any("Kept" in t for t in texts) and any("1 of 3 decided" in t for t in texts)
+    st.popup.close()
+    st.show_folder()
+    assert any(str(folder.resolve()) in w.text() for w in st.popup.findChildren(QLabel))
+    st.popup.close()
+    assert "Folder" not in window.sidebar.sections and "Progress" not in window.sidebar.sections
 
 
 def test_photo_info_in_gallery(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
@@ -117,7 +129,7 @@ def test_follows_navigation_and_decisions(qtbot, window: MainWindow, tmp_path: P
     assert window.model.item(window.loupe.key).mark is Mark.KEEP
     assert _value(window, "Mark") == "Keep"
     assert _value(window, "Rating") == "★★★☆☆"
-    assert window.sidebar.count_labels["Rated"].text() == "1"
+    assert window.status.count_labels["Rated"].text() == "1"
 
 
 def test_gallery_columns_fill_the_width_at_every_size(qtbot, tmp_path: Path, window: MainWindow) -> None:  # noqa: ANN001

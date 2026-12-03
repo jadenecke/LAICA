@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -223,51 +222,14 @@ class Sidebar(QScrollArea):
         self._lay.setSpacing(0)
         self.sections: dict[str, _SectionArea] = {}
 
-        # Folder
-        lay = self._section("Folder")
-        self.folder_name = ElidedLabel("No folder open")
-        self.folder_name.setObjectName("sidebarTitle")
-        self.folder_path = ElidedLabel("", Qt.TextElideMode.ElideMiddle)
-        self.folder_path.setObjectName("dim")
-        self.folder_count = QLabel("")
-        self.folder_count.setObjectName("dim")
-        for w in (self.folder_name, self.folder_path, self.folder_count):
-            lay.addWidget(w)
-
-        # Progress
-        lay = self._section("Progress")
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(3)
-        self.count_labels: dict[str, QLabel] = {}
-        for row, (name, symbol, color) in enumerate((
-            ("Kept", "✓", theme.KEEP), ("Rejected", "✕", theme.REJECT),
-            ("Unmarked", "○", theme.TEXT_DIM), ("Rated", "★", theme.STAR),
-            ("Suggested to remove", "?", theme.SUGGEST),
-        )):
-            label = QLabel(f"<span style='color:{color}'>{symbol}</span>&nbsp;&nbsp;{name}")
-            value = QLabel("—")
-            value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            grid.addWidget(label, row, 0)
-            grid.addWidget(value, row, 1)
-            self.count_labels[name] = value
-        lay.addLayout(grid)
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(4)
-        self.progress.setRange(0, 1)
-        self.progress.setValue(0)
-        lay.addSpacing(4)
-        lay.addWidget(self.progress)
-        self.progress_text = QLabel("")
-        self.progress_text.setObjectName("dim")
-        lay.addWidget(self.progress_text)
+        # Folder-wide information (folder, culling progress) is in the status bar (ui/status_items.py).
 
         # Filter: clickable chips (feature 003, FR-040) and what is shown
         fl = self._section("Filter")
         self.filter_box = self.sections["Filter"]
         self.filter_chips: dict[str, QPushButton] = {}
-        for names in (FILTER_CHIPS[:3], FILTER_CHIPS[5:10], FILTER_CHIPS[10:], FILTER_CHIPS[3:5]):
+        for names in (("Kept", "Rejected", "Unmarked"), ("★1", "★2", "★3", "★4", "★5"),
+                      ("HDR", "Brackets", "Panoramas"), ("Plain", "Suggested"), ("Unrated", "Clear")):
             row = QHBoxLayout()
             row.setSpacing(4)
             for name in names:
@@ -323,6 +285,7 @@ class Sidebar(QScrollArea):
         lay.addWidget(self.histogram)
         self.histogram_note = QLabel("")
         self.histogram_note.setObjectName("dim")
+        self.histogram_note.setWordWrap(True)
         lay.addWidget(self.histogram_note)
 
         # Photo
@@ -399,25 +362,6 @@ class Sidebar(QScrollArea):
 
     # -- content -------------------------------------------------------------------------
 
-    def set_folder(self, name: str | None, path: str = "", count: int = 0) -> None:
-        if name is None:
-            self.folder_name.set_full_text("No folder open")
-            self.folder_path.set_full_text("")
-            self.folder_count.setText("")
-            return
-        self.folder_name.set_full_text(name)
-        self.folder_path.set_full_text(path)
-        self.folder_count.setText(f"{count} photo{'' if count == 1 else 's'}")
-
-    def set_counts(self, kept: int, rejected: int, unmarked: int, rated: int, suggested: int = 0) -> None:
-        total = kept + rejected + unmarked
-        for name, n in (("Kept", kept), ("Rejected", rejected), ("Unmarked", unmarked), ("Rated", rated),
-                        ("Suggested to remove", suggested)):
-            self.count_labels[name].setText(str(n) if total else "—")
-        self.progress.setRange(0, max(1, total))
-        self.progress.setValue(kept + rejected)
-        self.progress_text.setText(f"{kept + rejected} of {total} decided" if total else "")
-
     def set_filter(self, text: str | None, active: tuple[str, ...] = ()) -> None:
         """What the filter shows (``None``: all photos) and which chips are on."""
         self.filter_label.setText(text or "All photos")
@@ -431,10 +375,11 @@ class Sidebar(QScrollArea):
             return
         parts = []
         if data.shadows >= 0.005:
-            parts.append(f"shadows clipped {data.shadows * 100:.1f} %")
+            parts.append(f"<span style='color:{theme.ACCENT}'>▍</span>black {data.shadows * 100:.1f} %")
         if data.highlights >= 0.005:
-            parts.append(f"highlights clipped {data.highlights * 100:.1f} %")
-        self.histogram_note.setText(" · ".join(parts) if parts else "no clipping")
+            parts.append(f"<span style='color:{theme.REJECT}'>▍</span>white {data.highlights * 100:.1f} %")
+        self.histogram_note.setText(("Clipped " + "  ".join(parts)) if parts else "No clipping")
+        self.histogram_note.setToolTip("Share of the photo that is pure black (shadows) or pure white (highlights)")
 
     def set_photo(self, info: InfoPanelContent | None) -> None:
         if info == self.photo:
