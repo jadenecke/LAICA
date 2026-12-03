@@ -78,6 +78,14 @@ only at the edge of the frame. They may be revisited in a later feature.
 - Q: Where are confirmed (rejected) suggestions shown? → A: They **stay in "Suggested to remove",
   marked as rejected**, so that section shows everything that came from suggestions and will go at
   finalize; the groups keep only photos the user is still deciding on or keeps.
+- Q: Where does the "Suggested to remove" section sit in the gallery? → A: **At the end, after the
+  last group** (in the gallery and the group gallery); a key jumps to it.
+- Q: Should photos with a star rating be left out of the suggestions? → A: **No**: rated photos can
+  be suggested like any other; their rating stays visible on the tile in the section.
+- Q: How are the photos inside "Suggested to remove" ordered? → A: **By reason**, with a small
+  heading per reason in the order of the reason list (black, blurred, subject out of focus, white,
+  badly exposed, accidental, eyes closed), in time order within each; a photo with several reasons
+  appears once, under its first reason in that order, with all its reasons on the tile.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -263,6 +271,8 @@ marked frames of that group.
   the reasons listed in the Overview, on the user's computer only, without blocking culling, and
   MUST cache the results so unchanged photos are not analysed again.
 - **FR-002**: The system MUST NOT suggest a photo that the user has already marked keep or reject.
+  A star rating does not prevent a suggestion; the rating stays visible in the section and is kept
+  when the photo is taken back.
 - **FR-003**: Each suggestion MUST state every reason that applies in plain words; the reasons and
   the analysis MUST be explainable to the user (what was measured, where).
 - **FR-004**: The default level MUST be cautious: only photos that are clearly failed are suggested.
@@ -277,8 +287,12 @@ marked frames of that group.
 **The "Suggested to remove" section**
 
 - **FR-008**: Suggested photos MUST be shown together in a separate "Suggested to remove" section
-  of the gallery (and of the group gallery), with the number of photos and their reasons; while a
-  photo is in this section it is not shown in its group.
+  **at the end of the gallery, after the last group** (also in the group gallery), with the number
+  of photos and their reasons; while a photo is in this section it is not shown in its group.
+  Inside the section, photos are ordered by reason under a small heading per reason (reason-list
+  order), in time order within a reason; a photo with several reasons appears once, under the first
+  of its reasons, showing all of them. Rejected suggestions stay under their heading, shown as
+  rejected.
 - **FR-009**: A suggestion MUST be visibly different from a user's reject (Principle II) in the
   gallery, the large view and the sidebar.
 - **FR-010**: Suggesting a photo MUST NOT change its group or stack membership; the photo keeps
