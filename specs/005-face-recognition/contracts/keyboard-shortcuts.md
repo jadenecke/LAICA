@@ -1,0 +1,35 @@
+# Contract: Keyboard Shortcuts (feature 005 additions)
+
+Extends features 001–004. "Mod" = Ctrl / Cmd. Contexts: G gallery, L large view, C comparison,
+**P people section** (the sidebar's People list has focus), **B person library** dialog (new).
+`tests/ui/test_shortcut_contract.py` mirrors this table. All keys can be changed by the user.
+
+| Action id | Action | Default key(s) | Context | Effect |
+|-----------|--------|----------------|---------|--------|
+| `people.find` | Find person… | Mod+F | G, L | A small search field: type part of a name (or "unnamed"), Enter filters by that person; Shift+Enter adds the person "together", Alt+Enter adds "either" |
+| `people.filter_toggle` | Person filter on / off | Mod+9 | G, L | Re-applies or removes the last person filter |
+| `people.focus` | Go to the People section | Shift+P | G, L | Moves focus to the sidebar's People list (opens the sidebar if hidden) |
+| `people.filter_this` | Show this person's photos | Enter | P | Filter by the selected person / cluster (Shift+Enter: add "together", Alt+Enter: add "either") |
+| `people.name` | Name person… | F2 | P | Name the selected cluster (new or existing person) or rename the person |
+| `people.merge_next` | Merge with next | M | P | Merge the selected person / cluster with the next in the list |
+| `people.ignore` | Ignore faces | Delete, Backspace | P | Mark the selected cluster's faces as ignored |
+| `people.leave` | Back to the photos | Escape | P | Focus returns to the gallery / large view |
+| `people.confirm` | Confirm suggestions in this photo | Y | G, L | Suggested names in the current photo become confirmed |
+| `people.confirm_person` | Confirm all suggestions of this person | Shift+Y | G, L, P | One undoable step |
+| `people.reject` | Not this person | — (no default key) | G, L, P | From the People section, the face-frame menu or the right-click menu; the user can assign a key |
+| `people.frames` | Face frames on / off | Shift+F | L | Frames with names / "?" on the photo; click a frame to name, correct or ignore |
+| `people.library` | Person library… | Mod+Shift+P | G, L | Opens the library dialog (context B) |
+| `library.delete` | Delete person… | Delete | B | Confirmation (not undoable) |
+| `library.rename` | Rename | F2 | B | |
+| `library.merge` | Merge selected persons | M | B | |
+| `library.open_folder` | Open folder filtered to this person | Enter | B | On a folder row of the selected person |
+| `library.clear_all` | Clear all people data… | Mod+Shift+Delete | B | Confirmation (not undoable) |
+| `people.clear_folder` | Clear face data of this folder… | — (People menu) | G | Confirmation |
+| `view.faces_enabled` | Face recognition on / off | — (settings, People menu) | G, L | Shows the explanation when switched on and consent is not given |
+
+Every new action is in the shortcut sheet, the searchable list, the People menu, the right-click
+menu (person entries on a photo) and the key hints (P context: Enter filter, F2 name, M merge,
+Delete ignore, Esc back).
+
+Escape in G keeps its meaning (clear filters, then close an open stack); the person filter is
+cleared with the other filters.

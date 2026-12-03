@@ -1,0 +1,44 @@
+# Contract: Face Finding, Clusters and Recognition
+
+What `core/faces.py` (pure) and `decode_pool.face_batch_task` guarantee (research F3–F6).
+Constants are provisional until calibrated on the user's samples; any change bumps
+`FACES_VERSION` (stored per folder, triggers re-recognition, never re-detection).
+
+## Constants (version 1)
+
+| Name | Value | Meaning |
+|------|-------|---------|
+| `DETECT_EDGE` | 1,280 px | Longest edge of the preview faces are found in |
+| `MIN_FACE_PX` | 24 px | Smaller faces (in that preview) are dropped |
+| `MIN_SCORE` | 0.85 | Detection confidence below this is dropped |
+| `MAX_FACES` | 40 | Per photo, largest first |
+| `CLUSTER_SIM` | 0.45 | Cosine similarity that links two unnamed faces |
+| `CLUSTER_MEAN` | 0.40 | A cluster whose members are on average less alike is split (no chaining) |
+| `MATCH_SIM` | 0.50 | Minimum similarity to a person's best example face for a suggestion |
+| `MATCH_MARGIN` | 0.08 | Required lead over the next-best person |
+| `EXAMPLES_MAX` | 20 | Example faces kept per person |
+
+## Rules
+
+1. **Finding** runs only when `faces.enabled` and consent is `given`, after the folder's
+   descriptors, at `Priority.ANALYSIS`, cancellable, per item once (a JPG+RAW pair once; each
+   stack frame); cached by item signature; never writes into photo folders.
+2. **Clusters** are computed for UNNAMED faces of the open folder only; deterministic numbering by
+   first appearance in gallery order; a one-face cluster is listed under "Other faces".
+3. **Recognition** compares UNNAMED faces with every person's example faces; suggests P only if
+   `sim ≥ MATCH_SIM` and `sim − second_best ≥ MATCH_MARGIN` and no Rejection (face, P) exists.
+   NAMED / CONFIRMED / IGNORED faces are never changed by recognition.
+4. **Examples**: after a face becomes NAMED or CONFIRMED for P, P's examples are re-chosen by
+   farthest-point selection (≤ `EXAMPLES_MAX`); only vectors and the capture year are stored.
+5. **Counting**: a person appears in a photo when one of its faces is NAMED, CONFIRMED or
+   SUGGESTED as that person; a stack (feature 004) or group (feature 003) contains the person when
+   any frame does; counts count each stack once.
+6. **Determinism**: same faces and persons → same clusters and suggestions.
+
+## Test obligations
+
+Generated faces are not realistic enough for recognition; tests use (a) the detector on synthetic
+images only for "no crash / no faces", (b) **synthetic vectors** for clustering, matching,
+margins, rejections and examples, (c) opt-in real photos in `testdata/people/` (not committed;
+the user adds them) for SC-002 accuracy and threshold calibration, with an expected list like
+feature 004's reference list.
