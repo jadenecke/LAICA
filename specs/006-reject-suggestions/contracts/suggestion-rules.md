@@ -1,0 +1,58 @@
+# Contract: Suggestion Rules (version 1, provisional until calibrated)
+
+Pure rules in `src/laica/core/rejects.py` (mypy strict, no Qt). Inputs: the photo's
+QualityMeasure ([data-model.md](../data-model.md)), its stack role (feature 004), its faces and
+eye states (feature 005, only when face recognition is on), its focus point, the user's decision
+and SuggestionState, the level and the reason switches.
+
+## Constants
+
+| Name | Cautious (default) | Normal | Meaning |
+|------|--------------------|--------|---------|
+| `QUALITY_EDGE` | 1600 px | | Long edge of the analysed preview |
+| `GRID` | 12 × 8 | | Sharpness tiles |
+| `BLACK_P99` | ≤ 0.05 | ≤ 0.08 | 99th luminance percentile (0–1) of a black frame |
+| `BLACK_SHARE` | ≥ 0.98 | ≥ 0.95 | share of near-black pixels (≤ 6/255) |
+| `WHITE_P01` / `WHITE_SHARE` | ≥ 0.95 / ≥ 0.98 | ≥ 0.92 / ≥ 0.95 | mirror of black |
+| `BLUR_PEAK` | ≤ 0.15 | ≤ 0.22 | `sharp_peak` relative to `SHARP_REF` (a typical sharp photo = 1.0) |
+| `SUBJECT_RATIO` | ≤ 0.25 | ≤ 0.35 | subject sharpness / `sharp_peak` for "Subject out of focus" |
+| `SUBJECT_PEAK_MIN` | ≥ 0.50 | ≥ 0.40 | `sharp_peak` must be clearly sharp (something else is in focus) |
+| `FACE_MIN_WIDTH` | 0.04 | 0.04 | faces narrower (share of image width) are not used |
+| `DARK_SHARE` / `BRIGHT_SHARE` | ≥ 0.70 / ≥ 0.50 | ≥ 0.60 / ≥ 0.40 | "Badly exposed" |
+| `ACCIDENTAL_STD` / `ACCIDENTAL_DETAIL` | ≤ 0.04 / ≤ 0.05 | ≤ 0.06 / ≤ 0.08 | low contrast and almost no edges, and blurred |
+| `EYES_CLOSED` | ≥ 0.90 | ≥ 0.80 | per face, both eyes; every face ≥ `FACE_MIN_WIDTH` |
+| `DUP_SIM` / `DUP_GAP` / `DUP_RATIO` | ≥ 0.92 / ≤ 2 s / ≤ 0.60 | ≥ 0.90 / ≤ 3 s / ≤ 0.70 | weaker near-duplicate |
+| `SHARP_REF` | calibrated | | gradient energy of a typical sharp photo at `QUALITY_EDGE` |
+
+All values are provisional (calibration task at the end of feature 006, SC-001 / SC-002). A change
+of the measurements bumps `QUALITY_VERSION`; a change of limits does not (reasons are derived).
+
+## Rules
+
+1. **Never suggest** a photo the user marked keep or reject without a suggestion (FR-002), a missing
+   or unreadable photo, or — level `off` — anything.
+2. **Unit**: a JPG+RAW pair is one photo; a closed stack is one unit judged by its *best* frame
+   (highest `sharp_peak`, exposure nearest the middle); a suggestion of a closed stack covers all
+   frames and is taken back as one.
+3. **Stacks**: `EXPOSURE`, `BLACK`, `WHITE` are never applied to single frames of a bracket / HDR
+   stack; `ACCIDENTAL` never to frames of a panorama stack (FR-005).
+4. **BLACK**: p99 ≤ `BLACK_P99` and black share ≥ `BLACK_SHARE`. **WHITE** mirrored.
+5. **BLURRED**: `sharp_peak` ≤ `BLUR_PEAK` and no subject tile is sharper than `BLUR_PEAK`.
+6. **SUBJECT_SOFT**: a subject exists (largest face ≥ `FACE_MIN_WIDTH`, else the focus point);
+   subject sharpness (mean of the tiles under the face box, or the 3 × 3 tiles around the focus
+   point) ≤ `SUBJECT_RATIO` × `sharp_peak`, and `sharp_peak` ≥ `SUBJECT_PEAK_MIN`. Not combined with
+   BLURRED (BLURRED wins).
+7. **EXPOSURE**: dark share ≥ `DARK_SHARE` or bright share ≥ `BRIGHT_SHARE`, and not BLACK / WHITE.
+8. **ACCIDENTAL**: luminance std ≤ `ACCIDENTAL_STD`, detail ≤ `ACCIDENTAL_DETAIL` and BLURRED would
+   apply; listed instead of BLURRED.
+9. **EYES_CLOSED**: face recognition on; ≥ 1 face ≥ `FACE_MIN_WIDTH`; every such face has
+   `eyes_closed` ≥ `EYES_CLOSED`; faces without a measurement → not suggested.
+10. **DUPLICATE** (only in groups with the switch on): research R7; never the reference, never a
+    photo marked keep; shown as a tab in the group, never in the section.
+11. **Strength** of a hit = how far past the limit (0 at the limit, 1 at an extreme); the section
+    shows reasons, the large view shows the detail text ("Nothing is sharp: sharpest area 9 % of a
+    typical photo", "Face soft (18 %), background sharp").
+12. **Dismissed**: a `DISMISSED` state suppresses the reasons it lists for the same signature;
+    `CONFIRMED` keeps the photo in the section shown as rejected while its mark is reject.
+13. **Determinism**: same inputs → same suggestions and the same order (reason order, then capture
+    time, then key).
