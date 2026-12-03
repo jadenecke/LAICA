@@ -43,7 +43,7 @@ change ≤ 50 ms for 1,000 photos; section shown at once from the cache on re-op
 and the descriptors, in the decode pool; no automatic decisions (Principle II); stack-aware
 (Principle VI).
 
-**Scale/Scope**: 10 new actions, 1 new change type, 2 new core modules, 1 imaging task, gallery
+**Scale/Scope**: 11 new actions (incl. the sharpness mask), 1 new change type, 2 new core modules, 1 imaging task, gallery
 section rendering in both gallery modes, settings page part, finalize line.
 
 ## Constitution Check
@@ -88,7 +88,7 @@ specs/006-reject-suggestions/
 ```text
 src/laica/
 ├── core/
-│   ├── quality.py           # NEW: measurements from a greyscale array (exposure stats, sharpness map), pack / unpack
+│   ├── quality.py           # NEW: measurements from a greyscale array (exposure stats, sharpness map, per-pixel sharpness mask), pack / unpack
 │   ├── rejects.py           # NEW: Reason, ReasonHit, Suggestion, rules, levels, section order, duplicate sets (pure)
 │   ├── models.py            # + SuggestionState, SuggestionChange
 │   ├── history.py           # + apply / undo SuggestionChange
@@ -97,14 +97,15 @@ src/laica/
 │   ├── people_store.py      # + face.eyes_closed
 │   └── finalize.py          # (unchanged rules; the dialog shows the open count)
 ├── imaging/
-│   ├── decode_pool.py       # + quality_batch_task
+│   ├── decode_pool.py       # + quality_batch_task, sharpness_mask_task
 │   └── face_models.py       # + eye state (only if the model is licensed, R6)
 └── ui/
     ├── rejects.py           # NEW: RejectsController (schedule, cache, derive, actions, undo hooks)
     ├── gallery_model.py     # section ordering in GalleryFilterProxy, SuggestionRole, filter
     ├── gallery_delegate.py  # reason headings, "suggested" / "rejected" look, duplicate tab
     ├── gallery_view.py      # section band (normal) and last pseudo-group (group gallery)
-    ├── loupe_view.py        # reason line, "Show why" overlay
+    ├── loupe_view.py        # reason line, "Show why" overlay, sharpness mask layer
+    ├── compare_view.py      # sharpness mask per cell
     ├── finalize_dialog.py   # open-suggestions line + review key
     ├── settings_dialog.py   # level, reason switches, duplicates for all groups
     ├── sidebar.py           # count + filter chip

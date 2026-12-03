@@ -140,6 +140,24 @@ calibration on the user's photos (last task, as in feature 005).
   "N suggestions not decided yet — Review" that closes the overview and jumps to the section.
   Confirmed suggestions are ordinary rejects for finalize and export.
 
+## R12 — Sharpness mask (change request)
+
+- **Decision**: a decode-pool task `sharpness_mask_task(item, folder, edge)` computes, from the
+  preview at the large view's display size (≤ 2560 px long edge, the size the loupe already
+  shows), the same contrast-normalised Laplacian energy as R2 but per pixel: smoothed over a small
+  window (≈ 0.3 % of the edge), thresholded with the same `SHARP_REF`-relative limit that R3 calls
+  "sharp", and returned as an 8-bit alpha mask (one byte per pixel, compressed). The loupe paints it
+  as a tinted layer (accent colour, ~45 % opacity; alternative colour for bright photos) under the
+  face frames, transformed with the same matrix as the image, so zoom / pan stay aligned. Masks are
+  kept in a small in-memory cache (current ± 2 photos) and prefetched for the neighbours while the
+  mask is on; nothing is stored on disk. The comparison view requests one mask per cell.
+- **Rationale**: Focus peaking as photographers know it from cameras; computing on the preview
+  keeps it fast (~40–80 ms per photo in a worker), one shared definition of "sharp" keeps the mask
+  and the suggestions consistent (FR-019c). The coarse 12 × 8 map of R2 is too coarse for "eyes vs
+  ears" (FR-019b).
+- **Alternatives**: draw the 12 × 8 tiles (too coarse); compute on the GUI thread (violates
+  Principle IV); store masks in the catalog (large, not needed: recomputed quickly).
+
 ## R11 — Calibration and test data
 
 - **Decision**: unit tests use synthetic images (black, white, Gaussian-blurred, sharp texture with

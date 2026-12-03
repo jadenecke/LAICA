@@ -94,6 +94,9 @@ only at the edge of the frame. They may be revisited in a later feature.
   smaller face further back is fine); the reason applies only when **every** usable face is soft
   while something else is sharp. The **focus point is not used**, because the user focuses and
   recomposes (focus fixed, camera shifted sideways / up / down), so it does not mark the subject.
+- Change request: a **sharpness mask** overlay in the large view and the comparison view shows
+  which areas of a photo are sharp (for any photo, not only suggested ones), switched on and off
+  with one key (User Story 6).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -241,6 +244,37 @@ marked frames of that group.
 
 ---
 
+### User Story 6 - See which areas are sharp (Priority: P2)
+
+While checking a portrait, the photographer presses one key in the large view: a coloured mask
+lies over the photo wherever it is sharp — the eyelashes and the earring light up, the nose tip
+does not. In the comparison view the same key shows the mask on all four photos, so the sharpest
+frame of a burst is visible at a glance. The mask follows zooming and panning; pressing the key
+again hides it.
+
+**Why this priority**: It makes every sharpness judgement — LAICA's and the user's own — quick to
+check, for every photo, and turns "Subject out of focus" from a claim into something visible.
+
+**Independent Test**: Open a photo with a sharp subject on a blurred background in the large view,
+switch the mask on, and check the sharp subject is covered and the blurred background is not; zoom
+in and check the mask stays aligned; switch it off.
+
+**Acceptance Scenarios**:
+
+1. **Given** a photo in the large view, **When** the user presses the mask key, **Then** a
+   semi-transparent coloured mask marks the sharp areas within a moment, without blocking browsing,
+   and the photo stays visible underneath.
+2. **Given** the mask is on, **When** the user zooms, pans or moves to the next photo, **Then** the
+   mask stays aligned and is shown for the new photo (it stays on until switched off).
+3. **Given** the comparison view, **When** the mask is on, **Then** each of the photos shows its
+   own mask.
+4. **Given** a photo with nothing sharp, **When** the mask is on, **Then** almost nothing is marked
+   and a short note says "No sharp areas found".
+5. **Given** the mask, **When** the photo is shown, **Then** the photo file is not changed and
+   nothing is written into the photo folder.
+
+---
+
 ### Edge Cases
 
 - **Intentionally dark or bright photos** (night sky, low-key portrait, silhouettes, snow, high-key
@@ -355,6 +389,21 @@ marked frames of that group.
 
 - **FR-018**: The settings MUST offer the level ("cautious" default, "normal", "off") and an on /
   off switch per reason; changes MUST take effect at once without analysing again.
+**Sharpness mask**
+
+- **FR-019a**: The large view and the comparison view MUST offer a sharpness mask overlay for any
+  photo (suggested or not), switched on and off with one key; the choice MUST be remembered between
+  sessions.
+- **FR-019b**: The mask MUST mark sharp detail at a resolution fine enough to tell the eyes from the
+  ears of a portrait at screen size, as a semi-transparent colour over the photo, and MUST stay
+  aligned when zooming and panning.
+- **FR-019c**: The mask MUST be computed in the background from the photo's preview (on demand for
+  the shown photo, prefetched for neighbours while it is on), MUST NOT slow down browsing, and MUST
+  use the same notion of "sharp" as the suggestions, so a "Subject out of focus" photo visibly shows
+  its sharp areas elsewhere.
+- **FR-019d**: The mask's colour MUST be visible on both bright and dark photos (an option offers
+  two colours) and MUST be clearly distinct from face frames and suggestion markers.
+
 - **FR-019**: Every new action MUST have a keyboard shortcut, appear in the shortcut sheet, the
   menus and the key hints, and be undoable where it changes a decision.
 

@@ -70,3 +70,10 @@ photo is analysed again (no forced re-analysis).
 | `rejects.off` | `""` | comma-separated reasons switched off |
 | `rejects.duplicates` | `false` | weaker near-duplicates for all groups |
 | `rejects.section_open` | `true` | the section is expanded (view state) |
+| `view.sharpness_mask` | `false` | sharpness mask shown in the large view / comparison view |
+| `view.sharpness_mask_colour` | `accent` | `accent` or `contrast` (for bright photos) |
+
+## SharpnessMask (in memory only)
+
+8-bit alpha mask of the shown preview (research R12), keyed by item signature and preview size;
+cache of the current photo ± 2; never written to disk.

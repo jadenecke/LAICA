@@ -15,6 +15,7 @@ implementation.
 | `rejects.details` | Show why | Shift+D | L | Marks the checked faces and the sharpest area and shows the detail text |
 | `rejects.group_duplicates` | Suggest weaker duplicates in this group on / off | Mod+Shift+D | G, L | For the current photo's group; also in the group's right-click menu |
 | `rejects.group_reject_marked` | Reject marked duplicates of this group | Alt+Shift+X | G, L | One undo step; frames stay in the group, shown as rejected |
+| `view.sharpness_mask` | Sharpness mask on / off | Shift+S | L, C | Coloured overlay on the sharp areas (any photo); remembered between sessions; also in the View menu |
 | `filter.suggested` | Filter: suggested to remove | Alt+B | G, L | Sidebar filter chip; shows only the section |
 | `finalize.review_suggestions` | Review open suggestions | R | F | Closes the overview and jumps to the section (only when suggestions are open) |
 
