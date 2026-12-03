@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -26,8 +26,10 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core import recent
+from laica.core import stacks as stack_edits
 from laica.core.grouping import Grouping, merge, merge_many, move, regroup_all, split, suggest
 from laica.core.history import DecisionHistory, mark_change, rating_change
+from laica.core.imagetypes import stack_name
 from laica.core.metadata import format_exposure
 from laica.core.models import (
     DecisionChange,
@@ -40,10 +42,13 @@ from laica.core.models import (
     Item,
     ItemMetadata,
     Mark,
+    PanoPair,
     PreviewState,
     RestoreDecision,
     SessionMatch,
     SortOrder,
+    Stack,
+    StackChange,
     StackOrigin,
 )
 from laica.core.navigation import find_unmarked
@@ -51,12 +56,14 @@ from laica.core.recent import RecentFolder
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
 from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor
+from laica.core.stacks import Frame, pano_pairs_needed, recognise
 from laica.imaging.decode_pool import (
     ThumbnailResult,
     descriptor_batch_task,
     descriptor_signature,
     exposure_task,
     metadata_batch_task,
+    panorama_pair_task,
     shared_pool,
     thumbnail_task,
 )
@@ -68,7 +75,7 @@ from laica.platform import reveal
 from laica.platform.paths import app_cache_dir
 from laica.ui.compare_view import CompareView, ComparisonSession, Source
 from laica.ui.folder_watcher import FolderWatcher
-from laica.ui.gallery_model import GalleryFilterProxy, GalleryModel
+from laica.ui.gallery_model import TYPE_FILTERS, GalleryFilterProxy, GalleryModel, sort_items
 from laica.ui.gallery_view import DropTarget, GalleryView
 from laica.ui.help_dialogs import AboutDialog, QuickStartDialog
 from laica.ui.key_hints import KeyHints
@@ -84,17 +91,20 @@ from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcut_reference import ShortcutReference
-from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, C, E, G, L, R
+from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, C, E, G, L, R, chord
 from laica.ui.sidebar import InfoPanelContent, Sidebar
 from laica.ui.toast import Toast
 
 EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE, COMPARE_PAGE = 0, 1, 2, 3
+TYPE_FILTER_BY_CHIP = {"HDR": "composites", "Brackets": "brackets", "Panoramas": "panoramas", "Plain": "plain"}
+TYPE_CHIPS_BY_FILTER = {v: k for k, v in TYPE_FILTER_BY_CHIP.items()}
 META_BATCH = 25  # items per metadata job (one process round trip, one GUI delivery)
 FIRST_PAINT_GRACE_MS = 100  # background work waits for the gallery's first paint
 EXPOSURE_CACHE_SIZE = 2000
 DEVELOP_DELAY_MS = 300  # full RAW processing starts this long after the last zoom change
 EXPOSURE_DELAY_MS = 150  # gallery: exposure data for the sidebar once navigation pauses
 DESC_BATCH = 32  # photos per similarity-descriptor job (feature 003, research G3)
+PANO_BATCH = 32  # neighbour pairs per panorama-shift job (feature 004, research T6)
 REGROUP_DELAY_MS = 250  # new descriptors are applied to the grouping in bursts, not one by one
 
 
@@ -175,6 +185,7 @@ class MainWindow(QMainWindow):
             "meta": self._on_metadata_result,
             "info": self._on_exposure_result,
             "desc": self._on_descriptor_result,
+            "pano": self._on_pano_result,
         }
         # Exposure data for the sidebar: read on demand, kept in memory (H7).
         self.exposure_cache: OrderedDict[str, ExposureInfo] = OrderedDict()
@@ -182,6 +193,13 @@ class MainWindow(QMainWindow):
         # Photo groups (feature 003): the folder's grouping and the similarity descriptors.
         self.grouping: Grouping | None = None
         self.descriptors: dict[str, Descriptor | None] = {}  # analysed photos (None: unreadable)
+        # Feature 004: the folder's stacks, dissolved member sets, cached panorama shifts.
+        self.stacks: list[Stack] = []
+        self.dismissed: set[frozenset[str]] = set()
+        self.pano_pairs: dict[tuple[str, str], PanoPair] = {}
+        self._pano_pending: set[tuple[str, str]] = set()
+        self._pano_batches: dict[str, list[tuple[str, str]]] = {}
+        self._pano_buffer: list[PanoPair] = []
         self._desc_pending: set[str] = set()
         self._desc_batches: dict[str, list[str]] = {}
         self._desc_buffer: list[tuple[str, str, Descriptor]] = []
@@ -303,7 +321,7 @@ class MainWindow(QMainWindow):
 
         self.menus: dict[str, QMenu] = {}
         self._menu_actions: list[tuple[str, QAction]] = []
-        for name in ("&File", "&Edit", "&View", "&Cull", "&Group", "&Help"):
+        for name in ("&File", "&Edit", "&View", "&Cull", "&Group", "&Stack", "&Help"):
             self.menus[name.replace("&", "")] = self.menuBar().addMenu(name)
         self._register_actions()
         self._load_custom_shortcuts()
@@ -388,8 +406,16 @@ class MainWindow(QMainWindow):
                    group="Filter")
         r.register("filter.unrated", "Show unrated", ["Mod+4"], [G, L], lambda: self.set_unrated_only(True),
                    group="Filter")
-        r.register("filter.clear", "Clear all filters", ["Escape"], [G], self.clear_filters, group="Filter",
-                   enabled=lambda: self.proxy.active)
+        for n, (name, title) in enumerate(TYPE_FILTERS.items(), start=5):
+            r.register(f"filter.{name}", f"Show {title.lower()}", [f"Mod+{n}"], [G, L],
+                       lambda name=name: self.set_type_filter(name), group="Filter")
+        r.register("stack.next", "Next stack", ["Alt+Shift+Down"], [G, L], lambda: self.jump_stack(+1),
+                   group="Stack")
+        r.register("stack.prev", "Previous stack", ["Alt+Shift+Up"], [G, L], lambda: self.jump_stack(-1),
+                   group="Stack")
+        r.register("filter.clear", "Clear all filters (else close the open stack)", ["Escape"], [G],
+                   self.clear_filters, group="Filter",
+                   enabled=lambda: self.proxy.active or self._open_stack_here() is not None)
         redo_keys = ["Mod+Shift+Z"] if IS_MAC else ["Mod+Shift+Z", "Mod+Y"]
         r.register("edit.undo", "Undo", ["Mod+Z"], [G, L, C, "F"], self.undo, group="Edit",
                    enabled=lambda: self.history is not None and self.history.can_undo)
@@ -461,8 +487,16 @@ class MainWindow(QMainWindow):
         r.register("view.groups", "Group bands in the gallery on / off", ["Shift+G"], [G, L], self.toggle_groups,
                    group="View")
         r.register("view.key_hints", "Key hints on / off", ["H"], [G, L, C], self.toggle_key_hints, group="View")
-        # Image types (feature 004, contracts/keyboard-shortcuts.md)
+        # Image types and stacks (feature 004, contracts/keyboard-shortcuts.md)
         r.register("view.type_badges", "Type badges on / off", [], [G, L], self.toggle_type_badges, group="View")
+        r.register("stack.toggle", "Open / close stack", ["E"], [G], self.toggle_stack, group="Stack")
+        r.register("stack.cover", "Make this frame the cover", ["Shift+E"], [G, L], self.set_stack_cover,
+                   group="Stack")
+        r.register("stack.make", "Stack the selected photos", ["T"], [G], self.make_stack, group="Stack")
+        r.register("stack.take_out", "Take out of stack", ["Shift+O"], [G], self.take_out_of_stack, group="Stack")
+        r.register("stack.confirm", "Confirm suggested stack", ["Shift+K"], [G, L], self.confirm_stack,
+                   group="Stack")
+        r.register("stack.dissolve", "Dissolve stack", ["Shift+U"], [G, L], self.dissolve_stack, group="Stack")
         r.register("group.reject_rest", "Reject the group's unmarked photos", ["Shift+X"], [G, L],
                    lambda: self.reject_group(unmarked_only=True), group="Group")
         r.register("group.reject_all", "Reject the whole group", ["Mod+Shift+X"], [G, L],
@@ -550,6 +584,9 @@ class MainWindow(QMainWindow):
         self.add_menu_action("Group", "group.reject_rest")
         self.add_menu_action("Group", "group.reject_all")
         self.add_menu_action("Group", "group.rename")
+        for aid in ("stack.next", "stack.prev", "stack.toggle", "stack.cover", "stack.make", "stack.take_out",
+                    "stack.confirm", "stack.dissolve"):
+            self.add_menu_action("Stack", aid)
         self.add_menu_action("Group", "compare.open")
         self.menus["Group"].addSeparator()
         self.add_menu_action("Group", "group.regroup")
@@ -577,6 +614,8 @@ class MainWindow(QMainWindow):
         self.add_menu_action("Filter", "filter.min_0")
         self.add_menu_action("Filter", "filter.unrated")
         filters.addSeparator()
+        for name in TYPE_FILTERS:
+            self.add_menu_action("Filter", f"filter.{name}")
         self.add_menu_action("Filter", "filter.clear")
         self.menus["Cull"].addSeparator()
         self.add_menu_action("Cull", "nav.next_unmarked")
@@ -822,9 +861,12 @@ class MainWindow(QMainWindow):
             stored = store.load_groups(folder)
             extra["descriptors"] = descs
             extra["stored"] = Grouping(stored, session.items) if stored else None
+            extra["stacks"] = store.load_stacks(folder)
+            extra["dismissed"] = store.dismissed_sets(folder)
+            extra["pano_pairs"] = store.load_pano_pairs(folder)
             if stored:
                 extra["grouping"] = suggest(session.items, descs, keep=extra["stored"],
-                                            folder=SessionStore.key(folder))
+                                            folder=SessionStore.key(folder), stacks=extra["stacks"])
             return session
 
         run_in_thread(self.bridge, work, lambda res: self._on_session_loaded(gen, folder, res, extra))
@@ -853,6 +895,10 @@ class MainWindow(QMainWindow):
         folder_path = session.folder_path
         self.history.write_groups = lambda groups, removed: self._persist_queue.submit(
             self.store.save_groups, folder_path, groups, removed)
+        history = self.history
+        self.history.on_stack_change = self._on_stack_change
+        self.history.write_stacks = lambda st, removed, dismiss, undismiss: self._persist_queue.submit(
+            history._store_stacks, st, removed, dismiss, undismiss)  # noqa: SLF001
         self.gallery.list.folder_key = SessionStore.key(session.folder_path)
         self._close_restore_banner()
         self.setWindowTitle(f"{session.folder_path.name} — LAICA")
@@ -870,7 +916,18 @@ class MainWindow(QMainWindow):
         self.descriptors = dict(extra.get("descriptors", {}))
         self.grouping = extra.get("grouping")
         self.model.grouping = self.grouping
+        self.stacks = list(extra.get("stacks", []))
+        self.dismissed = set(extra.get("dismissed", set()))
+        signatures = {it.base_key: it.signature for it in session.items}
+        self.pano_pairs = {k: p for k, p in extra.get("pano_pairs", {}).items()
+                           if signatures.get(p.a) == p.signature_a and signatures.get(p.b) == p.signature_b}
+        self._pano_pending.clear()
+        self._pano_batches.clear()
+        self._pano_buffer.clear()
+        self.model.open_stacks.clear()
         self.model.set_items(session.items, self._initial_order(session))
+        self.model.set_stacks(self.stacks)
+        self.proxy.refilter()
         if self.grouping is not None:
             self._persist_grouping(extra.get("stored"), self.grouping)
         self.watcher.watch(session.folder_path)
@@ -1011,6 +1068,7 @@ class MainWindow(QMainWindow):
         self.after_metadata_pass()
         self.gallery.set_box_ratio(self.thumbnail_box_ratio())
         self.metadata_settled = True
+        self.recognise_stacks()
         self.update_photo_info()
         self.start_grouping()
 
@@ -1054,6 +1112,8 @@ class MainWindow(QMainWindow):
             return
         self.request_regroup(immediate=True)
         self.queue_descriptors()
+        if not self._desc_pending:
+            self.queue_pano_pairs()
 
     def descriptors_missing(self) -> list[Item]:
         return [it for it in self.model.items
@@ -1097,6 +1157,8 @@ class MainWindow(QMainWindow):
         if not self._desc_pending or len(self._desc_buffer) >= 256:
             self._flush_descriptors()
         self.request_regroup(immediate=not self._desc_pending)
+        if not self._desc_pending:
+            self.queue_pano_pairs()  # feature 004: patterns need the analysis first
 
     def _flush_descriptors(self) -> None:
         rows, self._desc_buffer = self._desc_buffer, []
@@ -1125,8 +1187,9 @@ class MainWindow(QMainWindow):
                 descs.setdefault(it.base_key, None)  # no file to analyse: counts as analysed
         keep, epoch, gen = self.grouping, self._grouping_epoch, self._generation
         fkey = SessionStore.key(self.session.folder_path)
+        stacks = list(self.stacks)
         self._grouping_busy = True
-        run_in_thread(self.bridge, lambda: suggest(items, descs, keep=keep, folder=fkey),
+        run_in_thread(self.bridge, lambda: suggest(items, descs, keep=keep, folder=fkey, stacks=stacks),
                       lambda res: self._on_suggested(gen, epoch, res))
 
     def _on_suggested(self, gen: int, epoch: int, result: object) -> None:
@@ -1273,7 +1336,7 @@ class MainWindow(QMainWindow):
         if g.members[0] == key:
             self.notify("This is the group's first photo: select a later photo to split before it", 3500)
             return
-        self.apply_grouping_change(split(self.grouping, g, key))
+        self.apply_grouping_change(split(self.grouping, g, key, stacks=self.stacks))
         self.notify("Group split", 2000)
 
     def move_to_group(self, direction: int) -> None:
@@ -1286,7 +1349,7 @@ class MainWindow(QMainWindow):
             self.notify("No next group" if direction > 0 else "No previous group", 2500)
             return
         keys = [k for k in self.decision_targets() if self.grouping.find(k) is not None]
-        if self.apply_grouping_change(move(self.grouping, keys, target)):
+        if self.apply_grouping_change(move(self.grouping, keys, target, stacks=self.stacks)):
             n = len(keys)
             self.notify(f"Moved {n} photo{'s' if n != 1 else ''} to the {'next' if direction > 0 else 'previous'} group",
                         2000)
@@ -1299,7 +1362,7 @@ class MainWindow(QMainWindow):
         group = None if target.new_group or target.group_id is None else self.grouping.by_id(target.group_id)
         if not target.new_group and group is None:
             return
-        self.apply_grouping_change(move(self.grouping, keys, group))
+        self.apply_grouping_change(move(self.grouping, keys, group, stacks=self.stacks))
 
     def start_rename(self) -> None:
         """F2 / click / pill double-click: edit the current group's name in the sidebar (US5)."""
@@ -1361,11 +1424,229 @@ class MainWindow(QMainWindow):
             return
         assert self.grouping is not None
         keys = [k for k in self.gallery.list.selected_keys() if self.grouping.find(k) is not None]
-        if self.apply_grouping_change(move(self.grouping, keys, None)):
+        if self.apply_grouping_change(move(self.grouping, keys, None, stacks=self.stacks)):
             n = len(keys)
             self.notify(f"New group of {n} photo{'s' if n != 1 else ''}", 2500)
         else:
             self.notify("The selected photos already form a group", 2500)
+
+    # -- stacks (feature 004) ------------------------------------------------------------------
+
+    def recognise_stacks(self) -> None:
+        """Form the folder's stacks from the camera markings (and, once analysed, the patterns)."""
+        if self.session is None or self._shut_down:
+            return
+        frames = self._stack_frames()
+        fkey = SessionStore.key(self.session.folder_path)
+        new = recognise(frames, folder=fkey, stored=self.stacks, dismissed=self.dismissed,
+                        descriptors=self.descriptors, pano_pairs=self.pano_pairs)
+        if new == self.stacks:
+            return
+        self._show_stacks(new)
+        if not self.store.read_only:
+            self._persist_queue.submit(self.store.save_stacks, self.session.folder_path, list(new),
+                                       replace_all=True)
+        if self.grouping is not None:
+            self.request_regroup(immediate=True)
+
+    def _stack_frames(self) -> list[Frame]:
+        items = [it for it in sort_items(list(self.model.items), SortOrder.CAPTURE_TIME) if not it.missing]
+        return [Frame(it.base_key, it.capture_time, it.display_name, it.shot) for it in items]
+
+    def queue_pano_pairs(self) -> None:
+        """Measure the shifts the panorama rule needs (research T6), after the descriptors and at
+        analysis priority; then recognise again with the patterns."""
+        if self.session is None or self._shut_down:
+            return
+        frames = self._stack_frames()
+        need = [p for p in pano_pairs_needed(frames, self.stacks)
+                if p not in self.pano_pairs and p not in self._pano_pending]
+        if not need:
+            if not self._pano_pending:
+                self.recognise_stacks()
+            return
+        folder, gen, cache_dir = self.session.folder_path, self._generation, self.thumb_cache_dir
+        for start in range(0, len(need), PANO_BATCH):
+            batch = need[start:start + PANO_BATCH]
+            pairs = [(a, b) for k1, k2 in batch if (a := self.model.item(k1)) is not None
+                     and (b := self.model.item(k2)) is not None]
+            self._pano_pending.update(batch)
+            self._pano_batches[f"{batch[0][0]}|{batch[0][1]}"] = batch
+            self.jobs.submit(("pano", f"{batch[0][0]}|{batch[0][1]}"), Priority.ANALYSIS,
+                             lambda pairs=pairs: (gen, self.decode_pool.run(panorama_pair_task, pairs, folder,
+                                                                            cache_dir)))
+
+    def _on_pano_result(self, key: Hashable, result: Any) -> None:
+        assert isinstance(key, tuple)
+        batch = self._pano_batches.pop(str(key[1]), [])
+        if isinstance(result, Exception):
+            for a, b in batch:  # unreadable: an uncertain step, not retried in this session
+                self.pano_pairs[(a, b)] = PanoPair(a, b, "", "", 0.0, 0.0, 0.0)
+        else:
+            gen, rows = result
+            if gen != self._generation:
+                return
+            for row in rows:
+                pp = PanoPair(*row)
+                self.pano_pairs[(pp.a, pp.b)] = pp
+                if pp.peak > 0:
+                    self._pano_buffer.append(pp)
+        self._pano_pending.difference_update(batch)
+        if self._pano_pending:
+            return
+        rows_to_save, self._pano_buffer = self._pano_buffer, []
+        if rows_to_save and self.session is not None and not self.store.read_only:
+            self._persist_queue.submit(self.store.save_pano_pairs, self.session.folder_path, rows_to_save)
+        self.recognise_stacks()
+
+    def _show_stacks(self, stacks: list[Stack]) -> None:
+        in_gallery = self.stack.currentIndex() == GALLERY_PAGE
+        current = self.gallery.list.current_key()
+        order = {k: i for i, k in enumerate(self.model.keys())}
+        self.stacks = sorted(stacks, key=lambda st: min(order.get(k, len(order)) for k in st.members))
+        self.model.set_stacks(self.stacks)
+        self.proxy.refilter()
+        if in_gallery and current is not None:
+            self._select_key(current)
+        self.update_counts()
+        self.update_key_hints()
+        self.update_sidebar_view()
+        self.update_photo_info()
+
+    def _select_key(self, key: str) -> None:
+        """Select ``key``, or its stack's cover when the frame is hidden in a closed stack."""
+        if self.model.is_hidden_frame(key):
+            st = self.model.stack_of(key)
+            key = st.cover if st is not None else key
+        row = self.proxy.row_of(key)
+        if row is not None:
+            self.gallery.list.select_row(row)
+
+    def _on_stack_change(self, change: StackChange, written: tuple[Stack, ...], removed: tuple[str, ...]) -> None:
+        """Every applied, undone or redone stack edit (history callback)."""
+        by_id = {st.id: st for st in self.stacks}
+        dismissed_sets = {frozenset(m) for m in change.dismissed}
+        for sid in removed:
+            st = by_id.pop(sid, None)
+            if st is not None and frozenset(st.members) in dismissed_sets:
+                self.dismissed.add(frozenset(st.members))
+        for st in written:
+            by_id[st.id] = st
+            self.dismissed.discard(frozenset(st.members))
+        self._show_stacks(list(by_id.values()))
+        if self.grouping is not None:
+            self.request_regroup(immediate=True)
+
+    def current_stack(self) -> Stack | None:
+        key = self.loupe_key() if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
+        return self.model.stack_of(key) if key else None
+
+    def _open_stack_here(self) -> Stack | None:
+        st = self.current_stack() if self.stack.currentIndex() == GALLERY_PAGE else None
+        return st if st is not None and st.id in self.model.open_stacks else None
+
+    def _stack_title(self, st: Stack) -> str:
+        it = self.model.item(st.cover)
+        return stack_name(st.kind, it.shot if it is not None else None)
+
+    def _stack_frame_label(self, key: str) -> str | None:
+        st = self.model.stack_of(key)
+        if st is None:
+            return None
+        return f"{self._stack_title(st)} · frame {st.members.index(key) + 1} of {len(st.members)}"
+
+    def toggle_stack(self) -> None:
+        st = self.current_stack()
+        if st is None:
+            self.notify("This photo is not part of a stack", 2000)
+        elif st.id in self.model.open_stacks:
+            self.close_stack(st)
+        else:
+            self.open_stack(st)
+
+    def open_stack(self, st: Stack) -> None:
+        """Show the stack's frames in place (FR-009); the selection stays on the cover."""
+        current = self.gallery.list.current_key() or st.cover
+        self.model.open_stacks.add(st.id)
+        self.proxy.refilter()
+        self.model.refresh(st.members)
+        self._select_key(current)
+        close = self.registry.action("stack.toggle").shortcut_label()
+        self.notify(f"{self._stack_title(st)} opened · {len(st.members)} frames ({close} closes)", 2500)
+        self.update_key_hints()
+        self.update_sidebar_view()
+
+    def close_stack(self, st: Stack) -> None:
+        self.model.open_stacks.discard(st.id)
+        self.proxy.refilter()
+        self.model.refresh(st.members)
+        self._select_key(st.cover)
+        self.update_key_hints()
+        self.update_sidebar_view()
+
+    def _apply_stack_change(self, change: StackChange | None, message: str) -> bool:
+        if change is None or self.history is None:
+            return False
+        self.history.apply_stacks(change)
+        undo = self.registry.action("edit.undo").shortcut_label()
+        self.notify(f"{message} ({undo} undoes)", 2500)
+        return True
+
+    def set_stack_cover(self) -> None:
+        st = self.current_stack()
+        key = self.loupe_key() if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
+        if st is None or key is None:
+            self.notify("This photo is not part of a stack", 2000)
+            return
+        if st.cover == key:
+            self.notify("This frame is already the stack's cover", 2000)
+            return
+        self._apply_stack_change(stack_edits.set_cover(st, key), "Cover changed")
+
+    def make_stack(self) -> None:
+        """T: one stack of the selected photos; selected stacks are merged (whole) into it."""
+        if self.session is None:
+            return
+        keys = [k for k in self.gallery.list.selected_keys() if self.model.item(k) is not None]
+        involved = {st.id for k in keys if (st := self.model.stack_of(k)) is not None}
+        members = set(keys) | {m for st in self.stacks if st.id in involved for m in st.members}
+        if len(members) < 2 or (len(involved) == 1 and members == set(next(
+                st.members for st in self.stacks if st.id in involved))):
+            self.notify("Select two or more photos (or stacks) to stack them", 2500)
+            return
+        fkey = SessionStore.key(self.session.folder_path)
+        shots = {k: it.shot for k in members if (it := self.model.item(k)) is not None}
+        change = stack_edits.create(keys, self.stacks, self.model.keys(), folder=fkey, shots=shots)
+        self._apply_stack_change(change, f"Stack of {len(members)} photos made")
+
+    def take_out_of_stack(self) -> None:
+        keys = self.gallery.list.selected_keys()
+        by_stack: dict[str, list[str]] = {}
+        for k in keys:
+            st = self.model.stack_of(k)
+            if st is not None and st.id in self.model.open_stacks:
+                by_stack.setdefault(st.id, []).append(k)
+        if not by_stack:
+            self.notify(f"Open a stack ({self.registry.action('stack.toggle').shortcut_label()}) and select "
+                        "frames to take out", 3000)
+            return
+        for sid, ks in by_stack.items():
+            self._apply_stack_change(stack_edits.remove(self.model.stacks[sid], ks), "Taken out of the stack")
+
+    def confirm_stack(self) -> None:
+        st = self.current_stack()
+        if st is None or st.origin is not StackOrigin.SUGGESTED:
+            self.notify("No suggested stack here", 2000)
+            return
+        self._apply_stack_change(stack_edits.confirm(st), f"{self._stack_title(st)} confirmed")
+
+    def dissolve_stack(self) -> None:
+        st = self.current_stack()
+        if st is None:
+            self.notify("This photo is not part of a stack", 2000)
+            return
+        self.model.open_stacks.discard(st.id)
+        self._apply_stack_change(stack_edits.dissolve(st), f"{self._stack_title(st)} dissolved")
 
     # -- right-click menu ---------------------------------------------------------------------
 
@@ -1408,6 +1689,15 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         add(menu, "group.reject_rest", g is not None)
         add(menu, "group.reject_all", g is not None)
+        menu.addSeparator()
+        st = self.model.stack_of(key) if key is not None else None
+        add(menu, "stack.toggle", st is not None, "Close stack" if st is not None and st.id in self.model.open_stacks
+            else "Open stack")
+        add(menu, "stack.make", n_selected > 1)
+        add(menu, "stack.cover", st is not None and st.id in self.model.open_stacks and st.cover != key)
+        add(menu, "stack.take_out", st is not None and st.id in self.model.open_stacks)
+        add(menu, "stack.confirm", st is not None and st.origin is StackOrigin.SUGGESTED)
+        add(menu, "stack.dissolve", st is not None)
         menu.addSeparator()
         add(menu, "file.reveal", key is not None)
         add(menu, "file.copy_path", key is not None)
@@ -1546,6 +1836,11 @@ class MainWindow(QMainWindow):
         situation = {LOUPE_PAGE: "loupe", COMPARE_PAGE: "compare"}.get(page, "")
         if page == GALLERY_PAGE:
             situation = "groups" if self.gallery.list.group_rows else "gallery"
+            st = self.current_stack()
+            if st is not None and st.id in self.model.open_stacks:
+                situation = "stack_open"
+            elif st is not None:
+                situation = "stack_suggested" if st.origin is StackOrigin.SUGGESTED else "stack_closed"
         if not self.key_hints_on or not situation:
             self.key_hints.hide()
             return
@@ -1662,12 +1957,23 @@ class MainWindow(QMainWindow):
     def decision_targets(self) -> list[str]:
         if self.stack.currentIndex() == LOUPE_PAGE:
             key = self.loupe_key()
-            return [key] if key else []
+            return self.expand_closed_stacks([key]) if key else []
         keys = self.gallery.list.selected_keys()
         if not keys:
             cur = self.gallery.list.current_key()
             keys = [cur] if cur else []
-        return keys
+        return self.expand_closed_stacks(keys)
+
+    def expand_closed_stacks(self, keys: list[str]) -> list[str]:
+        """A closed stack's tile stands for all its frames (feature 004, FR-010)."""
+        out: dict[str, None] = {}
+        for k in keys:
+            st = self.model.stack_of(k)
+            if st is not None and st.id not in self.model.open_stacks:
+                out.update(dict.fromkeys(st.members))
+            else:
+                out[k] = None
+        return list(out)
 
     def loupe_key(self) -> str | None:
         return self.loupe.key
@@ -1714,8 +2020,13 @@ class MainWindow(QMainWindow):
     def toggle_loupe(self) -> None:
         if self.stack.currentIndex() == LOUPE_PAGE:
             self.close_loupe()
-        else:
-            self.open_loupe()
+            return
+        if self.registry.last_chord == chord("Enter"):  # Enter on a closed stack opens it (FR-009)
+            st = self.current_stack()
+            if st is not None and st.id not in self.model.open_stacks:
+                self.open_stack(st)
+                return
+        self.open_loupe()
 
     def open_loupe(self) -> None:
         key = self.gallery.list.current_key()
@@ -1908,22 +2219,35 @@ class MainWindow(QMainWindow):
         g = self.grouping.find(key) if key else None
         if key is None or g is None:
             return
-        selection = [] if page == LOUPE_PAGE else self.gallery.list.selected_keys()
-        items = {k: it for k in (*g.members, *selection) if (it := self.model.item(k)) is not None}
-        threshold = max(1, min(5, self.store.get_int("compare.min_rating")))
-        source, candidates = ComparisonSession.pick(g.members, items, selection, threshold)
+        open_stack = self._open_stack_here()
+        if open_stack is not None:  # inside an open stack: compare its frames (FR-012a)
+            items = {k: it for k in open_stack.members if (it := self.model.item(k)) is not None}
+            source, candidates = ComparisonSession.pick(open_stack.members, items, [], 1, Source.ALL)
+            title = self._stack_title(open_stack)
+        else:
+            # A closed stack is one candidate, shown by its cover (FR-012a).
+            selection = [] if page == LOUPE_PAGE else self.gallery.list.selected_keys()
+            members = self._compare_units(g.members)
+            items = {k: it for k in (*members, *selection) if (it := self.model.item(k)) is not None}
+            threshold = max(1, min(5, self.store.get_int("compare.min_rating")))
+            source, candidates = ComparisonSession.pick(members, items, selection, threshold)
+            title = self.grouping.display_name(g)
         if not candidates:
             self.notify("No photo to compare: every photo of this group is rejected", 3500)
             return
-        session = ComparisonSession(g.id, source, threshold, [])
+        session = ComparisonSession(g.id, source, max(1, min(5, self.store.get_int("compare.min_rating"))), [])
         session.set_candidates(source, candidates, focus_key=key)
         self._compare_from = page
-        self.compare.start(session, self.grouping.display_name(g))
+        self.compare.start(session, title)
         self.stack.setCurrentIndex(COMPARE_PAGE)
         self.compare.setFocus()
         self._feed_compare()
         self.update_sidebar_view()
         self.update_photo_info()
+
+    def _compare_units(self, members: Sequence[str]) -> list[str]:
+        """A group's comparison candidates: single photos and closed stacks (by their cover)."""
+        return [k for k in members if not self.model.is_hidden_frame(k)]
 
     def _compare_do(self, fn: Callable[[ComparisonSession], None]) -> None:
         if self.compare.session is not None:
@@ -1986,7 +2310,7 @@ class MainWindow(QMainWindow):
         s = self.compare.session
         if s is None or self.session is None or self.history is None or s.focus_key is None:
             return
-        self.history.apply(mark_change(self.session, [s.focus_key], mark))
+        self.history.apply(mark_change(self.session, self.expand_closed_stacks([s.focus_key]), mark))
 
     def compare_remove(self) -> None:
         """X: the focused photo is rejected and leaves the grid (spec clarification)."""
@@ -1996,7 +2320,7 @@ class MainWindow(QMainWindow):
         s = self.compare.session
         if s is None or self.session is None or self.history is None or s.focus_key is None:
             return
-        self.history.apply(rating_change(self.session, [s.focus_key], rating))
+        self.history.apply(rating_change(self.session, self.expand_closed_stacks([s.focus_key]), rating))
 
     def compare_threshold(self, n: int) -> None:
         """Shift+1–5: candidates with at least n stars; Shift+0: all photos of the group."""
@@ -2004,8 +2328,9 @@ class MainWindow(QMainWindow):
         g = self.grouping.by_id(s.group_id) if s is not None and self.grouping is not None else None
         if s is None or g is None:
             return
-        items = {k: it for k in g.members if (it := self.model.item(k)) is not None}
-        source, candidates = ComparisonSession.pick(g.members, items, [], n, Source.STARS if n else Source.ALL)
+        members = self._compare_units(g.members)
+        items = {k: it for k in members if (it := self.model.item(k)) is not None}
+        source, candidates = ComparisonSession.pick(members, items, [], n, Source.STARS if n else Source.ALL)
         if not candidates:
             self.notify(f"No photo with ≥ {n}★ in this group", 3000)
             return
@@ -2020,7 +2345,7 @@ class MainWindow(QMainWindow):
         s = self.compare.session
         if s is not None and s.candidates and self.session is not None and self.history is not None:
             n = len(s.candidates)
-            self.history.apply(mark_change(self.session, list(s.candidates), Mark.KEEP))
+            self.history.apply(mark_change(self.session, self.expand_closed_stacks(list(s.candidates)), Mark.KEEP))
             self.notify(f"Kept {n} photo{'s' if n != 1 else ''}", 2500)
         self.close_compare()
 
@@ -2453,7 +2778,43 @@ class MainWindow(QMainWindow):
     def set_unrated_only(self, on: bool) -> None:
         self._apply_filter(lambda: self.proxy.set_unrated_only(on))
 
+    def set_type_filter(self, name: str | None) -> None:
+        """Mod+5…Mod+8 (feature 004, FR-019): composites / brackets / panoramas / plain photos;
+        the same key (or chip) again switches the type filter off."""
+        if name == self.proxy.type_filter:
+            name = None
+        self._apply_filter(lambda: self.proxy.set_type_filter(name))
+
+    def jump_stack(self, step: int) -> None:
+        """Alt+Shift+Down / Up (FR-020): the next / previous stack in gallery order."""
+        in_loupe = self.stack.currentIndex() == LOUPE_PAGE
+        current = self.loupe.key if in_loupe else self.gallery.list.current_key()
+        row = self.proxy.row_of(current) if current else None
+        here = self.model.stack_of(current) if current else None
+        rows = range((row if row is not None else -1) + step, self.proxy.rowCount() if step > 0 else -1, step)
+        for r in rows:
+            key = self.proxy.key_at(r)
+            st = self.model.stack_of(key) if key else None
+            if st is not None and (here is None or st.id != here.id):
+                if step < 0:  # land on the stack's first shown frame
+                    while r > 0 and (k := self.proxy.key_at(r - 1)) and self.model.stack_of(k) is st:
+                        r -= 1
+                if in_loupe:
+                    self._loupe_row = r
+                    key = self.proxy.key_at(r)
+                    if key:
+                        self.show_in_loupe(key)
+                else:
+                    self.gallery.list.select_row(r)
+                return
+        self.notify("No next stack" if step > 0 else "No previous stack", 2000)
+
     def clear_filters(self) -> None:
+        if not self.proxy.active:
+            st = self._open_stack_here()
+            if st is not None:  # Escape without a filter closes the open stack
+                self.close_stack(st)
+            return
         self._apply_filter(self.proxy.clear_filters)
 
     def on_filter_chip(self, name: str) -> None:
@@ -2473,6 +2834,8 @@ class MainWindow(QMainWindow):
         elif name.startswith("★"):
             n = int(name[1:])
             self.registry.trigger("filter.min_0" if self.proxy.min_rating == n else f"filter.min_{n}")
+        elif name in TYPE_FILTER_BY_CHIP:
+            self.set_type_filter(TYPE_FILTER_BY_CHIP[name])
         self.focus_main_view()
 
     def _apply_filter(self, change: Callable[[], None]) -> None:
@@ -2505,6 +2868,8 @@ class MainWindow(QMainWindow):
             parts.append(f"≥ {self.proxy.min_rating}★")
         if self.proxy.unrated_only:
             parts.append("Unrated")
+        if self.proxy.type_filter is not None:
+            parts.append(TYPE_FILTERS[self.proxy.type_filter])
         chips = []
         if self.proxy.mark_filter is not None:
             chips.append(names[self.proxy.mark_filter])
@@ -2512,6 +2877,8 @@ class MainWindow(QMainWindow):
             chips.append("Unrated")
         if self.proxy.min_rating:
             chips.append(f"★{self.proxy.min_rating}")
+        if self.proxy.type_filter is not None:
+            chips.append(TYPE_CHIPS_BY_FILTER[self.proxy.type_filter])
         if parts:
             self.sidebar.set_filter(f"{' · '.join(parts)}\n{self.proxy.rowCount()} shown · Esc clears", tuple(chips))
         else:
@@ -2540,15 +2907,15 @@ class MainWindow(QMainWindow):
             self.notify(f"Redone: {self._describe(change)}", 3000)
 
     @staticmethod
-    def _describe(change: DecisionChange | GroupingChange) -> str:
-        if isinstance(change, GroupingChange):
+    def _describe(change: DecisionChange | GroupingChange | StackChange) -> str:
+        if isinstance(change, GroupingChange | StackChange):
             return change.label.lower()
         n = len(change.item_keys)
         what = {"mark": "mark", "rating": "rating", "restore": "restore"}[change.kind.value]
         return f"{what} on {n} photo{'s' if n != 1 else ''}"
 
-    def _reveal(self, change: DecisionChange | GroupingChange) -> None:
-        if isinstance(change, GroupingChange):
+    def _reveal(self, change: DecisionChange | GroupingChange | StackChange) -> None:
+        if isinstance(change, GroupingChange | StackChange):
             return  # the selection stays where the user is
         if self.stack.currentIndex() in (LOUPE_PAGE, COMPARE_PAGE) or not change.item_keys:
             return
@@ -2589,7 +2956,7 @@ class MainWindow(QMainWindow):
 
         dialog = FinalizeDialog(
             self, self.session, self.history, self.trash_factory or system_trash,
-            lambda key: self.model.thumbs.get(key), self.bridge,
+            lambda key: self.model.thumbs.get(key), self.bridge, self._stack_frame_label,
         )
         dialog.suppress_result_dialog = not self.show_finalize_results
         self.registry.attach(dialog)
@@ -2629,7 +2996,7 @@ class MainWindow(QMainWindow):
             self, self.session, lambda: self.grouping, self.bridge,  # type: ignore[arg-type, return-value]
             default_target(self.session.folder_path, parent),
             rename_group=self.rename_group_by_id, show_unmarked=lambda: self.set_mark_filter(Mark.NONE),
-            on_exported=self._on_exported,
+            on_exported=self._on_exported, stacks=lambda: list(self.stacks),
         )
         self.registry.attach(dialog)
         self._export_dialog = dialog
@@ -2868,6 +3235,8 @@ class MainWindow(QMainWindow):
         self._save_view_timer.start()
         if self.stack.currentIndex() != LOUPE_PAGE:
             self.update_photo_info()
+        if self.stacks and self.key_hints_on:  # the hints follow stacks (feature 004)
+            self.update_key_hints()
 
     def current_item(self) -> Item | None:
         key = self.gallery.list.current_key()

@@ -17,17 +17,21 @@ panorama shifts; the stored stacks (CONFIRMED / USER kept as they are).
 | `FOCUS_GAP` | 30 s | Max gap between frames of a focus bracket |
 | `PANO_GAP` | 30 s | Max gap between panorama frames |
 | `COMPOSITE_WINDOW` | 300 s | Sources of a separate composite lie within this time before it |
-| `MIN_STEP_EV` | 1/3 EV | Smallest exposure step counted as a bracket |
+| `MIN_STEP_EV` | 1/3 EV | Smallest exposure step counted as a (camera) bracket |
+| `PATTERN_MIN_STEP_EV` | 2/3 EV | Smallest step of an **unmarked** bracket (auto-exposure wobble never qualifies, FR-018) |
 | `SAME_FRAMING` | 0.80 | Descriptor similarity between neighbours of a bracket |
 | `SAME_FRAMING_FOCUS` | 0.90 | … of a focus bracket |
 | `PANO_STEP_MAX` | 75 % | Largest shift along the pan axis between neighbouring frames (frames must overlap) |
 | `PANO_CROSS` | ≤ 10 % per step | Shift across the pan axis |
 | `PANO_SPAN` | ≥ 80 % | Total shift along the pan axis over the run (it covers more than one frame) |
 | `PANO_DIRECTION` | ≥ 80 % | Share of non-zero steps that go the same way |
-| `PANO_PEAK` | ≥ 0.02 | Minimum phase-correlation peak per step (weakest step of the mixed panorama: 0.03) |
+| `PANO_PEAK` | 0.08 | A step with a weaker phase-correlation peak is *uncertain* (dark or plain frames): it keeps the run together but neither counts for the span nor can fail it |
+| `PANO_UNCERTAIN` | ≤ 25 % | Share of uncertain steps a panorama may have |
 | `PANO_MIN_FRAMES` | 3 | |
+| `PANO_ROW_TURN` | 0.05 | A step this far back along the pan axis starts a new row |
+| `PANO_ROW_OVERLAP` | ≥ 50 % | Neighbouring rows of a multi-row panorama must cover this share of the same stretch |
 
-Provisional values; calibrated on `testdata/mixed` (the hand-held panorama DSCF0554–0584 has many
+Calibrated on `testdata/mixed` (2026-12-03, checklists/validation.md) (the hand-held panorama DSCF0554–0584 has many
 small steps, the focus brackets and bursts beside it must stay below `PANO_SPAN`). First measurement
 (256 px thumbnails): the panorama spans 3.98 frame widths; CL / CH bursts, focus and ISO brackets
 and singles span at most 0.34 (≤ 0.08 sideways).
@@ -37,16 +41,29 @@ and singles span at most 0.34 (≤ 0.08 sideways).
 1. **Order and bodies**: items are processed in capture order (then file name) per camera body
    (make + model + serial); a stack never spans bodies or days.
 2. **Camera brackets**: consecutive bracket frames (ImageType SEQUENCE_FRAME / bracket) with
-   sequence numbers 1, 2, … and gaps ≤ `BRACKET_GAP` (`FOCUS_GAP` for focus) form one CAMERA
-   stack; sequence 1 again, another body or a longer gap starts a new one.
+   sequence numbers 1, 2, … form one CAMERA stack; sequence 1 again (or, without sequence numbers,
+   a repeated bracket value), another body, another photo of the same body in between, or a longer
+   gap starts a new one. Gaps: ≤ `FOCUS_GAP` while the kind is open; once the run's kind is a quick
+   bracket (exposure, ISO, WB, film, DR, flash, aperture) it is split at gaps longer than
+   `BRACKET_GAP` + the previous frame's exposure time.
 3. **Bursts are never brackets**: continuous drive without a stepping setting is plain.
-4. **Separate composite**: a COMPOSITE result with frame count *n* > 1 and the *n* items directly
+4. **Separate composite**: a result whose camera also saves the sources as files — a multiple
+   exposure (Fujifilm, verified on the merge sample) — with frame count *n* > 1 and the *n* items directly
    before it (same body, same focal length, within `COMPOSITE_WINDOW`, not composites themselves)
    form one CAMERA stack, result as cover. If fewer than *n* are present, those present are used
    if they form an unbroken run; else no stack.
-5. **One-file composites** (HDR in a RAF/JPG, pixel-shift result) are not stacks.
+5. **One-file composites** (in-camera HDR, in-camera panorama, pixel-shift result, focus / low-light
+   stacks, EXIF general composite) are not stacks — mixed 0367–0369 are HDRs right after four
+   single photos, which must not become their "sources".
 6. **Pattern brackets** (no camera marking): research T5 → SUGGESTED stack.
 7. **Panoramas**: research T6 → SUGGESTED stack (in-camera panorama results are COMPOSITE, rule 5).
+   **Multi-row panoramas** (user request 2026-12-03): a run is split into rows where the camera
+   tilts (a measured step across the pan axis, > `PANO_CROSS`) or turns back along it
+   (≥ `PANO_ROW_TURN`). Neighbouring rows form one panorama when the tilt between them is measured
+   (not uncertain), goes the same way at every row change, the rows overlap by ≥ `PANO_ROW_OVERLAP`
+   and each row pans steadily over ≥ `PANO_SPAN` / 2 — e.g. left → right, tilt, right → left, or
+   three rows. Panning back over the same strip without a tilt, rows that do not overlap, and rows
+   whose tilt cannot be measured (rows overlapping by only a few percent) stay separate rows.
    Continuous drive does **not** exclude a panorama: frames of a burst whose content pans
    (`PANO_SPAN`, `PANO_DIRECTION`) form a panorama suggestion; frames already in a CAMERA bracket
    do not.

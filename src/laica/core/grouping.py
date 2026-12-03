@@ -17,10 +17,10 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
-from laica.core.models import Group, GroupingChange, GroupOrigin, Item, validate_group_name
+from laica.core.models import Group, GroupingChange, GroupOrigin, Item, Stack, validate_group_name
 from laica.core.similarity import Descriptor, similarity
 
-GROUPING_VERSION = 2  # 2: thresholds calibrated on two real shoots (validation.md)
+GROUPING_VERSION = 3  # 2: thresholds calibrated on two real shoots; 3: stacks are units (feature 004)
 
 BURST_GAP = 10.0  # s: photos this close may join with the lower similarity bar
 HARD_GAP = 120.0  # s: a larger gap always starts a new group
@@ -184,11 +184,35 @@ class Grouping:
 # --------------------------------------------------------------------------------------------
 
 
+class _StackIndex:
+    """Feature 004 (research T8): which stack each photo is in, and the stack's cover, which
+    represents all its frames when photos are compared."""
+
+    def __init__(self, stacks: Iterable[Stack] = ()) -> None:
+        self.of: dict[str, Stack] = {k: s for s in stacks for k in s.members}
+
+    def rep(self, key: str) -> str:
+        st = self.of.get(key)
+        return st.cover if st is not None else key
+
+    def same(self, a: str, b: str) -> bool:
+        sa = self.of.get(a)
+        return sa is not None and sa is self.of.get(b)
+
+    def expand(self, keys: Iterable[str]) -> list[str]:
+        out: dict[str, None] = {}
+        for k in keys:
+            st = self.of.get(k)
+            out.update(dict.fromkeys(st.members if st is not None else (k,)))
+        return list(out)
+
+
 def _segment(
     run: Sequence[Item], descriptors: Mapping[str, Descriptor | None], refined: bool,
-    t: Thresholds = DEFAULT_THRESHOLDS,
+    t: Thresholds = DEFAULT_THRESHOLDS, stacks: _StackIndex | None = None,
 ) -> list[list[Item]]:
     """Split a run of photos (one day, capture order, no user groups) into groups."""
+    stacks = stacks or _StackIndex()
     segments: list[list[Item]] = []
     current: list[Item] = []
     for it in run:
@@ -196,12 +220,15 @@ def _segment(
             current = [it]
             continue
         prev, anchor = current[-1], current[0]
+        if stacks.same(prev.base_key, it.base_key) or stacks.same(anchor.base_key, it.base_key):
+            current.append(it)  # never a boundary inside a stack (FR-012)
+            continue
         assert prev.capture_time is not None and it.capture_time is not None
         dt = _seconds(prev.capture_time, it.capture_time)
         joins = dt <= t.burst_gap  # rule 3 (time only)
         if refined:
-            a, b, first = (descriptors.get(prev.base_key), descriptors.get(it.base_key),
-                           descriptors.get(anchor.base_key))
+            a, b, first = (descriptors.get(stacks.rep(prev.base_key)), descriptors.get(stacks.rep(it.base_key)),
+                           descriptors.get(stacks.rep(anchor.base_key)))
             if a is not None and b is not None and first is not None:  # rule 4
                 s = similarity(a, b)
                 joins = (
@@ -226,6 +253,7 @@ def suggest(
     folder: str = "",
     new_id: Callable[[], str] = _new_id,
     thresholds: Thresholds = DEFAULT_THRESHOLDS,
+    stacks: Sequence[Stack] = (),
 ) -> Grouping:
     """Suggest a grouping of ``items``.
 
@@ -233,8 +261,10 @@ def suggest(
     a day is refined (rule 4) only when all its photos outside user groups are analysed,
     otherwise it is grouped by time (rule 3), or keeps ``keep``'s suggestion if that covers all
     of them. ``keep``'s user groups stay as they are (rule 5); suggested groups whose members
-    are unchanged keep their ids (rule 6).
+    are unchanged keep their ids (rule 6). A stack (feature 004) is one unit: no group boundary
+    falls inside it, and its cover stands for it when photos are compared.
     """
+    index = _StackIndex(stacks)
     by_key = {it.base_key: it for it in items}
     ordered = sorted(by_key.values(), key=lambda it: (_time_key(it.capture_time), it.base_key))
     user_groups: list[Group] = []
@@ -271,11 +301,12 @@ def suggest(
         run: list[Item] = []
         for it in day_items:
             if it.base_key in in_user:  # a user group is a hard boundary
-                segments.extend(_segment(run, descriptors, refined, thresholds))
+                segments.extend(_segment(run, descriptors, refined, thresholds, index))
                 run = []
             else:
                 run.append(it)
-        segments.extend(_segment(run, descriptors, refined, thresholds))
+        segments.extend(_segment(run, descriptors, refined, thresholds, index))
+    segments = _unite_stacks(segments, index)
 
     groups: list[Group] = list(user_groups)
     for seg in segments:
@@ -285,6 +316,32 @@ def suggest(
         name = old.name if old is not None else None
         groups.append(Group(gid, folder, name, GroupOrigin.SUGGESTED, keys, _day(seg[0].capture_time)))
     return Grouping(groups, list(by_key.values()))
+
+
+def _unite_stacks(segments: list[list[Item]], index: _StackIndex) -> list[list[Item]]:
+    """Join segments that share a stack (a stack whose frames are not next to each other)."""
+    if not index.of:
+        return segments
+    owner: dict[str, int] = {}
+    merged: list[list[Item] | None] = []
+    for seg in segments:
+        target = next((owner[s.id] for it in seg if (s := index.of.get(it.base_key)) is not None
+                       and s.id in owner), None)
+        if target is None:
+            merged.append(list(seg))
+            target = len(merged) - 1
+        else:
+            existing = merged[target]
+            assert existing is not None
+            existing.extend(seg)
+        for it in seg:
+            st = index.of.get(it.base_key)
+            if st is not None:
+                owner.setdefault(st.id, target)
+    out = [m for m in merged if m]
+    for seg in out:
+        seg.sort(key=lambda it: (_time_key(it.capture_time), it.base_key))
+    return out
 
 
 def _stored_segments(free: Sequence[Item], keep: Grouping) -> list[list[Item]] | None:
@@ -348,11 +405,17 @@ def merge_many(grouping: Grouping, groups: Sequence[Group]) -> tuple[Grouping, G
 
 
 def split(grouping: Grouping, group: Group, at_key: str,
-          new_id: Callable[[], str] = _new_id) -> tuple[Grouping, GroupingChange]:
-    """Two groups: the members before ``at_key`` keep the group, the rest form a new one."""
+          new_id: Callable[[], str] = _new_id, stacks: Sequence[Stack] = ()) -> tuple[Grouping, GroupingChange]:
+    """Two groups: the members before ``at_key`` keep the group, the rest form a new one.
+
+    A split inside a stack moves to the stack's first frame (feature 004: stacks stay whole).
+    """
     if at_key not in group.members:
         raise ValueError(f"{at_key!r} is not in the group")
     i = group.members.index(at_key)
+    index = _StackIndex(stacks)
+    while i > 0 and index.same(group.members[i - 1], group.members[i]):
+        i -= 1
     if i == 0:
         raise ValueError("cannot split a group before its first photo")
     first = _user(group, members=group.members[:i])
@@ -361,9 +424,12 @@ def split(grouping: Grouping, group: Group, at_key: str,
 
 
 def move(grouping: Grouping, keys: Sequence[str], target: Group | None,
-         new_id: Callable[[], str] = _new_id) -> tuple[Grouping, GroupingChange] | None:
-    """Move photos into ``target`` (``None``: into a new group). ``None`` if nothing changes."""
-    keys = [k for k in dict.fromkeys(keys) if grouping.find(k) is not None]
+         new_id: Callable[[], str] = _new_id, stacks: Sequence[Stack] = ()) -> tuple[Grouping, GroupingChange] | None:
+    """Move photos into ``target`` (``None``: into a new group). ``None`` if nothing changes.
+
+    Moving a frame of a stack moves the whole stack (feature 004).
+    """
+    keys = [k for k in _StackIndex(stacks).expand(keys) if grouping.find(k) is not None]
     if target is not None:
         keys = [k for k in keys if k not in target.members]
     if not keys:

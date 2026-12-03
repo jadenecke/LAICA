@@ -9,7 +9,7 @@ the plan shown at that moment. Afterwards the same dialog shows the summary.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
@@ -42,7 +42,7 @@ from laica.core.export import (
     plan_export,
 )
 from laica.core.grouping import Grouping
-from laica.core.models import FolderSession
+from laica.core.models import FolderSession, Stack
 from laica.platform import reveal
 from laica.ui import theme
 from laica.ui.finalize_dialog import human_size
@@ -75,8 +75,10 @@ class ExportDialog(QDialog):
         rename_group: Callable[[str, str], None],
         show_unmarked: Callable[[], None],
         on_exported: Callable[[ExportPlan, ExportResult], None],
+        stacks: Callable[[], Sequence[Stack]] = lambda: (),
     ) -> None:
         super().__init__(parent)
+        self.stacks = stacks  # feature 004: stacks get their own sub-folders
         self.session = session
         self.grouping = grouping
         self.bridge = bridge
@@ -202,7 +204,7 @@ class ExportDialog(QDialog):
     def replan(self) -> None:
         """Plan again (target or names changed); the confirmation tick is cleared."""
         try:
-            self.plan = plan_export(self.session, self.grouping(), self.target)
+            self.plan = plan_export(self.session, self.grouping(), self.target, stacks=self.stacks())
             self.problems = check_target(self.session.folder_path, self.target, self.plan.total_bytes)
         except ExportTargetError as exc:
             self.plan = None
@@ -230,6 +232,11 @@ class ExportDialog(QDialog):
                 node.setFlags(flags)
                 node.setToolTip(0, "\n".join(e.display_name for e in folder.entries))
                 self.tree.addTopLevelItem(node)
+                for sub, n, size in folder.stack_folders:  # feature 004: a sub-folder per stack
+                    child = QTreeWidgetItem([sub, str(n), human_size(size), "stack"])
+                    child.setFlags(child.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    node.addChild(child)
+                node.setExpanded(True)
             if self.tree.topLevelItemCount():
                 self.tree.setCurrentItem(self.tree.topLevelItem(0))
         self._rebuilding = False

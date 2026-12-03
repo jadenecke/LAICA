@@ -11,7 +11,9 @@ It uses the same two phases as finalize:
    the plan first; nothing is ever overwritten; a photo whose files cannot all be moved is moved
    back, so it is never split between source and target; cancelling stops between photos.
 
-The layout and naming rules are in ``specs/003-photo-groups/contracts/export-layout.md``.
+The layout and naming rules are in ``specs/003-photo-groups/contracts/export-layout.md``;
+feature 004 adds a sub-folder per stack with two or more kept frames
+(``specs/004-image-type-recognition/contracts/export-layout.md``).
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import os
 import re
 import shutil
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -28,7 +30,8 @@ from pathlib import Path
 
 from laica.core.finalize import ConfirmationMismatchError
 from laica.core.grouping import Grouping
-from laica.core.models import FileRole, FolderSession, ImageFile, Mark
+from laica.core.imagetypes import stack_name
+from laica.core.models import FileRole, FolderSession, ImageFile, Mark, Stack
 from laica.platform import fs_move
 
 SINGLES = "Singles"
@@ -64,10 +67,16 @@ class ExportEntry:
     group_name: str
     mark: Mark
     rating: int
+    stack_folder: str | None = None  # feature 004: sub-folder of its stack inside the group folder
 
     @property
     def size_bytes(self) -> int:
         return sum(f.size_bytes for f in self.files)
+
+    @property
+    def subpath(self) -> str:
+        """Where the photo goes inside its export folder ("" or the stack's sub-folder)."""
+        return self.stack_folder or ""
 
 
 @dataclass(frozen=True)
@@ -83,6 +92,17 @@ class ExportFolder:
     @property
     def size_bytes(self) -> int:
         return sum(e.size_bytes for e in self.entries)
+
+    @property
+    def stack_folders(self) -> list[tuple[str, int, int]]:
+        """``(sub-folder, photos, bytes)`` of each stack sub-folder, in order (feature 004)."""
+        out: dict[str, list[int]] = {}
+        for e in self.entries:
+            if e.stack_folder:
+                row = out.setdefault(e.stack_folder, [0, 0])
+                row[0] += 1
+                row[1] += e.size_bytes
+        return [(name, n, size) for name, (n, size) in out.items()]
 
 
 @dataclass(frozen=True)
@@ -245,11 +265,33 @@ def _existing_names(folder: Path) -> set[str]:
         return set()
 
 
+def _stack_folder_names(stacks: Sequence[Stack], session: FolderSession, kept: set[str],
+                        stack_names: Mapping[str, str]) -> dict[str, str]:
+    """Item key → its stack's sub-folder: "<Kind> <HH-MM-SS>" of the first frame, for stacks with
+    two or more kept frames (feature 004, clarification Q5)."""
+    items = {it.base_key: it for it in session.items}
+    out: dict[str, str] = {}
+    for st in stacks:
+        keepers = [k for k in st.members if k in kept]
+        if len(keepers) < 2:
+            continue
+        first = items.get(st.members[0])
+        cover = items.get(st.cover)
+        kind = stack_names.get(st.id) or stack_name(st.kind, cover.shot if cover is not None else None)
+        when = first.capture_time.strftime("%H-%M-%S") if first is not None and first.capture_time else ""
+        name = sanitise_folder_name(f"{kind} {when}".strip())
+        out.update(dict.fromkeys(keepers, name))
+    return out
+
+
 def plan_export(session: FolderSession, grouping: Grouping, target: Path,
-                names: Mapping[str, str] | None = None) -> ExportPlan:
+                names: Mapping[str, str] | None = None, *, stacks: Sequence[Stack] = (),
+                stack_names: Mapping[str, str] | None = None) -> ExportPlan:
     """Which kept photo goes where (contracts/export-layout.md). Reads the target, writes nothing.
 
-    ``names`` overrides group names by group id (edited in the overview).
+    ``names`` overrides group names by group id (edited in the overview). ``stacks`` (feature 004)
+    puts each stack with two or more kept frames into a sub-folder of its group's folder;
+    ``stack_names`` overrides the kind part of a stack's sub-folder name by stack id.
     """
     target = Path(target)
     if _inside(target, session.folder_path):
@@ -263,12 +305,16 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
     singles: list[str] = []
     single_ids: list[str] = []
     placed: set[str] = set()
+    stack_of = {k: st.id for st in stacks for k in st.members}
+    sub_of = _stack_folder_names(stacks, session, kept, stack_names or {})
     for g in grouping.groups:
         keys = [k for k in g.members if k in kept]
         placed.update(keys)
         if not keys:
             continue
-        if len(g.members) >= 2:
+        # A group that is one stack (or one photo) is a single (feature 004).
+        units = {stack_of.get(k, k) for k in g.members}
+        if len(units) >= 2:
             buckets.append((names.get(g.id) or grouping.display_name(g), g.id, [g.id], keys))
         else:
             singles.extend(keys)
@@ -281,17 +327,37 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
     def make_folder(name: str, final: str, ids: list[str], keys: list[str], group_name: str) -> None:
         path = target / final
         exists = path.is_dir()
-        taken = _existing_names(path) if exists else set()
+        existing = _existing_names(path) if exists else set()
+        # Stack sub-folders: unique within this folder, never clashing with a file there.
+        subs: dict[str, str] = {}
+        used_subs: set[str] = set()
+        for key in keys:
+            wanted = sub_of.get(key)
+            if wanted is None or wanted in subs:
+                continue
+            final_sub, n = wanted, 1
+            while final_sub.lower() in used_subs or (
+                    final_sub.lower() in existing and not (path / final_sub).is_dir()):
+                n += 1
+                final_sub = f"{wanted} ({n})"
+            used_subs.add(final_sub.lower())
+            subs[wanted] = final_sub
+        taken_by_sub: dict[str, set[str]] = {"": existing}
         entries = []
         for key in keys:
             it = items[key]
+            sub = subs.get(sub_of.get(key, ""), "")
+            if sub not in taken_by_sub:
+                taken_by_sub[sub] = _existing_names(path / sub) if (path / sub).is_dir() else set()
+            taken = taken_by_sub[sub]
             files = _ordered_files(it.files)
             n = 1
             while any(_with_suffix(f.name, n).lower() in taken for f in files):
                 n += 1
             target_names = tuple(_with_suffix(f.name, n) for f in files)
             taken.update(t.lower() for t in target_names)
-            entries.append(ExportEntry(key, it.display_name, files, target_names, group_name, it.mark, it.rating))
+            entries.append(ExportEntry(key, it.display_name, files, target_names, group_name, it.mark, it.rating,
+                                       sub or None))
         folders.append(ExportFolder(final, tuple(ids), tuple(entries), exists, final != name))
 
     for name, _gid, ids, keys in buckets:
@@ -325,7 +391,7 @@ def _unchanged(path: Path, f: ImageFile) -> bool:
 
 def _move_photo(plan: ExportPlan, folder: ExportFolder, entry: ExportEntry) -> PhotoResult:
     """Move all files of one photo, or none of them (moved files go back on any failure)."""
-    dest = plan.target / folder.name
+    dest = plan.target / folder.name / entry.subpath
     sources = [plan.source / f.name for f in entry.files]
     if not all(_unchanged(p, f) for p, f in zip(sources, entry.files, strict=True)):
         return PhotoResult(entry.item_key, PhotoStatus.SKIPPED_CHANGED, folder.name,
@@ -370,6 +436,8 @@ def execute(
     done = 0
     for folder in plan.folders:
         (plan.target / folder.name).mkdir(exist_ok=True)
+        for sub in {e.subpath for e in folder.entries if e.subpath}:
+            (plan.target / folder.name / sub).mkdir(exist_ok=True)
         for entry in folder.entries:
             if cancelled is not None and cancelled():
                 result.cancelled = True

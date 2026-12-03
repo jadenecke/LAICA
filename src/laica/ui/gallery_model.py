@@ -24,8 +24,8 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QImage
 
 from laica.core.grouping import Grouping
-from laica.core.imagetypes import ImageType, classify
-from laica.core.models import Item, Mark, PreviewState, SortOrder, Stack
+from laica.core.imagetypes import ImageType, TypeKind, classify
+from laica.core.models import Item, Mark, PreviewState, SortOrder, Stack, StackKind
 from laica.imaging.thumbnail_cache import ByteLRU
 
 ItemRole = Qt.ItemDataRole.UserRole + 1
@@ -34,6 +34,10 @@ KeyRole = Qt.ItemDataRole.UserRole + 3
 GroupRole = Qt.ItemDataRole.UserRole + 4
 TypeRole = Qt.ItemDataRole.UserRole + 5
 StackRole = Qt.ItemDataRole.UserRole + 6
+
+# Feature 004 type filters (FR-019): what each shows.
+TYPE_FILTERS = {"composites": "Composites / HDR", "brackets": "Brackets", "panoramas": "Panoramas",
+                "plain": "Plain photos"}
 
 
 @dataclass(frozen=True)
@@ -265,6 +269,23 @@ class GalleryModel(QAbstractListModel):
         it = self.item(key)
         return classify(it.shot if it is not None else None, self.stack_of(key))
 
+    def type_group(self, key: str) -> str:
+        """Which type filter shows the photo: composites, brackets, panoramas, plain (or
+        "mixed" for a stack the user made of different kinds)."""
+        st = self.stack_of(key)
+        if st is not None:
+            if st.kind is StackKind.PANORAMA:
+                return "panoramas"
+            if st.kind is StackKind.COMPOSITE:
+                return "composites"
+            return "mixed" if st.kind is StackKind.MIXED else "brackets"
+        t = self.type_of(key)
+        if t.kind is TypeKind.PLAIN:
+            return "plain"
+        if t.subtype == "PANORAMA":
+            return "panoramas"
+        return "composites" if t.kind is TypeKind.COMPOSITE else "brackets"
+
     def row_of(self, key: str) -> int | None:
         return self._rows.get(key)
 
@@ -325,11 +346,16 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         self.min_rating = 0
         self.unrated_only = False
         self.collapse_stacks = True  # feature 004: a closed stack shows only its cover
+        self.type_filter: str | None = None  # feature 004: a key of TYPE_FILTERS
         self.setDynamicSortFilter(False)
 
     @property
     def active(self) -> bool:
-        return self.mark_filter is not None or self.min_rating > 0 or self.unrated_only
+        return (self.mark_filter is not None or self.min_rating > 0 or self.unrated_only
+                or self.type_filter is not None)
+
+    def set_type_filter(self, name: str | None) -> None:
+        self._refilter(lambda: setattr(self, "type_filter", name))
 
     def _refilter(self, apply: Callable[[], None]) -> None:
         if hasattr(self, "beginFilterChange"):  # Qt ≥ 6.10
@@ -367,6 +393,7 @@ class GalleryFilterProxy(QSortFilterProxyModel):
             self.mark_filter = None
             self.min_rating = 0
             self.unrated_only = False
+            self.type_filter = None
 
         self._refilter(apply)
 
@@ -382,6 +409,8 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         assert isinstance(model, GalleryModel)
         it = model.item_at(source_row)
         if self.collapse_stacks and model.is_hidden_frame(it.base_key):
+            return False
+        if self.type_filter is not None and model.type_group(it.base_key) != self.type_filter:
             return False
         return self.accepts(it)
 

@@ -6,7 +6,8 @@ grouping edits share one history, so Mod+Z undoes the user's last action whateve
 history is limited to the current session and capped at ``HISTORY_CAP`` entries.
 
 Groups are owned by the UI (``laica.core.grouping.Grouping``); the history writes them to the
-store and reports each applied state through ``on_grouping_change``.
+store and reports each applied state through ``on_grouping_change``. Stack edits (feature 004)
+work the same way through ``on_stack_change``.
 """
 
 from __future__ import annotations
@@ -23,12 +24,14 @@ from laica.core.models import (
     GroupingChange,
     Mark,
     RestoreDecision,
+    Stack,
+    StackChange,
     validate_mark,
     validate_rating,
 )
 from laica.core.session_store import SessionStore
 
-Change = DecisionChange | GroupingChange
+Change = DecisionChange | GroupingChange | StackChange
 
 
 def mark_change(session: FolderSession, keys: Sequence[str], mark: Mark) -> DecisionChange:
@@ -73,6 +76,23 @@ class DecisionHistory:
         self.write_groups: Callable[[Sequence[Group], tuple[str, ...]], object] = (
             lambda groups, removed: store.save_groups(session.folder_path, groups, removed)
         )
+        # Feature 004: (change, stacks written by this step, ids of stacks removed by it)
+        self.on_stack_change: Callable[[StackChange, tuple[Stack, ...], tuple[str, ...]], None] = (
+            lambda _c, _s, _r: None
+        )
+        # Writes stack edits: (stacks, removed ids, member sets to dismiss, member sets to forget).
+        self.write_stacks: Callable[
+            [Sequence[Stack], tuple[str, ...], Sequence[Sequence[str]], Sequence[Sequence[str]]], object
+        ] = self._store_stacks
+
+    def _store_stacks(self, stacks: Sequence[Stack], removed: tuple[str, ...],
+                      dismiss: Sequence[Sequence[str]], undismiss: Sequence[Sequence[str]]) -> None:
+        folder = self.session.folder_path
+        self.store.save_stacks(folder, stacks, removed)
+        if dismiss:
+            self.store.dismiss_stacks(folder, dismiss)
+        if undismiss:
+            self.store.undismiss_stacks(folder, undismiss)
 
     @property
     def can_undo(self) -> bool:
@@ -115,6 +135,14 @@ class DecisionHistory:
         self.write_groups(new, removed)
         self.on_grouping_change(change, tuple(new), removed)
 
+    def _write_stacks(self, change: StackChange, undo: bool) -> None:
+        old, new = (change.after, change.before) if undo else (change.before, change.after)
+        keep = {s.id for s in new}
+        removed = tuple(s.id for s in old if s.id not in keep)
+        dismiss, undismiss = ((), change.dismissed) if undo else (change.dismissed, ())
+        self.write_stacks(new, removed, dismiss, undismiss)
+        self.on_stack_change(change, tuple(new), removed)
+
     def _after_values(self, change: DecisionChange) -> Mapping[str, object]:
         if change.kind is DecisionKind.RESTORE:
             assert isinstance(change.after, Mapping)
@@ -129,6 +157,9 @@ class DecisionHistory:
         if isinstance(change, GroupingChange):
             self._write_groups(change, change.before, change.after)
             return
+        if isinstance(change, StackChange):
+            self._write_stacks(change, undo=False)
+            return
         self._write(change.kind, self._after_values(change))
         if change.kind is DecisionKind.RESTORE:
             self._set_restore_decision(RestoreDecision.RESTORED, self.session.restored_from)
@@ -136,6 +167,9 @@ class DecisionHistory:
     def _undo_one(self, change: Change) -> None:
         if isinstance(change, GroupingChange):
             self._write_groups(change, change.after, change.before)
+            return
+        if isinstance(change, StackChange):
+            self._write_stacks(change, undo=True)
             return
         self._write(change.kind, change.before)
         if change.kind is DecisionKind.RESTORE:
@@ -154,6 +188,11 @@ class DecisionHistory:
     def apply_grouping(self, change: GroupingChange) -> None:
         """Write a grouping edit to the store, report it and make it undoable."""
         self._write_groups(change, change.before, change.after)
+        self._push(change)
+
+    def apply_stacks(self, change: StackChange) -> None:
+        """Write a stack edit to the store, report it and make it undoable (feature 004)."""
+        self._write_stacks(change, undo=False)
         self._push(change)
 
     def record(self, change: DecisionChange) -> None:

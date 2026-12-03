@@ -46,6 +46,27 @@ HINTS: dict[str, list[tuple[tuple[str, ...], str]]] = {
         (("compare.open",), "Compare the group"),
         (("loupe.leave",), "Back"),
     ],
+    # Feature 004: on a closed stack, inside an opened stack, on a suggested stack.
+    "stack_closed": [
+        (("stack.toggle",), "Open the stack"),
+        (("cull.keep", "cull.reject"), "Keep / reject all its frames"),
+        (("stack.dissolve",), "Dissolve the stack"),
+        (("loupe.toggle",), "Large view"),
+        (("help.shortcuts",), "All shortcuts"),
+    ],
+    "stack_suggested": [
+        (("stack.confirm",), "Confirm the suggested stack"),
+        (("stack.dissolve",), "Not a stack: dissolve"),
+        (("stack.toggle",), "Open the stack"),
+        (("cull.keep", "cull.reject"), "Keep / reject all its frames"),
+    ],
+    "stack_open": [
+        (("cull.keep", "cull.reject"), "Keep / reject this frame"),
+        (("stack.cover",), "Make this frame the cover"),
+        (("stack.take_out",), "Take out of the stack"),
+        (("compare.open",), "Compare the frames 2×2"),
+        (("stack.toggle",), "Close the stack"),
+    ],
     "compare": [
         (("compare.focus_left", "compare.focus_right"), "Move between photos"),
         (("compare.remove",), "Reject the focused photo"),
@@ -92,7 +113,8 @@ class KeyHints(QLabel):
         return [(k, text) for ids, text in HINTS.get(situation, []) if (k := self.keys(ids))]
 
     def show_for(self, situation: str) -> None:
-        """Show the hints for ``situation`` ("gallery", "groups", "loupe", "compare", "")."""
+        """Show the hints for ``situation`` ("gallery", "groups", "loupe", "compare", "stack_closed",
+        "stack_suggested", "stack_open", "")."""
         self.situation = situation
         rows = self.rows(situation)
         if not rows:

@@ -210,6 +210,7 @@ class ActionRegistry(QObject):
     def __init__(self, context_provider: Callable[[], list[str]] | None = None) -> None:
         super().__init__()
         self._actions: dict[str, Action] = {}
+        self.last_chord: Chord | None = None  # the key whose dispatch is running (None otherwise)
         self._bindings: dict[tuple[str, Chord], str] = {}
         self.context_provider: Callable[[], list[str]] = context_provider or (lambda: [G])
         self.global_actions: set[str] = set()  # e.g. the "?" overlay, active in every context
@@ -363,7 +364,11 @@ class ActionRegistry(QObject):
             if not action.enabled():
                 continue
             assert action.callback is not None
-            action.callback()
+            self.last_chord = ch
+            try:
+                action.callback()
+            finally:
+                self.last_chord = None
             return True
         for aid in self.global_actions:
             action = self._actions[aid]

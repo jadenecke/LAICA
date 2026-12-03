@@ -162,6 +162,49 @@ def descriptor_batch_task(
     return out
 
 
+def panorama_pair_task(
+    pairs: list[tuple[Item, Item]], folder: Path, cache_dir: str
+) -> list[tuple[str, str, str, str, float, float, float]]:
+    """Shift between neighbouring photos (feature 004, research T6) from the cached thumbnails.
+
+    Returns ``(a, b, signature a, signature b, dx, dy, peak)`` per pair; a pair that cannot be
+    read gets peak 0 (uncertain). Never raises for a single pair.
+    """
+    from laica.core.panorama import measure_shift, to_grey
+
+    cache = _cache(cache_dir)
+    greys: dict[str, Any] = {}
+
+    def grey(it: Item) -> Any:
+        if it.base_key not in greys:
+            src = it.preview_source
+            key = cache_key(folder / src.name, src.size_bytes, src.mtime_ns)
+            img = cache.get(key)
+            if img is None:
+                res = load_preview(it, folder, THUMB_EDGE)
+                if isinstance(res, PreviewFailure):
+                    greys[it.base_key] = None
+                    return None
+                img = res.image
+                cache.put(key, img)
+            greys[it.base_key] = to_grey(img)  # thumbnails are upright
+        return greys[it.base_key]
+
+    out: list[tuple[str, str, str, str, float, float, float]] = []
+    for a, b in pairs:
+        try:
+            ga, gb = grey(a), grey(b)
+            if ga is None or gb is None:
+                out.append((a.base_key, b.base_key, a.signature, b.signature, 0.0, 0.0, 0.0))
+                continue
+            sh = measure_shift(ga, gb)
+            out.append((a.base_key, b.base_key, a.signature, b.signature, sh.dx, sh.dy, sh.peak))
+        except Exception:  # noqa: BLE001 - one bad pair must not fail the batch
+            log.debug("panorama pair failed for %s / %s", a.base_key, b.base_key, exc_info=True)
+            out.append((a.base_key, b.base_key, a.signature, b.signature, 0.0, 0.0, 0.0))
+    return out
+
+
 def _init_worker() -> None:
     # Background work: the GUI process must win any contention for CPU time.
     if hasattr(os, "nice"):

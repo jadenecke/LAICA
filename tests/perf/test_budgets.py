@@ -282,6 +282,97 @@ def test_003_p9_group_edits_and_comparison(qtbot, perf_window: MainWindow, big_f
     assert all(_p95(v) <= 100 for v in samples.values()), {k: round(_p95(v)) for k, v in samples.items()}
 
 
+# -- feature 004 (specs/004-image-type-recognition/plan.md, P10) ------------------------------
+
+
+def test_004_p10_maker_notes_and_recognition(tmp_path: Path) -> None:
+    """004-P10: maker-note parsing ≤ 1 ms per file; camera stacks for 1,000 photos ≤ 1 s;
+    panorama shifts for 1,000 neighbour pairs ≤ 30 s (CPU)."""
+    from datetime import datetime, timedelta
+
+    import numpy as np
+
+    from laica.core.makernotes import shot_info, tags_from_jpeg
+    from laica.core.models import BracketKind, Drive, PanoPair, ShotInfo
+    from laica.core.panorama import measure_shift
+    from laica.core.stacks import Frame, recognise
+    from tests.helpers.makernotes import exposure, fuji, make_jpeg
+
+    data = make_jpeg(tmp_path / "a.jpg", exif=exposure(), maker="fujifilm",
+                     maker_tags=fuji(auto_bracketing=1, sequence=2, drive=0, film_mode=0x200)).read_bytes()
+    t0 = time.perf_counter()
+    for _ in range(500):
+        shot_info(tags_from_jpeg(data[:256 * 1024]))
+    parse_ms = (time.perf_counter() - t0) * 1000 / 500
+
+    t_start = datetime(2026, 11, 30, 9, 0, 0)
+    frames = []
+    for i in range(1000):
+        bracket = (i // 5) % 2 == 0
+        shot = ShotInfo(make="FUJIFILM", model="X-T5", serial="1", exposure_time=1 / 125, f_number=1.8,
+                        iso=[2500, 5000, 1250, 2500, 5000][i % 5] if bracket else 2500, focal_length=30.0,
+                        drive=Drive.BRACKET if bracket else Drive.CONTINUOUS,
+                        bracket_kind=BracketKind.UNKNOWN if bracket else BracketKind.NONE, sequence=i % 5 + 1)
+        frames.append(Frame(f"k{i:04d}", t_start + timedelta(seconds=i * 0.3), f"K{i:04d}", shot))
+    pairs = {(a.key, b.key): PanoPair(a.key, b.key, "", "", 0.0, 0.0, 0.5)
+             for a, b in zip(frames, frames[1:], strict=False)}
+    t0 = time.perf_counter()
+    stacks = recognise(frames, folder="/p", pano_pairs=pairs)
+    recog = time.perf_counter() - t0
+    assert len(stacks) == 100
+
+    rng = np.random.default_rng(1)
+    a = rng.random((170, 256), dtype=np.float32)
+    t0 = time.perf_counter()
+    for i in range(1000):
+        measure_shift(a, np.roll(a, i % 40, axis=1))
+    shifts = time.perf_counter() - t0
+    RESULTS["004-P10 maker notes per file"] = f"{parse_ms:.2f} ms"
+    RESULTS["004-P10 stacks, 1,000 photos"] = f"{recog * 1000:.0f} ms"
+    RESULTS["004-P10 1,000 panorama shifts"] = f"{shifts:.1f} s"
+    assert parse_ms <= 1.0
+    assert recog <= 1.0
+    assert shifts <= 30
+
+
+def test_004_p10_stack_actions(qtbot, perf_window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    """004-P10: opening / closing a stack and a decision on a closed stack ≤ 100 ms (p95)."""
+    from datetime import datetime, timedelta
+
+    from tests.helpers.makernotes import SHORT, fuji, fuji_series
+
+    t_start = datetime(2026, 11, 30, 9, 0, 0)
+    shots = []
+    for b in range(60):
+        for i, iso in enumerate((2500, 5000, 1250, 3200, 1600)):
+            shots.append((f"DSCF{b * 5 + i:04d}", t_start + timedelta(seconds=10 * b + 0.2 * i),
+                          fuji(auto_bracketing=1, sequence=i + 1, drive=0), {0x8827: (SHORT, (iso,))}))
+    folder = fuji_series(tmp_path / "brackets", shots)
+    w = perf_window
+    w.open_folder(folder)
+    _wait_until(lambda: w.metadata_settled, timeout=120)
+    _wait_until(lambda: len(w.stacks) == 60, timeout=30)
+    w.gallery.list.setFocus()
+    lst = w.gallery.list
+    samples: dict[str, list[float]] = {"open": [], "close": [], "decide": []}
+
+    def timed(name: str, key: Qt.Key) -> None:
+        t0 = time.perf_counter()
+        send_key(qtbot, w, key)
+        lst.viewport().repaint()
+        samples[name].append((time.perf_counter() - t0) * 1000)
+
+    for i in range(20):
+        lst.select_row(i * 2)
+        timed("open", Qt.Key.Key_E)
+        timed("close", Qt.Key.Key_E)
+        lst.select_row(i * 2)
+        timed("decide", Qt.Key.Key_X)
+    for name, values in samples.items():
+        RESULTS[f"004-P10 stack {name} p95"] = f"{_p95(values):.0f} ms"
+    assert all(_p95(v) <= 100 for v in samples.values()), {k: round(_p95(v)) for k, v in samples.items()}
+
+
 def test_zz_report() -> None:
     """Print the measured values (run last)."""
     for name, value in RESULTS.items():

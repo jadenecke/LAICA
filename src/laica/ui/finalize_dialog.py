@@ -58,8 +58,10 @@ class FinalizeDialog(QDialog):
         trash_factory: Callable[[], object],
         thumbnail: Callable[[str], QImage | None],
         bridge: GuiBridge,
+        stack_label: Callable[[str], str | None] = lambda _key: None,
     ) -> None:
         super().__init__(parent)
+        self.stack_label = stack_label  # feature 004: "Exposure bracket · frame 2 of 5" per photo
         self.session = session
         self.history = history
         self.trash_factory = trash_factory
@@ -137,6 +139,7 @@ class FinalizeDialog(QDialog):
     # -- tree ----------------------------------------------------------------------------
 
     def _rejected_items(self) -> list[Item]:
+        """Rejected photos in gallery order; frames of a stack stay together (feature 004)."""
         return [it for it in self.session.items if it.mark is Mark.REJECT]
 
     def rebuild(self) -> None:
@@ -148,7 +151,8 @@ class FinalizeDialog(QDialog):
         self.tree.clear()
         restore_item: QTreeWidgetItem | None = None
         for it in self._rejected_items():
-            top = QTreeWidgetItem([it.display_name, ""])
+            label = self.stack_label(it.base_key)
+            top = QTreeWidgetItem([f"{it.display_name}  ·  {label}" if label else it.display_name, ""])
             top.setData(0, KeyRole, it.base_key)
             top.setFlags(top.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             img = self.thumbnail(it.base_key)

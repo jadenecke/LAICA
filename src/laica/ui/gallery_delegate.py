@@ -15,7 +15,15 @@ from laica.core.imagetypes import ImageType
 from laica.core.models import Item, Mark, PairType, PreviewState
 from laica.imaging.thumbnail_cache import ByteLRU
 from laica.ui import theme
-from laica.ui.gallery_model import GroupInfo, GroupRole, ItemRole, ThumbRole, TypeRole
+from laica.ui.gallery_model import (
+    GroupInfo,
+    GroupRole,
+    ItemRole,
+    StackInfo,
+    StackRole,
+    ThumbRole,
+    TypeRole,
+)
 
 CELL_PAD = 6
 CAPTION_MIN_SIZE = 160
@@ -50,6 +58,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self.box_ratio = 1.0  # thumbnail box height / width: < 1 for shoots of landscape photos
         self.show_type_badges = True  # feature 004 (preference view.type_badges)
         self.type_badge_rects: dict[str, QRectF] = {}  # where each type badge was drawn (tests)
+        self.stack_tiles: dict[str, str] = {}  # feature 004: key → "closed" / "open" as last painted
 
     # -- geometry ------------------------------------------------------------------------
 
@@ -142,6 +151,9 @@ class GalleryDelegate(QStyledItemDelegate):
                 pm.height(),
             )
             dim = self.dim_for(it)
+            stack = index.data(StackRole)
+            if isinstance(stack, StackInfo) and stack.is_cover and not stack.open:
+                self._paint_stack_cards(painter, image_rect, dim)
             if dim < 1.0:
                 painter.setOpacity(dim)
             painter.drawPixmap(image_rect, pm)
@@ -153,6 +165,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self.image_lefts[it.base_key] = image_rect.left() - option.rect.left()  # type: ignore[attr-defined]
         self._paint_pair_badge(painter, image_rect, it)
         self.paint_type_badge(painter, image_rect, it.base_key, index.data(TypeRole))
+        self.paint_stack(painter, option, image_rect, it.base_key, index.data(StackRole))
         self.paint_mark(painter, image_rect, it)
         self.paint_rating(painter, image_rect, it)
         if it.missing:
@@ -431,6 +444,49 @@ class GalleryDelegate(QStyledItemDelegate):
         fg = theme.TYPE_BADGE if t.from_camera else theme.TYPE_SUGGESTED
         self.type_badge_rects[key] = self._paint_pill(
             painter, image_rect.right() - 4 - w, image_rect.top() + 4 + h, t.label, fg, QColor(0, 0, 0, 165))
+
+    # -- stacks (feature 004) ----------------------------------------------------------------
+
+    @staticmethod
+    def _paint_stack_cards(painter: QPainter, image_rect: QRect, dim: float) -> None:
+        """Two cards peeking out behind a closed stack's cover."""
+        painter.save()
+        painter.setOpacity(min(1.0, dim + 0.2))
+        painter.setPen(QPen(QColor(0, 0, 0, 140), 1))
+        for i, shade in ((2, "#4a4f57"), (1, "#5d636c")):
+            r = QRectF(image_rect).translated(3 * i, -3 * i)
+            painter.setBrush(QColor(shade))
+            painter.drawRoundedRect(r, 2, 2)
+        painter.restore()
+
+    def paint_stack(self, painter: QPainter, option: QStyleOptionViewItem, image_rect: QRect, key: str,
+                    info: object) -> None:
+        """Frame count and decisions on a closed stack; a joining bar under an open stack's frames."""
+        self.stack_tiles.pop(key, None)
+        if not isinstance(info, StackInfo):
+            return
+        if info.open:
+            self.stack_tiles[key] = "open"
+            grid = self.grid_rect(option)
+            bar = QRect(grid.left() + (2 if info.position == 0 else 0), image_rect.bottom() + 4,
+                        grid.width() - (2 if info.position == 0 else 0) - (2 if info.position == info.size - 1 else 0),
+                        3)
+            painter.fillRect(bar, QColor(theme.ACCENT))
+            return
+        if not info.is_cover:
+            return
+        self.stack_tiles[key] = "closed"
+        painter.save()
+        painter.setFont(self._badge_font(painter))
+        h = painter.fontMetrics().height() + 2
+        painter.restore()
+        y = image_rect.bottom() - 3 - h - 3
+        r = self._paint_pill(painter, image_rect.left() + 4, y, f"▤ {info.size}", "#ffffff", QColor(0, 0, 0, 170))
+        x = r.right() + 3
+        if info.kept:
+            x = self._paint_pill(painter, x, y, f"✓{info.kept}", theme.KEEP, QColor(0, 0, 0, 170)).right() + 3
+        if info.rejected:
+            self._paint_pill(painter, x, y, f"✕{info.rejected}", theme.REJECT, QColor(0, 0, 0, 170))
 
     def paint_mark(self, painter: QPainter, image_rect: QRect, it: Item) -> None:
         """Keep / reject marker in the top-left corner (data-model.md Item.mark)."""

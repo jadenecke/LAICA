@@ -7,8 +7,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 LAICA is a local, AI/algorithm-assisted photo culling desktop app (Python 3.12, PySide6). The
 governing rules are in `.specify/memory/constitution.md`; feature designs live in `specs/`
 (Spec Kit). Features 001 (core culling gallery), 002 (help menu, gesture zoom, quality-of-life actions;
-`specs/002-help-zoom-qol/`) and 003 (photo groups, comparison grid, grouped export;
-`specs/003-photo-groups/`) are implemented.
+`specs/002-help-zoom-qol/`), 003 (photo groups, comparison grid, grouped export;
+`specs/003-photo-groups/`) and 004 (image types and stacks: HDR, composites, brackets, panoramas;
+`specs/004-image-type-recognition/`) are implemented.
 
 ## Environment and commands
 
@@ -49,6 +50,19 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   schema v2 adds `photo_group`, `group_member`, `item_descriptor`, `export_log`. Grouping edits and
   decisions share one undo history; group writes go through `MainWindow._persist_queue` (ordered,
   off the GUI thread).
+- Feature 004: `core/makernotes.py` (own EXIF / maker-note reader → `ShotInfo`, read in the
+  metadata pass; the single place for maker knowledge, `contracts/type-markings.md`),
+  `core/imagetypes.py` (`classify`, badge labels, stack names), `core/stacks.py` (`recognise`:
+  camera brackets, a multiple exposure with its sources, suggested panoramas and unmarked
+  brackets; edits returning `StackChange`), `core/panorama.py` (phase-correlation shift). The
+  panorama shifts come from `decode_pool.panorama_pair_task` after the descriptors. Catalog
+  schema v3 adds `item_shot`, `stack`, `stack_member`, `stack_dismissed`, `pano_pair`. A closed
+  stack is one tile: `GalleryFilterProxy` hides its other frames (`GalleryModel.is_hidden_frame`);
+  decisions on it are expanded to all frames (`MainWindow.expand_closed_stacks`). Grouping treats
+  a stack as a unit (`suggest(..., stacks=)`). Stack edits share the undo history.
+  `testdata/` (not committed) holds the user's Fujifilm samples; `testdata/mixed` is the
+  reference set (`tests/helpers/sample_reference.py`, opt-in tests marked `samples`,
+  `python -m tests.tools.stack_report testdata/mixed --expect mixed`).
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.

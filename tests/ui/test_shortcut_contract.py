@@ -94,6 +94,16 @@ CONTRACT = [
     (G, "Mod+E", "file.export"), (L, "Mod+E", "file.export"),
     (E, "Mod+Enter", "export.move"), (E, "Enter", "export.move"), (E, "Escape", "export.cancel"),
     (E, "F2", "export.rename"), (E, "Mod+U", "export.show_unmarked"), (E, "Mod+Slash", "help.reference"),
+    # Feature 004 (specs/004-image-type-recognition/contracts/keyboard-shortcuts.md)
+    (G, "E", "stack.toggle"),
+    (G, "Shift+E", "stack.cover"), (L, "Shift+E", "stack.cover"),
+    (G, "T", "stack.make"), (G, "Shift+O", "stack.take_out"),
+    (G, "Shift+K", "stack.confirm"), (L, "Shift+K", "stack.confirm"),
+    (G, "Shift+U", "stack.dissolve"), (L, "Shift+U", "stack.dissolve"),
+    (G, "Alt+Shift+Down", "stack.next"), (L, "Alt+Shift+Down", "stack.next"),
+    (G, "Alt+Shift+Up", "stack.prev"), (L, "Alt+Shift+Up", "stack.prev"),
+    *[(ctx, f"Mod+{n}", f"filter.{name}") for ctx in (G, L)
+      for n, name in ((5, "composites"), (6, "brackets"), (7, "panoramas"), (8, "plain"))],
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

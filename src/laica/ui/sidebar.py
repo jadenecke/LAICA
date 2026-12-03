@@ -29,7 +29,8 @@ from laica.ui import theme
 
 WIDTH = 272
 # Filter chips (feature 003, research G14): label → what it filters.
-FILTER_CHIPS = ("Kept", "Rejected", "Unmarked", "Unrated", "Clear", "★1", "★2", "★3", "★4", "★5")
+FILTER_CHIPS = ("Kept", "Rejected", "Unmarked", "Unrated", "Clear", "★1", "★2", "★3", "★4", "★5",
+                "HDR", "Brackets", "Panoramas", "Plain")  # feature 004: type chips
 PHOTO_LABELS = (
     "File", "Captured", "Camera", "Lens", "Focal length", "Aperture", "Shutter", "ISO", "Exposure",
     "Position", "Mark", "Rating",
@@ -157,7 +158,7 @@ class Sidebar(QScrollArea):
         fl.addSpacing(6)
         fl.addWidget(_heading("Filter"))
         self.filter_chips: dict[str, QPushButton] = {}
-        for names in (FILTER_CHIPS[:3], FILTER_CHIPS[5:], FILTER_CHIPS[3:5]):
+        for names in (FILTER_CHIPS[:3], FILTER_CHIPS[5:10], FILTER_CHIPS[10:], FILTER_CHIPS[3:5]):
             row = QHBoxLayout()
             row.setSpacing(4)
             for name in names:

@@ -21,7 +21,7 @@ metadata pass, cached while the item's files are unchanged.
 | `focus_distance` | `float \| None` | metres, or a maker's focus position (relative); `None` if not recorded |
 | `drive` | `SINGLE \| CONTINUOUS \| BRACKET \| UNKNOWN` | From the maker's drive / release / burst mode |
 | `sequence` | `int \| None` | Position in the camera's burst / bracket (1-based) |
-| `bracket_kind` | `AE \| ISO \| WB \| FILM \| DR \| FLASH \| APERTURE \| FOCUS \| NONE \| UNKNOWN` | From the maker's bracket mode; `UNKNOWN` = flag only |
+| `bracket_kind` | `AE \| ISO \| WB \| FILM \| DR \| FLASH \| APERTURE \| FOCUS \| PANORAMA \| PIXEL_SHIFT \| NONE \| UNKNOWN` | From the maker's bracket mode; `UNKNOWN` = flag only (the stack decides the kind from what changes); `PANORAMA` / `PIXEL_SHIFT` = sequences the camera marks as such (Canon stitch assist, OM panorama, Fujifilm pixel shift) |
 | `bracket_value` | `float \| None` | Step or this frame's offset where recorded |
 | `composite` | `NONE \| HDR \| MULTI \| PIXEL_SHIFT \| FOCUS_STACK \| LOW_LIGHT \| PANORAMA \| GENERAL` | In-camera result marking |
 | `composite_frames` | `int \| None` | Frames used (Fujifilm 0x1151, EXIF 0xA461, Panasonic MergedImages, …) |
@@ -46,9 +46,9 @@ metadata pass, cached while the item's files are unchanged.
 
 | Field | Type | Rule |
 |-------|------|------|
-| `id` | `str` (UUID4 hex) | Stable while the member set is unchanged |
+| `id` | `str` (32 hex) | Recognised stacks: a hash of folder and member set (stable while it is unchanged); user stacks: UUID4 |
 | `folder` | `str` | Folder key |
-| `kind` | `EXPOSURE_BRACKET \| ISO_BRACKET \| WB_BRACKET \| FILM_BRACKET \| DR_BRACKET \| FLASH_BRACKET \| APERTURE_BRACKET \| FOCUS_BRACKET \| PANORAMA \| COMPOSITE \| MIXED` | `MIXED` for user-made stacks of mixed kinds |
+| `kind` | `EXPOSURE_BRACKET \| ISO_BRACKET \| WB_BRACKET \| FILM_BRACKET \| DR_BRACKET \| FLASH_BRACKET \| APERTURE_BRACKET \| FOCUS_BRACKET \| PIXEL_SHIFT \| PANORAMA \| COMPOSITE \| MIXED` | `MIXED` for user-made stacks of mixed kinds |
 | `members` | `tuple[str, ...]` | Item keys in shooting order; ≥ 2; an item is in at most one stack |
 | `cover` | `str` | A member; default by kind (result / 0 EV frame / middle frame); user-changeable (clarification) |
 | `origin` | `CAMERA \| SUGGESTED \| CONFIRMED \| USER` | Recognition re-forms only CAMERA / SUGGESTED stacks; CONFIRMED / USER are kept (FR-011) |

@@ -82,9 +82,23 @@ and the grid closes the gap, zooming one photo zooms them all, {key:compare.fini
 photos that are left. The panel in the bottom-left corner shows the keys for where you are;
 {key:view.key_hints} hides it.</p>
 
-<h3>7. Finish</h3>
+<h3>7. HDRs, brackets and panoramas</h3>
+<p>A small badge marks what the camera recorded: an in-camera HDR, a multiple exposure, a
+panorama, or a frame of a bracket (exposure, ISO, film simulation, white balance, dynamic range,
+focus). Frames that belong together form a <i>stack</i>, shown as one tile with its frame count;
+a decision on the tile applies to all its frames. {key:stack.toggle} opens a stack to judge its
+frames one by one ({key:loupe.toggle} on a stack's tile does the same) and closes it again;
+{key:stack.cover} makes the selected frame the tile's photo, {key:stack.take_out} takes frames
+out. LAICA also suggests hand-held panoramas and brackets the camera did not mark (yellow badge):
+{key:stack.confirm} confirms a suggestion, {key:stack.dissolve} dissolves a stack, and
+{key:stack.make} stacks the selected photos yourself. {key:stack.next} / {key:stack.prev} jump
+between stacks; {key:filter.composites}, {key:filter.brackets}, {key:filter.panoramas} and
+{key:filter.plain} show one kind of photo. Bursts stay single photos.</p>
+
+<h3>8. Finish</h3>
 <p>{key:file.export} moves the kept photos into one folder per group (singles together in
-“Singles”) after an overview; rejected and unmarked photos stay. {key:filter.mark_unmarked} and
+“Singles”, each stack in its own folder inside its group) after an overview; rejected and
+unmarked photos stay. {key:filter.mark_unmarked} and
 {key:filter.unrated} show what is still undecided. {key:cull.finalize} opens the overview of the
 rejected files that will go to the trash. You can take photos or single files out of it before
 confirming.</p>
