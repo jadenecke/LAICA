@@ -98,6 +98,15 @@ class LoupeView(QWidget):
             lambda _key: [])
         self.face_rects: dict[int, QRectF] = {}
         self._press_at: QPointF | None = None
+        # Feature 006: the suggestion line, "Show why" and the sharpness mask (set by the window)
+        self.suggestion_for: Callable[[str], tuple[tuple[str, ...], bool] | None] = lambda _key: None
+        self.details_for: Callable[[str], tuple[list[str], list[tuple[float, float, float, float]],
+                                                 tuple[float, float, float, float] | None]] = (
+            lambda _key: ([], [], None))
+        self.show_details = False
+        self.show_mask = False
+        self.mask_for: Callable[[str], QImage | None] = lambda _key: None
+        self.mask_note: Callable[[str], str | None] = lambda _key: None
 
     # -- content -------------------------------------------------------------------------
 
@@ -107,6 +116,8 @@ class LoupeView(QWidget):
 
     def show_item(self, item: Item, image: QImage | None, quality: int) -> None:
         """Switch to ``item``, keeping zoom and centre (FR-010b)."""
+        if self.item is None or self.item.base_key != item.base_key:
+            self.show_details = False
         self.item = item
         self.image = image
         self.quality = quality if image is not None else 0
@@ -346,8 +357,53 @@ class LoupeView(QWidget):
         else:
             self._note(p, QPointF(self.width() / 2, self.height() / 2),
                        self.message or "Loading…", theme.TEXT_DIM, center=True)
+        self._paint_mask(p, rect)
         self._paint_faces(p, rect)
+        self._paint_details(p, rect)
         self._paint_overlays(p, rect)
+
+    def _paint_mask(self, p: QPainter, rect: QRectF) -> None:
+        """Feature 006 (US6): the sharpness mask, drawn into the same rectangle as the photo, so
+        it stays aligned at every zoom and position."""
+        if not self.show_mask or self.item is None:
+            return
+        mask = self.mask_for(self.item.base_key)
+        if mask is None or mask.isNull():
+            return
+        visible = rect.intersected(QRectF(self.rect()))
+        if visible.width() <= 0 or visible.height() <= 0:
+            return
+        sx, sy = mask.width() / rect.width(), mask.height() / rect.height()
+        src = QRectF((visible.x() - rect.x()) * sx, (visible.y() - rect.y()) * sy,
+                     visible.width() * sx, visible.height() * sy)
+        p.drawImage(visible, mask, src)
+
+    def _paint_details(self, p: QPainter, rect: QRectF) -> None:
+        """Feature 006 (US3): the checked faces and the sharpest area of a suggested photo."""
+        if not self.show_details or self.item is None:
+            return
+        texts, faces, sharpest = self.details_for(self.item.base_key)
+
+        def box(b: tuple[float, float, float, float]) -> QRectF:
+            x, y, w, h = b
+            return QRectF(rect.x() + x * rect.width(), rect.y() + y * rect.height(), w * rect.width(),
+                          h * rect.height())
+
+        p.save()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(theme.SUGGEST), 2, Qt.PenStyle.DashLine))
+        for b in faces:
+            p.drawRoundedRect(box(b), 4, 4)
+        if sharpest is not None:
+            p.setPen(QPen(QColor(theme.KEEP), 2, Qt.PenStyle.DashLine))
+            p.drawRect(box(sharpest))
+        p.restore()
+        y = 60.0
+        for text in texts or ["No reason recorded"]:
+            r = self._note(p, QPointF(self.width() / 2, y), text, theme.SUGGEST, center=True)
+            y = r.bottom() + 6 + r.height() / 2
+        self._note(p, QPointF(self.width() / 2, y), "orange: faces checked · green: sharpest area",
+                   theme.TEXT_DIM, center=True)
 
     def _paint_faces(self, p: QPainter, rect: QRectF) -> None:
         """Face frames with names, "?" for suggestions, "+" for unnamed faces (US5)."""
@@ -405,7 +461,13 @@ class LoupeView(QWidget):
             r = self._note(p, QPointF(x, y), "✓ Keep" if it.mark is Mark.KEEP else "✕ Reject", color)
             x = r.right() + 8
         if it.rating:
-            self._note(p, QPointF(x, y), "★" * it.rating + "☆" * (5 - it.rating), theme.STAR)
+            r = self._note(p, QPointF(x, y), "★" * it.rating + "☆" * (5 - it.rating), theme.STAR)
+            x = r.right() + 8
+        suggestion = self.suggestion_for(it.base_key)  # feature 006: visibly not a decision
+        if suggestion is not None:
+            reasons, confirmed = suggestion
+            text = ("Rejected from suggestions: " if confirmed else "Suggested to remove: ") + " · ".join(reasons)
+            self._note(p, QPointF(x, y), text, theme.TEXT_DIM if confirmed else theme.SUGGEST)
         # Name and zoom, bottom-left.
         level = "Fit" if self.state.scale is None else zoom_percent(self.state.scale)
         label = f"{it.display_name}   {level}"
@@ -427,6 +489,10 @@ class LoupeView(QWidget):
             notices.append(("Could not process RAW", theme.REJECT))
         if self.message and self.image is not None:
             notices.append((self.message, theme.TEXT_DIM))
+        if self.show_mask:
+            note = self.mask_note(it.base_key)
+            if note:
+                notices.append((note, theme.TEXT_DIM))
         y = 14.0
         for text, color in notices:
             r = self._note(p, QPointF(self.width() - 14, y), text, color, right=True)

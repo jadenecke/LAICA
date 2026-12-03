@@ -50,6 +50,13 @@ def perf_window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
 
     sys.setswitchinterval(0.001)  # as in laica.app.create_app
     store = SessionStore(tmp_path / "s.sqlite3")
+    import os
+
+    # Feature 006: the generated photos are flat, so every one would be "suggested to remove" (a
+    # worst case no real folder has); P1–P9 run without it unless LAICA_PERF_REJECTS=1. Its own
+    # cost is budget P12.
+    if not os.environ.get("LAICA_PERF_REJECTS"):
+        store.set_setting("rejects.level", "off")
     registry = ActionRegistry()
     w = MainWindow(store, registry)
     w._consent_override = False  # feature 005: no face analysis unless a test asks for it
@@ -429,6 +436,46 @@ def test_005_p11_faces(tmp_path: Path) -> None:
     assert per_photo * 1000 <= 600
     assert recompute <= 1.0
     assert filtering <= 1.0 and naming <= 0.1
+
+
+# -- feature 006 (specs/006-reject-suggestions/plan.md, P12) -----------------------------------
+
+
+def test_006_p12_quality(tmp_path: Path) -> None:
+    """006-P12: quality measurements of 1,000 photos ≤ 5 min on one CPU process (extrapolated from
+    20 camera-sized photos, SC-006); deriving the suggestions of 1,000 photos ≤ 50 ms; one sharpness
+    mask ≤ 0.5 s (SC-007)."""
+    from datetime import datetime
+
+    from laica.core import quality as Q
+    from laica.core.rejects import judge
+    from laica.core.scanner import scan_folder
+    from laica.imaging.decode_pool import quality_batch_task, sharpness_mask_task
+    from tests.helpers import scenes
+    from tests.helpers.makernotes import fuji, fuji_series
+
+    img = scenes.scene("forest", 3, size=(6000, 4000))
+    folder = fuji_series(tmp_path / "big", [(f"IMG{i:03d}", datetime(2026, 12, 1, 9, 0, i), fuji(), None)
+                                            for i in range(20)], image=img)
+    items = scan_folder(folder)
+    t0 = time.perf_counter()
+    rows = quality_batch_task(items, folder)
+    per_photo = (time.perf_counter() - t0) / len(items)
+    assert all(blob is not None for _k, _s, blob in rows)
+    measures = [Q.unpack(blob) for _k, _s, blob in rows if blob is not None] * 50  # 1,000
+    t0 = time.perf_counter()
+    for m in measures:
+        judge(m)
+    derive = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    assert sharpness_mask_task(items[0], folder, Q.QUALITY_EDGE) is not None
+    mask = time.perf_counter() - t0
+    RESULTS["006-P12 quality per photo (1 process)"] = f"{per_photo * 1000:.0f} ms → 1,000 photos {per_photo * 1000:.0f} s"
+    RESULTS["006-P12 suggestions, 1,000 photos"] = f"{derive * 1000:.1f} ms"
+    RESULTS["006-P12 sharpness mask"] = f"{mask * 1000:.0f} ms"
+    assert per_photo * 1000 <= 300
+    assert derive <= 0.05
+    assert mask <= 0.5
 
 
 def test_zz_report() -> None:

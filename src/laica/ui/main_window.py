@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QModelIndex, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QImage, QResizeEvent
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QImage,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -53,6 +61,7 @@ from laica.core.models import (
     Stack,
     StackChange,
     StackOrigin,
+    SuggestionChange,
 )
 from laica.core.navigation import find_unmarked
 from laica.core.people_store import PeopleStore
@@ -77,9 +86,16 @@ from laica.imaging.raw_develop import DevelopResult, RawDeveloper
 from laica.imaging.thumbnail_cache import DEFAULT_MEMORY_BYTES, THUMB_EDGE, ByteLRU, cache_key
 from laica.platform import reveal
 from laica.platform.paths import app_cache_dir
+from laica.ui import theme
 from laica.ui.compare_view import CompareView, ComparisonSession, Source
 from laica.ui.folder_watcher import FolderWatcher
-from laica.ui.gallery_model import TYPE_FILTERS, GalleryFilterProxy, GalleryModel, sort_items
+from laica.ui.gallery_model import (
+    TYPE_FILTERS,
+    GalleryFilterProxy,
+    GalleryModel,
+    SuggestionInfo,
+    sort_items,
+)
 from laica.ui.gallery_view import DropTarget, GalleryView
 from laica.ui.help_dialogs import AboutDialog, QuickStartDialog
 from laica.ui.key_hints import KeyHints
@@ -95,6 +111,7 @@ from laica.ui.people import PeopleController
 from laica.ui.people_board import PeopleBoardDialog
 from laica.ui.people_section import PeopleRow
 from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_thread
+from laica.ui.rejects import RejectsController
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcut_reference import ShortcutReference
@@ -177,7 +194,7 @@ class MainWindow(QMainWindow):
         self.bridge = GuiBridge()
         # Pure-Python EXIF parsing and off-screen thumbnails hold the GIL part of the time; capping
         # them keeps painting and input responsive (research R6, FR-030).
-        self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2},
+        self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2, "quality": 1},
                                  background=(Priority.OFFSCREEN, 2))
         self.previews = PreviewScheduler(self.jobs, self._load_preview_job)
         # 512 px thumbnails: on disk (written by the decode processes) and in memory here.
@@ -193,7 +210,9 @@ class MainWindow(QMainWindow):
             "info": self._on_exposure_result,
             "desc": self._on_descriptor_result,
             "face": lambda key, result: self.people.on_result(key, result),
+            "quality": lambda key, result: self.rejects.on_result(key, result),
             "pano": self._on_pano_result,
+            "mask": self._on_mask_result,
         }
         # Exposure data for the sidebar: read on demand, kept in memory (H7).
         self.exposure_cache: OrderedDict[str, ExposureInfo] = OrderedDict()
@@ -272,6 +291,7 @@ class MainWindow(QMainWindow):
         # Comparison grid (feature 003 US3), context C.
         self.compare = CompareView()
         self.compare.items = self.model.item
+        self.compare.mask_for = lambda key: self._mask_image(key)
         self.compare.view_changed.connect(self._on_compare_changed)
         self.stack.addWidget(self.compare)
         self._last_zoomed = False
@@ -306,11 +326,23 @@ class MainWindow(QMainWindow):
         self._library_dialog: object | None = None
         self._board_dialog: PeopleBoardDialog | None = None
         self.proxy.persons_of = self._persons_of
+        # Feature 006: suggested rejects (measurements in the catalog, the section is a view)
+        self.rejects = RejectsController(self)
+        self.rejects.on_changed = self._refresh_rejects
+        self.model.suggestion_of = self._suggestion_info
+        self._mask_cache: OrderedDict[str, QImage] = OrderedDict()
+        self._mask_pending: set[str] = set()
         self.model.people_of = self._people_badge
         self.sidebar.people.row_activated.connect(lambda key: self.filter_by_person(key))
         self.sidebar.people.menu_requested.connect(lambda _key, pos: self.show_people_menu(pos))
         self.sidebar.people.list.merge_dropped.connect(self.merge_people)
         self.loupe.faces_for = self._face_frames
+        # Feature 006: suggestion line, "Show why", sharpness mask
+        self.loupe.suggestion_for = self._loupe_suggestion
+        self.loupe.details_for = lambda key: self._suggestion_details(key)
+        self.loupe.mask_for = self._mask_image
+        self.loupe.mask_note = self._mask_note
+        self.loupe.show_mask = self.compare.show_mask = self.store.get_bool("view.sharpness_mask")
         self.loupe.face_clicked.connect(self._face_menu)
         self.gallery.list.rename_committed.connect(self.finish_rename)
         self.gallery.list.rename_cancelled.connect(self.focus_main_view)
@@ -480,6 +512,8 @@ class MainWindow(QMainWindow):
                    fin("take_out_current"), group="Finalize")
         r.register("finalize.confirm", "Confirm: move ticked files to Trash", ["Mod+Enter"], ["F"],
                    fin("confirm"), group="Finalize")
+        r.register("finalize.review_suggestions", "Review open suggestions", ["R"], ["F"],
+                   fin("review_suggestions"), group="Finalize")
         r.register("finalize.cancel", "Cancel (no change on disk)", ["Escape"], ["F"], fin("reject"),
                    group="Finalize")
 
@@ -561,6 +595,26 @@ class MainWindow(QMainWindow):
                    group="People")
         r.register("people.board", "Sort people…", ["Mod+Shift+M"], [G, L, P], self.open_people_board,
                    group="People")
+        # Feature 006 (specs/006-reject-suggestions/contracts/keyboard-shortcuts.md)
+        r.register("rejects.jump", "Go to “Suggested to remove”", ["Shift+R"], [G, L], self.jump_to_suggestions,
+                   group="Suggestions")
+        r.register("rejects.next", "Next suggestion", ["B"], [G, L], lambda: self.step_suggestion(+1),
+                   group="Suggestions")
+        r.register("rejects.prev", "Previous suggestion", ["Shift+B"], [G, L], lambda: self.step_suggestion(-1),
+                   group="Suggestions")
+        r.register("rejects.reject_all", "Reject all suggested", ["Mod+Shift+B"], [G, L], self.reject_all_suggested,
+                   group="Suggestions")
+        r.register("rejects.dismiss", "Not a reject", ["D"], [G, L], self.dismiss_suggestions, group="Suggestions")
+        r.register("rejects.details", "Show why", ["Shift+D"], [L], self.toggle_suggestion_details,
+                   group="Suggestions")
+        r.register("rejects.group_duplicates", "Suggest weaker duplicates in this group on / off", ["Mod+Shift+D"],
+                   [G, L], lambda: self.toggle_group_duplicates(), group="Suggestions")
+        r.register("rejects.group_reject_marked", "Reject marked duplicates of this group", ["Alt+Shift+X"], [G, L],
+                   lambda: self.reject_group_duplicates(), group="Suggestions")
+        r.register("filter.suggested", "Filter: suggested to remove", ["Alt+B"], [G, L], self.toggle_suggested_filter,
+                   group="Suggestions")
+        r.register("view.sharpness_mask", "Sharpness mask on / off", ["Shift+S"], [L, C], self.toggle_sharpness_mask,
+                   group="View")
         board = lambda name: (lambda: self._board_call(name))  # noqa: E731
         r.register("board.merge", "Merge the selected tiles into one person", ["M"], ["S"], board("merge_selected"),
                    group="Sort people")
@@ -659,6 +713,7 @@ class MainWindow(QMainWindow):
         self.add_menu_action("View", "view.group_gallery")
         self.add_menu_action("View", "view.groups")
         self.add_menu_action("View", "view.key_hints")
+        self.add_menu_action("View", "view.sharpness_mask")
         self.add_menu_action("View", "view.type_badges")
         self.menus["View"].addSeparator()
         self.add_menu_action("Group", "group.next")
@@ -689,6 +744,11 @@ class MainWindow(QMainWindow):
         self.add_menu_action("Cull", "cull.keep")
         self.add_menu_action("Cull", "cull.reject")
         self.add_menu_action("Cull", "cull.clear")
+        self.menus["Cull"].addSeparator()
+        suggestions = self.menus["Cull"].addMenu("Suggestions")  # feature 006
+        for aid in ("rejects.jump", "rejects.next", "rejects.prev", "rejects.reject_all", "rejects.dismiss",
+                    "rejects.details", "rejects.group_duplicates", "rejects.group_reject_marked", "filter.suggested"):
+            self._menu_add(suggestions, aid)
         self.menus["Cull"].addSeparator()
         self.add_menu_action("Cull", "cull.auto_advance")
         self.menus["Cull"].addSeparator()
@@ -840,6 +900,7 @@ class MainWindow(QMainWindow):
             self.gallery.list.set_group_rows(self.model.group_rows)
         self.show_grouping(self.grouping)
         self.update_key_hints()
+        self.suggestion_settings_changed()  # feature 006: the defaults apply at once
         self.notify("Settings and shortcuts reset to defaults", 3000)
 
     # -- contexts ------------------------------------------------------------------------
@@ -947,6 +1008,7 @@ class MainWindow(QMainWindow):
         pending_saves = self._persist_queue.submit(lambda: None)  # queued after any group save
 
         people = self.people
+        rejects = self.rejects
 
         def work() -> FolderSession:
             pending_saves.result()  # groups saved for the previous folder are in the catalog first
@@ -960,6 +1022,7 @@ class MainWindow(QMainWindow):
             extra["dismissed"] = store.dismissed_sets(folder)
             extra["pano_pairs"] = store.load_pano_pairs(folder)
             extra["people"] = people.load(SessionStore.key(folder), session.items)
+            extra["rejects"] = rejects.load(folder)
             if stored:
                 extra["grouping"] = suggest(session.items, descs, keep=extra["stored"],
                                             folder=SessionStore.key(folder), stacks=extra["stacks"])
@@ -995,6 +1058,9 @@ class MainWindow(QMainWindow):
         self.history.on_stack_change = self._on_stack_change
         self.history.write_people = self.people.write
         self.history.on_people_change = self.people.changed
+        self.history.write_suggestions = lambda states: self._persist_queue.submit(
+            self.store.save_suggestion_states, folder_path, states)
+        self.history.on_suggestion_change = self._on_suggestion_change
         self.history.write_stacks = lambda st, removed, dismiss, undismiss: self._persist_queue.submit(
             history._store_stacks, st, removed, dismiss, undismiss)  # noqa: SLF001
         self.gallery.list.folder_key = SessionStore.key(session.folder_path)
@@ -1028,6 +1094,7 @@ class MainWindow(QMainWindow):
         self.proxy.person_filter = None
         self._last_person_filter = None
         self.people.folder_loaded(SessionStore.key(session.folder_path), extra.get("people"))
+        self.rejects.folder_loaded(SessionStore.key(session.folder_path), session.items, extra.get("rejects"))
         if self._pending_person_filter is not None:
             self.proxy.person_filter = PersonFilter(frozenset({self._pending_person_filter}))
             self._last_person_filter = self.proxy.person_filter
@@ -1202,6 +1269,7 @@ class MainWindow(QMainWindow):
         self._desc_pending.clear()
         self._desc_batches.clear()
         self._flush_descriptors()
+        self.rejects.flush()
         self._grouping_epoch += 1
         self._grouping_again = False
 
@@ -1220,6 +1288,7 @@ class MainWindow(QMainWindow):
         if not self._desc_pending:
             self.queue_pano_pairs()
             self.people.start()  # feature 005: faces after the analysis
+            self.rejects.start()  # feature 006: quality measurements
 
     def descriptors_missing(self) -> list[Item]:
         return [it for it in self.model.items
@@ -1266,6 +1335,7 @@ class MainWindow(QMainWindow):
         if not self._desc_pending:
             self.queue_pano_pairs()  # feature 004: patterns need the analysis first
             self.people.start()  # feature 005: faces after the descriptors
+            self.rejects.start()  # feature 006: quality measurements after the descriptors
 
     def _flush_descriptors(self) -> None:
         rows, self._desc_buffer = self._desc_buffer, []
@@ -1340,7 +1410,10 @@ class MainWindow(QMainWindow):
         current = lst.current_key()
         selected = set(lst.selected_keys())
         before = self.model.keys()
+        old_groups = list(self.grouping.groups) if self.grouping is not None else []
         self.grouping = grouping
+        if grouping is not None:
+            self.rejects.groups_changed(old_groups, grouping.groups)  # feature 006: duplicate switch
         self.model.set_grouping(grouping, enabled)
         self._sync_band_titles()
         lst_free = self.gallery.list.group_flow or self.gallery.list.group_rows
@@ -1356,6 +1429,8 @@ class MainWindow(QMainWindow):
         self.gallery.list.update_current_group()
         self.update_sidebar_view()
         self.update_photo_info()
+        if self.rejects.dup_groups or self.rejects.duplicates_everywhere:
+            self.rejects.recompute()
 
     def _sync_band_titles(self) -> None:
         on = self.model.groups_shown and self.model.groups_enabled and not self.gallery.list.group_rows
@@ -1676,6 +1751,7 @@ class MainWindow(QMainWindow):
         current = self.gallery.list.current_key() or st.cover
         self.model.open_stacks.add(st.id)
         self.proxy.refilter()
+        self.rejects.recompute()
         self.model.refresh(st.members)
         self._select_key(current)
         close = self.registry.action("stack.toggle").shortcut_label()
@@ -1686,6 +1762,7 @@ class MainWindow(QMainWindow):
     def close_stack(self, st: Stack) -> None:
         self.model.open_stacks.discard(st.id)
         self.proxy.refilter()
+        self.rejects.recompute()
         self.model.refresh(st.members)
         self._select_key(st.cover)
         self.update_key_hints()
@@ -1788,6 +1865,14 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         add(menu, "group.reject_rest", g is not None)
         add(menu, "group.reject_all", g is not None)
+        # Feature 006: weaker near-duplicates of this group, and the photo's suggestion
+        dup_on = g is not None and g.id in self.rejects.dup_groups
+        add(menu, "rejects.group_duplicates", g is not None,
+            "Stop suggesting weaker duplicates in this group" if dup_on else "Suggest weaker duplicates in this group")
+        add(menu, "rejects.group_reject_marked", g is not None and any(k in self.rejects.dup_of for k in g.members))
+        suggested = key is not None and (key in self.rejects.entries or key in self.rejects.dup_of)
+        add(menu, "rejects.dismiss", suggested)
+        add(menu, "rejects.reject_all", any(not e.confirmed for e in self.rejects.entries.values()))
         menu.addSeparator()
         st = self.model.stack_of(key) if key is not None else None
         add(menu, "stack.toggle", st is not None, "Close stack" if st is not None and st.id in self.model.open_stacks
@@ -1994,6 +2079,10 @@ class MainWindow(QMainWindow):
                 situation = "stack_open"
             elif st is not None:
                 situation = "stack_suggested" if st.origin is StackOrigin.SUGGESTED else "stack_closed"
+        if page in (GALLERY_PAGE, LOUPE_PAGE):  # feature 006: a suggested photo
+            cur = self.loupe.key if page == LOUPE_PAGE else self.gallery.list.current_key()
+            if cur is not None and (cur in self.rejects.entries or cur in self.rejects.dup_of):
+                situation = "suggested"
         if self.sidebar.people.has_focus_within():
             situation = "people"
         if not self.key_hints_on or not situation:
@@ -2142,9 +2231,17 @@ class MainWindow(QMainWindow):
         lst = self.gallery.list
         current = lst.current_key()
         base_row = self.proxy.row_of(current) if current else None
-        self.history.apply(mark_change(self.session, keys, mark))
+        was_section = current is not None and self.model.in_section(current)
+        suggestion = self.rejects.mark_change(keys, mark)  # feature 006: answers a suggestion too
+        if suggestion is not None:
+            self.history.apply_suggestions(suggestion)
+        else:
+            self.history.apply(mark_change(self.session, keys, mark))
         self._decision_feedback({Mark.KEEP: "✓ Kept", Mark.REJECT: "✕ Rejected"}.get(mark, "Mark cleared"))
         advance = mark is not Mark.NONE and self.store.get_bool("auto_advance")
+        if was_section and current is not None and not self.model.in_section(current):
+            self._next_in_section(base_row)  # taken back: carry on with the section (T026)
+            return
         self.after_decision(keys, base_row, advance)
 
     def after_decision(self, keys: list[str], base_row: int | None, advance: bool) -> None:
@@ -2316,6 +2413,9 @@ class MainWindow(QMainWindow):
                 self.previews.request(key, edge, prio)
 
         want(cur, PREVIEW_EDGE_SCREEN, Priority.VIEWER_CURRENT)
+        if self.loupe.show_mask:  # feature 006: the mask of the photo and its neighbours
+            for i, k in enumerate([cur, *self._neighbour_keys(2)]):
+                self._request_mask(k, Priority.VIEWER_CURRENT if i == 0 else Priority.VIEWER_NEIGHBOUR)
         if zoomed:
             want(cur, None, Priority.VIEWER_CURRENT)
         near = self._neighbour_keys(2)
@@ -2910,7 +3010,8 @@ class MainWindow(QMainWindow):
                                 faces_enabled=lambda: self.people.store.enabled,
                                 on_toggle_faces=self.toggle_faces_enabled,
                                 on_clear_people=self.clear_all_people,
-                                on_shortcuts=self.open_shortcut_reference)
+                                on_shortcuts=self.open_shortcut_reference,
+                                on_suggestions=self.suggestion_settings_changed)
         self.registry.attach(dialog)
         dialog.exec()
         if self.stack.currentIndex() == LOUPE_PAGE:
@@ -2999,6 +3100,8 @@ class MainWindow(QMainWindow):
             self.registry.trigger("filter.min_0" if self.proxy.min_rating == n else f"filter.min_{n}")
         elif name in TYPE_FILTER_BY_CHIP:
             self.set_type_filter(TYPE_FILTER_BY_CHIP[name])
+        elif name == "Suggested":
+            self.toggle_suggested_filter()
         self.focus_main_view()
 
     def _apply_filter(self, change: Callable[[], None]) -> None:
@@ -3046,6 +3149,9 @@ class MainWindow(QMainWindow):
             chips.append(f"★{self.proxy.min_rating}")
         if self.proxy.type_filter is not None:
             chips.append(TYPE_CHIPS_BY_FILTER[self.proxy.type_filter])
+        if self.proxy.suggested_only:
+            parts.append("Suggested to remove")
+            chips.append("Suggested")
         if parts:
             self.sidebar.set_filter(f"{' · '.join(parts)}\n{self.proxy.rowCount()} shown · Esc clears", tuple(chips))
         else:
@@ -3080,15 +3186,15 @@ class MainWindow(QMainWindow):
                 self._board_dialog.report.setText(self._board_dialog.last_report)
 
     @staticmethod
-    def _describe(change: DecisionChange | GroupingChange | StackChange | PeopleChange) -> str:
-        if isinstance(change, GroupingChange | StackChange | PeopleChange):
+    def _describe(change: DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange) -> str:
+        if isinstance(change, GroupingChange | StackChange | PeopleChange | SuggestionChange):
             return change.label.lower()
         n = len(change.item_keys)
         what = {"mark": "mark", "rating": "rating", "restore": "restore"}[change.kind.value]
         return f"{what} on {n} photo{'s' if n != 1 else ''}"
 
-    def _reveal(self, change: DecisionChange | GroupingChange | StackChange | PeopleChange) -> None:
-        if isinstance(change, GroupingChange | StackChange | PeopleChange):
+    def _reveal(self, change: DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange) -> None:
+        if isinstance(change, GroupingChange | StackChange | PeopleChange | SuggestionChange):
             return  # the selection stays where the user is
         if self.stack.currentIndex() in (LOUPE_PAGE, COMPARE_PAGE) or not change.item_keys:
             return
@@ -3104,6 +3210,7 @@ class MainWindow(QMainWindow):
                 sm.select(self.proxy.index(r, 0), QItemSelectionModel.SelectionFlag.Select)
 
     def _on_history_change(self, change: DecisionChange) -> None:
+        self.rejects.recompute()  # feature 006: decisions decide who is in the section
         self.model.refresh(change.item_keys)
         self.update_counts()
         if self.proxy.active:
@@ -3130,6 +3237,7 @@ class MainWindow(QMainWindow):
         dialog = FinalizeDialog(
             self, self.session, self.history, self.trash_factory or system_trash,
             lambda key: self.model.thumbs.get(key), self.bridge, self._stack_frame_label,
+            open_suggestions=sum(1 for e in self.rejects.entries.values() if not e.confirmed),
         )
         dialog.suppress_result_dialog = not self.show_finalize_results
         self.registry.attach(dialog)
@@ -3147,6 +3255,8 @@ class MainWindow(QMainWindow):
         if self.proxy.active:
             self.proxy.refilter()
         self.focus_main_view()
+        if dialog.review_requested:
+            self.jump_to_suggestions()
 
     # -- export (feature 003 US4) ------------------------------------------------------------
 
@@ -3425,7 +3535,8 @@ class MainWindow(QMainWindow):
         self.sidebar.set_folder(folder.name, str(folder), len(self.model.items))
         c = self.model.counts()
         rated = sum(1 for it in self.model.items if it.rating)
-        self.sidebar.set_counts(c[Mark.KEEP], c[Mark.REJECT], c[Mark.NONE], rated)
+        suggested = sum(1 for e in self.rejects.entries.values() if not e.confirmed)
+        self.sidebar.set_counts(c[Mark.KEEP], c[Mark.REJECT], c[Mark.NONE], rated, suggested)
 
     def _save_view_state(self) -> None:
         if self.session is None or self._shut_down:
@@ -3877,6 +3988,288 @@ class MainWindow(QMainWindow):
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         return box.exec() == QMessageBox.StandardButton.Ok
 
+    # -- suggested rejects (feature 006) ---------------------------------------------------------
+
+    def _suggestion_info(self, key: str) -> SuggestionInfo | None:
+        e = self.rejects.entries.get(key)
+        if e is not None:
+            return SuggestionInfo(tuple(h.label for h in e.hits), e.confirmed)
+        ref = self.rejects.dup_of.get(key)
+        if ref is not None:
+            it = self.model.item(ref)
+            return SuggestionInfo((), False, it.display_name if it is not None else ref)
+        return None
+
+    def _refresh_rejects(self) -> None:
+        """After the section or the tabs changed: counts, the large view, the key hints."""
+        self.update_counts()
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.loupe.update()
+        self.update_key_hints()
+
+    def on_section_changed(self) -> None:
+        """The section's members changed (RejectsController.recompute)."""
+        if self.proxy.suggested_only:
+            self.proxy.refilter()
+        lst = self.gallery.list
+        if lst.group_flow or lst.group_rows:
+            lst.doItemsLayout()
+        lst.viewport().update()
+
+    def _on_suggestion_change(self, change: SuggestionChange, undo: bool) -> None:
+        """History callback for answers to suggestions (marks and states together)."""
+        self.rejects.applied(change, undo)
+        self.model.refresh(change.item_keys)
+        self.update_counts()
+        if self.proxy.active:
+            self.update_filter_label()
+        if self.gallery.list.group_rows:
+            self.gallery.list.viewport().update()
+        self.update_photo_info()
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.loupe.update()
+
+    def _section_rows(self) -> list[int]:
+        return [r for r in range(self.proxy.rowCount())
+                if (k := self.proxy.key_at(r)) is not None and k in self.rejects.entries]
+
+    def _go_to_row(self, row: int) -> None:
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            key = self.proxy.key_at(row)
+            if key:
+                self._loupe_row = row
+                self.show_in_loupe(key)
+        else:
+            self.gallery.list.select_row(row)
+
+    def _next_in_section(self, base_row: int | None) -> None:
+        """After a photo left the section: the photo now in its place, if it is in the section."""
+        rows = self._section_rows()
+        if not rows:
+            if self.stack.currentIndex() == LOUPE_PAGE and base_row is not None:
+                self._go_to_row(min(base_row, max(0, self.proxy.rowCount() - 1)))
+            return
+        target = next((r for r in rows if base_row is not None and r >= base_row), rows[-1])
+        self._go_to_row(target)
+
+    def jump_to_suggestions(self) -> None:
+        """Shift+R: the first photo of "Suggested to remove"."""
+        rows = self._section_rows()
+        if not rows:
+            self.notify("No suggestions to remove" + (" yet — still analysing" if self.rejects.busy else ""), 2500)
+            return
+        self._go_to_row(rows[0])
+        if self.stack.currentIndex() != LOUPE_PAGE:
+            self.gallery.list.scrollTo(self.proxy.index(rows[0], 0),
+                                       self.gallery.list.ScrollHint.PositionAtTop)
+
+    def step_suggestion(self, step: int) -> None:
+        """B / Shift+B: next / previous open suggestion (wraps)."""
+        open_rows = [r for r in self._section_rows()
+                     if not self.rejects.entries[self.proxy.key_at(r) or ""].confirmed]
+        if not open_rows:
+            self.notify("No open suggestions", 2000)
+            return
+        in_loupe = self.stack.currentIndex() == LOUPE_PAGE
+        current = self.loupe.key if in_loupe else self.gallery.list.current_key()
+        row = self.proxy.row_of(current) if current else None
+        if row is None:
+            target = open_rows[0] if step > 0 else open_rows[-1]
+        elif step > 0:
+            target = next((r for r in open_rows if r > row), open_rows[0])
+        else:
+            target = next((r for r in reversed(open_rows) if r < row), open_rows[-1])
+        self._go_to_row(target)
+
+    def _apply_suggestion_change(self, change: SuggestionChange | None, message: str) -> bool:
+        if change is None or self.history is None:
+            return False
+        self.history.apply_suggestions(change)
+        undo = self.registry.action("edit.undo").shortcut_label()
+        self.notify(f"{message} ({undo} undoes)", 3000)
+        return True
+
+    def reject_all_suggested(self) -> None:
+        """Mod+Shift+B: every open suggestion that is shown (filters respected) → rejected."""
+        keys = [k for k in self.proxy.visible_keys() if k in self.rejects.entries]
+        change = self.rejects.reject_all_change(keys)
+        n = sum(1 for k in keys if not self.rejects.entries[k].confirmed)
+        if not self._apply_suggestion_change(change, f"{n} suggested photo{'s' if n != 1 else ''} rejected"):
+            self.notify("No open suggestions", 2000)
+
+    def dismiss_suggestions(self) -> None:
+        """D: "Not a reject" — the selected suggestions go back where they belong."""
+        in_loupe = self.stack.currentIndex() == LOUPE_PAGE
+        if in_loupe:
+            tiles = [self.loupe.key] if self.loupe.key else []
+        else:
+            tiles = self.gallery.list.selected_keys() or (
+                [k] if (k := self.gallery.list.current_key()) else [])
+        current = self.loupe.key if in_loupe else self.gallery.list.current_key()
+        base_row = self.proxy.row_of(current) if current else None
+        was_section = current is not None and self.model.in_section(current)
+        change = self.rejects.dismiss_change(tiles)
+        n = len([k for k in tiles if k in self.rejects.entries or k in self.rejects.dup_of])
+        if not self._apply_suggestion_change(change, f"Not a reject: {n} photo{'s' if n != 1 else ''} back"):
+            self.notify("This photo is not suggested", 2000)
+            return
+        if was_section and current is not None and not self.model.in_section(current):
+            self._next_in_section(base_row)
+
+    def toggle_suggestion_details(self) -> None:
+        """Shift+D in the large view: where LAICA looked and why."""
+        key = self.loupe.key
+        if key is None or (key not in self.rejects.entries and key not in self.rejects.dup_of):
+            self.notify("This photo is not suggested", 2000)
+            return
+        self.loupe.show_details = not self.loupe.show_details
+        self.loupe.update()
+
+    def _suggestion_details(self, key: str) -> tuple[list[str], list[tuple[float, float, float, float]],
+                                                       tuple[float, float, float, float] | None]:
+        """(detail texts, checked face boxes, sharpest area) for the large view."""
+        e = self.rejects.entries.get(key)
+        texts = [f"{h.label}: {h.detail}" for h in e.hits] if e is not None else []
+        ref = self.rejects.dup_of.get(key)
+        if ref is not None:
+            it = self.model.item(ref)
+            texts.append(f"Weaker near-duplicate: {it.display_name if it else ref} of the same moment is sharper")
+        m = self.rejects.measures.get(key)
+        faces = [f.box for f in self.rejects.faces_of(key)]
+        return texts, faces, (m.sharpest_box() if m is not None else None)
+
+    def toggle_group_duplicates(self, group_id: str | None = None) -> None:
+        """Mod+Shift+D / group right-click: weaker near-duplicates in this group on / off."""
+        if group_id is None:
+            g = self.current_group()
+            group_id = g.id if g is not None else None
+        if group_id is None or self.grouping is None or self.grouping.by_id(group_id) is None:
+            self.notify("This photo is not in a group", 2000)
+            return
+        g = self.grouping.by_id(group_id)
+        assert g is not None
+        on = group_id not in self.rejects.dup_groups
+        self.rejects.set_dup_group(group_id, on)
+        n = sum(1 for k in g.members if k in self.rejects.dup_of)
+        name = self.grouping.display_name(g)
+        self.notify(f"Weaker duplicates in “{name}”: {n} marked" if on else
+                    f"Weaker duplicates in “{name}” off", 3000)
+
+    def reject_group_duplicates(self, group_id: str | None = None) -> None:
+        """Alt+Shift+X: the marked duplicates of this group → rejected (they stay in the group)."""
+        if group_id is None:
+            g = self.current_group()
+            group_id = g.id if g is not None else None
+        change = self.rejects.group_reject_change(group_id) if group_id else None
+        n = len(change.item_keys) if change is not None else 0
+        if not self._apply_suggestion_change(change, f"{n} weaker duplicate{'s' if n != 1 else ''} rejected"):
+            self.notify("No marked duplicates in this group", 2000)
+
+    def _loupe_suggestion(self, key: str) -> tuple[tuple[str, ...], bool] | None:
+        e = self.rejects.entries.get(key)
+        if e is not None:
+            return tuple(h.label for h in e.hits), e.confirmed
+        if key in self.rejects.dup_of:
+            return ("Weaker near-duplicate",), False
+        return None
+
+    # -- sharpness mask (feature 006 US6, research R12) ---------------------------------------
+
+    def toggle_sharpness_mask(self) -> None:
+        """Shift+S in the large view / comparison: the sharp areas as a coloured overlay."""
+        on = not self.loupe.show_mask
+        self.store.set_setting("view.sharpness_mask", "true" if on else "false")
+        self._set_mask_shown(on)
+        self.notify("Sharpness mask on" if on else "Sharpness mask off", 1500)
+
+    def _set_mask_shown(self, on: bool) -> None:
+        self.loupe.show_mask = on
+        self.compare.show_mask = on
+        if on:
+            if self.stack.currentIndex() == LOUPE_PAGE and self.loupe.key:
+                self._prefetch_viewer()
+            for k in self.compare.shown_keys():
+                self._request_mask(k, Priority.VIEWER_CURRENT)
+        self.loupe.update()
+        self.compare.update()
+
+    def _request_mask(self, key: str, prio: Priority) -> None:
+        it = self.model.item(key)
+        if it is None or it.missing or self.session is None or key in self._mask_pending:
+            return
+        cached = self._mask_cache.get(key)
+        if cached is not None and cached.text("signature") == it.signature:
+            return
+        from laica.core.quality import QUALITY_EDGE
+        from laica.imaging.decode_pool import sharpness_mask_task
+
+        folder, gen = self.session.folder_path, self._generation
+        self._mask_pending.add(key)
+        self.jobs.submit(("mask", key), prio,
+                         lambda it=it: (gen, self.decode_pool.run(sharpness_mask_task, it, folder, QUALITY_EDGE)))
+
+    def _on_mask_result(self, key: Hashable, result: Any) -> None:
+        import zlib
+
+        import numpy as np
+
+        assert isinstance(key, tuple)
+        item_key = str(key[1])
+        self._mask_pending.discard(item_key)
+        if isinstance(result, Exception) or result is None:
+            return
+        gen, data = result
+        if gen != self._generation or data is None:
+            return
+        _k, signature, w, h, blob = data
+        alpha = np.frombuffer(zlib.decompress(blob), dtype=np.uint8).reshape(h, w)
+        colour = QColor(theme.MASK_CONTRAST if self.store.get_setting("view.sharpness_mask_colour") == "contrast"
+                        else theme.MASK_ACCENT)
+        bgra = np.empty((h, w, 4), dtype=np.uint8)
+        bgra[..., 0], bgra[..., 1], bgra[..., 2] = colour.blue(), colour.green(), colour.red()
+        bgra[..., 3] = (alpha.astype(np.uint16) * 115 // 255).astype(np.uint8)  # ~45 % at full sharpness
+        img = QImage(bgra.data, w, h, 4 * w, QImage.Format.Format_ARGB32).copy()
+        img.setText("signature", signature)
+        img.setText("empty", "1" if float(alpha.mean()) < 1.0 else "0")
+        self._mask_cache[item_key] = img
+        self._mask_cache.move_to_end(item_key)
+        while len(self._mask_cache) > 8:  # current ± 2, comparison cells (research R12)
+            self._mask_cache.popitem(last=False)
+        if self.loupe.key == item_key:
+            self.loupe.update()
+        if item_key in self.compare.shown_keys():
+            self.compare.update()
+
+    def _mask_image(self, key: str) -> QImage | None:
+        img = self._mask_cache.get(key)
+        it = self.model.item(key)
+        if img is not None and it is not None and img.text("signature") == it.signature:
+            return img
+        if self.loupe.show_mask or self.compare.show_mask:
+            self._request_mask(key, Priority.VIEWER_CURRENT)
+        return None
+
+    def _mask_note(self, key: str) -> str | None:
+        img = self._mask_image(key)
+        if img is None:
+            return "Sharpness mask …"
+        return "No sharp areas found" if img.text("empty") == "1" else None
+
+    def suggestion_settings_changed(self) -> None:
+        """Level, reasons or near-duplicates changed in the settings: at once, no new analysis
+        (FR-018); switching on from "off" measures the photos not measured yet."""
+        self._mask_cache.clear()  # the colour may have changed
+        self.rejects.reload_settings()
+        self.rejects.recompute()
+        self.rejects.start()
+        self.loupe.update()
+        self.compare.update()
+
+    def toggle_suggested_filter(self) -> None:
+        """Alt+B: only the "Suggested to remove" section."""
+        on = not self.proxy.suggested_only
+        self._apply_filter(lambda: self.proxy.set_suggested_only(on))
+
     def shutdown(self) -> None:
         """Persist view state and stop background work (idempotent)."""
         if self._shut_down:
@@ -3889,6 +4282,7 @@ class MainWindow(QMainWindow):
         self._exposure_timer.stop()
         self._regroup_timer.stop()
         self._flush_descriptors()
+        self.rejects.flush()
         self._persist_queue.shutdown(wait=True)  # a suggestion still being saved finishes first
         self.gallery.flush_pending_save()
         self.flush_metadata(background=False)

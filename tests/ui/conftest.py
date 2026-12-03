@@ -35,6 +35,9 @@ def window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
         apply_theme(app)  # type: ignore[arg-type]
         app.setProperty("laica_themed", True)
     store = SessionStore(tmp_path / "sessions.sqlite3")
+    # Feature 006: no suggested rejects unless a test asks (the synthetic photos are flat, so they
+    # would all be suggested and move to the end of the gallery).
+    store.set_setting("rejects.level", "off")
     gc_guard.install(app)  # as in laica.app.create_app
     registry = ActionRegistry()
     w = MainWindow(store, registry)

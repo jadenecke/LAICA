@@ -225,6 +225,9 @@ class CompareView(QWidget):
         self._settle.setSingleShot(True)
         self._settle.setInterval(SETTLE_MS)
         self._settle.timeout.connect(self._on_settled)
+        # Feature 006 (US6): the sharpness mask per tile, provided by the window
+        self.show_mask = False
+        self.mask_for: Callable[[str], QImage | None] = lambda _k: None
 
     # -- content -----------------------------------------------------------------------------
 
@@ -522,6 +525,11 @@ class CompareView(QWidget):
                 src = QRectF((visible.x() - dest.x()) * sx, (visible.y() - dest.y()) * sy,
                              visible.width() * sx, visible.height() * sy)
                 p.drawImage(visible, img, src)
+                mask = self.mask_for(t.key) if self.show_mask else None
+                if mask is not None and not mask.isNull():  # same rectangle: aligned at any zoom
+                    mx, my = mask.width() / dest.width(), mask.height() / dest.height()
+                    p.drawImage(visible, mask, QRectF((visible.x() - dest.x()) * mx, (visible.y() - dest.y()) * my,
+                                                      visible.width() * mx, visible.height() * my))
         else:
             p.setPen(QColor(theme.TEXT_DIM))
             p.drawText(t.rect, Qt.AlignmentFlag.AlignCenter, "Loading…")

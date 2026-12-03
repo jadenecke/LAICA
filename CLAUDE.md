@@ -9,8 +9,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 (Spec Kit). Features 001 (core culling gallery), 002 (help menu, gesture zoom, quality-of-life actions;
 `specs/002-help-zoom-qol/`), 003 (photo groups, comparison grid, grouped export;
 `specs/003-photo-groups/`) and 004 (image types and stacks: HDR, composites, brackets, panoramas;
-`specs/004-image-type-recognition/`) and 005 (face recognition and person search;
-`specs/005-face-recognition/`) are implemented.
+`specs/004-image-type-recognition/`), 005 (face recognition and person search;
+`specs/005-face-recognition/`) and 006 (suggested rejects and the sharpness mask;
+`specs/006-reject-suggestions/`) are implemented.
 
 ## Environment and commands
 
@@ -78,6 +79,17 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   `src/laica/licenses/` + `tests/unit/test_licenses.py`. UI tests store synthetic faces
   (`tests/helpers/face_vectors.py`) before opening a folder; window fixtures answer the consent
   with `_consent_override`.
+- Feature 006: `core/quality.py` (measurements from a greyscale preview: exposure stats, 12 × 8
+  sharpness map, per-pixel `sharpness_mask`; `SHARP_REF` calibrated on the user's samples),
+  `core/rejects.py` (reasons, levels, section membership and order, weaker near-duplicates; pure),
+  `decode_pool.quality_batch_task` / `sharpness_mask_task`, `ui/rejects.py` (`RejectsController`:
+  measure after the descriptors, derive on every change). Catalog schema v4 adds `item_quality`,
+  `suggestion_state`, `photo_group.dup_check`. "Suggested to remove" is a **view**: the gallery
+  model moves section keys after the last group (`GalleryModel.set_section`, headings are
+  `GroupInfo` ids `rejects:<REASON>`); group membership never changes, so a photo taken back is
+  in its group again. Answers are `SuggestionChange`s (marks + states, one undo step); `set_mark`
+  routes through `RejectsController.mark_change`. UI tests run with `rejects.level = off` unless a
+  test stores measurements (`tests/ui/test_rejects.py`).
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.

@@ -27,12 +27,14 @@ from laica.core.models import (
     RestoreDecision,
     Stack,
     StackChange,
+    SuggestionChange,
+    SuggestionState,
     validate_mark,
     validate_rating,
 )
 from laica.core.session_store import SessionStore
 
-Change = DecisionChange | GroupingChange | StackChange | PeopleChange
+Change = DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange
 
 
 def mark_change(session: FolderSession, keys: Sequence[str], mark: Mark) -> DecisionChange:
@@ -89,6 +91,11 @@ class DecisionHistory:
         # the direction) and reported back through ``on_people_change``.
         self.write_people: Callable[[PeopleChange, bool], object] = lambda _c, _u: None
         self.on_people_change: Callable[[PeopleChange, bool], None] = lambda _c, _u: None
+        # Feature 006: answers to removal suggestions (states written here, the UI re-derives).
+        self.write_suggestions: Callable[[Mapping[str, SuggestionState | None]], object] = (
+            lambda states: store.save_suggestion_states(session.folder_path, states)
+        )
+        self.on_suggestion_change: Callable[[SuggestionChange, bool], None] = lambda _c, _u: None
 
     def _store_stacks(self, stacks: Sequence[Stack], removed: tuple[str, ...],
                       dismiss: Sequence[Sequence[str]], undismiss: Sequence[Sequence[str]]) -> None:
@@ -162,7 +169,21 @@ class DecisionHistory:
         self.write_people(change, undo)
         self.on_people_change(change, undo)
 
+    def _suggestions(self, change: SuggestionChange, undo: bool) -> None:
+        if undo:
+            if change.mark_after is not None:
+                self._write(DecisionKind.MARK, dict(change.marks_before))
+            self.write_suggestions(change.states_before)
+        else:
+            if change.mark_after is not None:
+                self._write(DecisionKind.MARK, {k: change.mark_after for k in change.item_keys})
+            self.write_suggestions(change.states_after)
+        self.on_suggestion_change(change, undo)
+
     def _do(self, change: Change) -> None:
+        if isinstance(change, SuggestionChange):
+            self._suggestions(change, undo=False)
+            return
         if isinstance(change, PeopleChange):
             self._people(change, undo=False)
             return
@@ -177,6 +198,9 @@ class DecisionHistory:
             self._set_restore_decision(RestoreDecision.RESTORED, self.session.restored_from)
 
     def _undo_one(self, change: Change) -> None:
+        if isinstance(change, SuggestionChange):
+            self._suggestions(change, undo=True)
+            return
         if isinstance(change, PeopleChange):
             self._people(change, undo=True)
             return
@@ -224,6 +248,11 @@ class DecisionHistory:
         self._undo.clear()
         self._undo.extend(kept)
         self._redo = [c for c in self._redo if not touches(c)]
+
+    def apply_suggestions(self, change: SuggestionChange) -> None:
+        """Answer removal suggestions (feature 006): marks and states in one undoable step."""
+        self._suggestions(change, undo=False)
+        self._push(change)
 
     def apply_stacks(self, change: StackChange) -> None:
         """Write a stack edit to the store, report it and make it undoable (feature 004)."""

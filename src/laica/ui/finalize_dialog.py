@@ -59,8 +59,11 @@ class FinalizeDialog(QDialog):
         thumbnail: Callable[[str], QImage | None],
         bridge: GuiBridge,
         stack_label: Callable[[str], str | None] = lambda _key: None,
+        open_suggestions: int = 0,
     ) -> None:
         super().__init__(parent)
+        self.open_suggestions = open_suggestions  # feature 006: not rejected, not removed (FR-017)
+        self.review_requested = False
         self.stack_label = stack_label  # feature 004: "Exposure bracket · frame 2 of 5" per photo
         self.session = session
         self.history = history
@@ -87,6 +90,15 @@ class FinalizeDialog(QDialog):
         self.unmarked = QLabel()
         self.unmarked.setObjectName("dim")
         lay.addWidget(self.unmarked)
+        self.suggestions = QLabel()
+        self.suggestions.setWordWrap(True)
+        self.suggestions.setStyleSheet(f"color: {theme.SUGGEST};")
+        n = open_suggestions
+        self.suggestions.setText(
+            f"{n} suggestion{'s' if n != 1 else ''} to remove not decided yet — they stay on disk. "
+            "Press R to review them first." if n else "")
+        self.suggestions.setVisible(bool(n))
+        lay.addWidget(self.suggestions)
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(2)
@@ -135,6 +147,13 @@ class FinalizeDialog(QDialog):
         self.tree.setFocus()
         if self.tree.topLevelItemCount():
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
+
+    def review_suggestions(self) -> None:
+        """R: close without changes and go to "Suggested to remove" (feature 006)."""
+        if not self.open_suggestions:
+            return
+        self.review_requested = True
+        self.reject()
 
     # -- tree ----------------------------------------------------------------------------
 

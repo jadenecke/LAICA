@@ -227,6 +227,47 @@ def face_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, lis
     return out
 
 
+def quality_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, bytes | None]]:
+    """Quality measurements of several photos (feature 006, research R1): ``(item key, signature,
+    packed measurement)`` per item; ``None`` if the photo cannot be read. Never raises for one item.
+    """
+    import numpy as np
+
+    from laica.core.quality import QUALITY_EDGE, measure, pack
+
+    out: list[tuple[str, str, bytes | None]] = []
+    for it in items:
+        try:
+            res = load_preview(it, folder, QUALITY_EDGE)
+            if isinstance(res, PreviewFailure):
+                out.append((it.base_key, it.signature, None))
+                continue
+            grey = np.asarray(res.image.convert("L"), dtype=np.float32) / 255.0
+            out.append((it.base_key, it.signature, pack(measure(grey))))
+        except Exception:  # noqa: BLE001 - one bad photo must not fail the batch
+            log.debug("quality measurement failed for %s", it.base_key, exc_info=True)
+            out.append((it.base_key, it.signature, None))
+    return out
+
+
+def sharpness_mask_task(item: Item, folder: Path, edge: int) -> tuple[str, str, int, int, bytes] | None:
+    """The sharpness mask of one photo (feature 006 US6, research R12): ``(key, signature, width,
+    height, zlib-compressed alpha bytes)`` at the preview size (long edge ≤ ``edge``)."""
+    import zlib
+
+    import numpy as np
+
+    from laica.core.quality import sharpness_mask
+
+    res = load_preview(item, folder, edge)
+    if isinstance(res, PreviewFailure):
+        return None
+    grey = np.asarray(res.image.convert("L"), dtype=np.float32) / 255.0
+    mask = sharpness_mask(grey)
+    h, w = mask.shape
+    return item.base_key, item.signature, w, h, zlib.compress(mask.tobytes(), 1)
+
+
 def _init_worker() -> None:
     # Background work: the GUI process must win any contention for CPU time.
     if hasattr(os, "nice"):

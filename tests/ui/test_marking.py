@@ -79,7 +79,8 @@ def test_status_counts(qtbot, window: MainWindow, sample_folder: Path) -> None: 
     press(qtbot, window, Qt.Key.Key_X)
     total = len(window.model.items)
     counts = {name: label.text() for name, label in window.sidebar.count_labels.items()}
-    assert counts == {"Kept": "1", "Rejected": "1", "Unmarked": str(total - 2), "Rated": "0"}
+    assert counts == {"Kept": "1", "Rejected": "1", "Unmarked": str(total - 2), "Rated": "0",
+                      "Suggested to remove": "0"}
     assert window.sidebar.progress_text.text() == f"2 of {total} decided"
 
 

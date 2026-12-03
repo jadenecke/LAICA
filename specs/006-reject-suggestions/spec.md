@@ -94,6 +94,8 @@ only at the edge of the frame. They may be revisited in a later feature.
   smaller face further back is fine); the reason applies only when **every** usable face is soft
   while something else is sharp. The **focus point is not used**, because the user focuses and
   recomposes (focus fixed, camera shifted sideways / up / down), so it does not mark the subject.
+- Implementation note (T046): **"Eyes closed" is left out** of this feature — no closed-eye model
+  with a clearly permissive licence (model and training data) was found; it can be added later.
 - Change request: a **sharpness mask** overlay in the large view and the comparison view shows
   which areas of a photo are sharp (for any photo, not only suggested ones), switched on and off
   with one key (User Story 6).

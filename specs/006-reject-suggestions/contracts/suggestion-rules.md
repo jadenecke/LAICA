@@ -22,7 +22,7 @@ and SuggestionState, the level and the reason switches.
 | `ACCIDENTAL_STD` / `ACCIDENTAL_DETAIL` | ≤ 0.04 / ≤ 0.05 | ≤ 0.06 / ≤ 0.08 | low contrast and almost no edges, and blurred |
 | `EYES_CLOSED` | ≥ 0.90 | ≥ 0.80 | per face, both eyes; every face ≥ `FACE_MIN_WIDTH` |
 | `DUP_SIM` / `DUP_GAP` / `DUP_RATIO` | ≥ 0.92 / ≤ 2 s / ≤ 0.60 | ≥ 0.90 / ≤ 3 s / ≤ 0.70 | weaker near-duplicate |
-| `SHARP_REF` | calibrated | | gradient energy of a typical sharp photo at `QUALITY_EDGE` |
+| `SHARP_REF` | 0.08 | | tile score of a typical sharp photo at `QUALITY_EDGE`; set on 233 of the user's samples (2026-12-03: failed frames ≤ 0.17, a sharp night shot 0.26, typical photos ≥ 0.5) |
 
 All values are provisional (calibration task at the end of feature 006, SC-001 / SC-002). A change
 of the measurements bumps `QUALITY_VERSION`; a change of limits does not (reasons are derived).
@@ -46,7 +46,7 @@ of the measurements bumps `QUALITY_VERSION`; a change of limits does not (reason
 7. **EXPOSURE**: dark share ≥ `DARK_SHARE` or bright share ≥ `BRIGHT_SHARE`, and not BLACK / WHITE.
 8. **ACCIDENTAL**: luminance std ≤ `ACCIDENTAL_STD`, detail ≤ `ACCIDENTAL_DETAIL` and BLURRED would
    apply; listed instead of BLURRED.
-9. **EYES_CLOSED**: face recognition on; ≥ 1 face ≥ `FACE_MIN_WIDTH`; every such face has
+9. **EYES_CLOSED** (not active: no licensed eye-state model, research R6 result): face recognition on; ≥ 1 face ≥ `FACE_MIN_WIDTH`; every such face has
    `eyes_closed` ≥ `EYES_CLOSED`; faces without a measurement → not suggested.
 10. **DUPLICATE** (only in groups with the switch on): research R7; never the reference, never a
     photo marked keep; shown as a tab in the group, never in the section.

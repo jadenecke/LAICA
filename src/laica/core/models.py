@@ -181,6 +181,13 @@ SETTING_DEFAULTS: dict[str, str] = {
     # Information sidebar
     "view.sidebar": "true",
     "view.sidebar_layout": "",  # dragged section heights, JSON {title: px}; "" = natural heights
+    # Feature 006 (specs/006-reject-suggestions/data-model.md, Preferences)
+    "rejects.level": "cautious",  # cautious, normal, off
+    "rejects.off": "",  # reasons switched off, comma-separated
+    "rejects.duplicates": "false",  # weaker near-duplicates for all groups
+    "rejects.section_open": "true",
+    "view.sharpness_mask": "false",
+    "view.sharpness_mask_colour": "accent",  # accent or contrast
     # Feature 003 (specs/003-photo-groups/data-model.md, Preferences)
     "view.groups": "true",
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each
@@ -687,6 +694,40 @@ class PeopleChange:
     @property
     def item_keys(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys(f.item for f in (*self.faces_after, *self.faces_before)))
+
+
+class SuggestionStatus(StrEnum):
+    """Feature 006, data-model.md SuggestionState.state."""
+
+    CONFIRMED = "CONFIRMED"  # rejected from the "Suggested to remove" section (stays there)
+    DISMISSED = "DISMISSED"  # taken back: not suggested again for ``reasons``
+
+
+@dataclass(frozen=True)
+class SuggestionState:
+    """data-model.md SuggestionState: the user's answer to a removal suggestion."""
+
+    state: SuggestionStatus
+    reasons: tuple[str, ...]
+    signature: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "state", SuggestionStatus(self.state))
+        object.__setattr__(self, "reasons", tuple(self.reasons))
+
+
+@dataclass(frozen=True)
+class SuggestionChange:
+    """One undoable answer to removal suggestions (data-model.md SuggestionChange): marks and
+    suggestion states change together; undo restores both. ``mark_after`` None = marks unchanged;
+    a state of None = no state (an open suggestion again)."""
+
+    item_keys: tuple[str, ...]
+    marks_before: Mapping[str, Mark]
+    mark_after: Mark | None
+    states_before: Mapping[str, SuggestionState | None]
+    states_after: Mapping[str, SuggestionState | None]
+    label: str
 
 
 @dataclass(frozen=True)

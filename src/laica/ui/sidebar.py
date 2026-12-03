@@ -40,7 +40,8 @@ WIDTH = 272
 PEOPLE_HEIGHT = 240  # the People section's height until the user drags it
 # Filter chips (feature 003, research G14): label → what it filters.
 FILTER_CHIPS = ("Kept", "Rejected", "Unmarked", "Unrated", "Clear", "★1", "★2", "★3", "★4", "★5",
-                "HDR", "Brackets", "Panoramas", "Plain")  # feature 004: type chips
+                "HDR", "Brackets", "Panoramas", "Plain",  # feature 004: type chips
+                "Suggested")  # feature 006: "Suggested to remove"
 PHOTO_LABELS = (
     "File", "Captured", "Camera", "Lens", "Focal length", "Aperture", "Shutter", "ISO", "Exposure",
     "Position", "Mark", "Rating",
@@ -241,6 +242,7 @@ class Sidebar(QScrollArea):
         for row, (name, symbol, color) in enumerate((
             ("Kept", "✓", theme.KEEP), ("Rejected", "✕", theme.REJECT),
             ("Unmarked", "○", theme.TEXT_DIM), ("Rated", "★", theme.STAR),
+            ("Suggested to remove", "?", theme.SUGGEST),
         )):
             label = QLabel(f"<span style='color:{color}'>{symbol}</span>&nbsp;&nbsp;{name}")
             value = QLabel("—")
@@ -398,9 +400,10 @@ class Sidebar(QScrollArea):
         self.folder_path.set_full_text(path)
         self.folder_count.setText(f"{count} photo{'' if count == 1 else 's'}")
 
-    def set_counts(self, kept: int, rejected: int, unmarked: int, rated: int) -> None:
+    def set_counts(self, kept: int, rejected: int, unmarked: int, rated: int, suggested: int = 0) -> None:
         total = kept + rejected + unmarked
-        for name, n in (("Kept", kept), ("Rejected", rejected), ("Unmarked", unmarked), ("Rated", rated)):
+        for name, n in (("Kept", kept), ("Rejected", rejected), ("Unmarked", unmarked), ("Rated", rated),
+                        ("Suggested to remove", suggested)):
             self.count_labels[name].setText(str(n) if total else "—")
         self.progress.setRange(0, max(1, total))
         self.progress.setValue(kept + rejected)

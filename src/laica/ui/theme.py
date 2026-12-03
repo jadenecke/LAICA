@@ -22,6 +22,10 @@ GROUP_CURRENT = "#2d3b4e"  # band of the group the selected photo belongs to
 GROUP_DROP = "#36485f"
 TYPE_BADGE = "#c9b3ff"  # feature 004: image-type badge text (camera marking)
 TYPE_SUGGESTED = "#ffd27a"  # badge text of a stack LAICA suggests
+SUGGEST = "#ff9f43"  # feature 006: a removal suggestion (distinct from a reject, Principle II)
+SECTION_BAND = "#33281f"  # band of the "Suggested to remove" section
+MASK_ACCENT = "#3ee07a"  # sharpness mask, default colour
+MASK_CONTRAST = "#ff2fd0"  # sharpness mask on bright photos
 SELECTED_CELL = "#3a3e45"  # a selected photo's cell (lighter than the bands)  # band of the group a drag would drop into
 
 STYLE_SHEET = f"""

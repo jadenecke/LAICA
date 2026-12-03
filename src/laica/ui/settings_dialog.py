@@ -8,8 +8,10 @@ from collections.abc import Callable
 
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -27,7 +29,8 @@ class SettingsDialog(QDialog):
                  on_shortcuts: Callable[[], None] | None = None,
                  faces_enabled: Callable[[], bool] | None = None,
                  on_toggle_faces: Callable[[], None] | None = None,
-                 on_clear_people: Callable[[], None] | None = None) -> None:
+                 on_clear_people: Callable[[], None] | None = None,
+                 on_suggestions: Callable[[], None] | None = None) -> None:
         super().__init__(parent)
         self.store = store
         self.setWindowTitle("Settings")
@@ -89,6 +92,46 @@ class SettingsDialog(QDialog):
         people_row.addWidget(self.clear_people_button)
         lay.addLayout(people_row)
 
+        # Feature 006: suggested rejects — level, reasons, near-duplicates, sharpness mask colour
+        from laica.core.rejects import LABELS, Reason
+
+        self.on_suggestions = on_suggestions or (lambda: None)
+        title = QLabel("Suggestions to remove")
+        title.setStyleSheet("font-weight: 600; margin-top: 6px;")
+        lay.addWidget(title)
+        level_row = QHBoxLayout()
+        level_row.setContentsMargins(0, 0, 0, 0)
+        level_row.addWidget(QLabel("How eager:"))
+        self.level = QComboBox()
+        for value, text in (("cautious", "Cautious — only clear failures"), ("normal", "Normal — also borderline photos"),
+                            ("off", "Off — no suggestions")):
+            self.level.addItem(text, value)
+        self.level.currentIndexChanged.connect(lambda _i: self._set("rejects.level", str(self.level.currentData())))
+        level_row.addWidget(self.level, 1)
+        lay.addLayout(level_row)
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 2, 0, 0)
+        self.reasons: dict[str, QCheckBox] = {}
+        shown = [r for r in Reason if r not in (Reason.DUPLICATE, Reason.EYES_CLOSED)]  # eyes: no licensed model
+        for i, reason in enumerate(shown):
+            box = QCheckBox(LABELS[reason])
+            box.toggled.connect(lambda _v: self._save_reasons())
+            grid.addWidget(box, i // 2, i % 2)
+            self.reasons[reason.value] = box
+        lay.addLayout(grid)
+        self.duplicates = QCheckBox("Weaker near-duplicates in every group (otherwise per group: ⌘⇧D / Ctrl+Shift+D)")
+        self.duplicates.toggled.connect(lambda v: self._set("rejects.duplicates", "true" if v else "false"))
+        lay.addWidget(self.duplicates)
+        self.mask_contrast = QCheckBox("Sharpness mask in magenta (easier to see on bright, green photos)")
+        self.mask_contrast.toggled.connect(
+            lambda v: self._set("view.sharpness_mask_colour", "contrast" if v else "accent"))
+        lay.addWidget(self.mask_contrast)
+        hint5 = QLabel("Suggestions never remove anything: you reject them, or take them back.")
+        hint5.setObjectName("dim")
+        hint5.setContentsMargins(0, 0, 0, 10)
+        lay.addWidget(hint5)
+        self._load_suggestions()
+
         row = QHBoxLayout()
         self.shortcuts_button = QPushButton("Keyboard shortcuts…")
         self.shortcuts_button.setToolTip("Change any shortcut to your own keys")
@@ -108,8 +151,32 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         lay.addWidget(buttons)
 
+    def _set(self, key: str, value: str) -> None:
+        if self.store.get_setting(key) != value:
+            self.store.set_setting(key, value)
+            self.on_suggestions()
+
+    def _save_reasons(self) -> None:
+        off = ",".join(r for r, box in self.reasons.items() if not box.isChecked())
+        self._set("rejects.off", off)
+
+    def _load_suggestions(self) -> None:
+        widgets = [self.level, self.duplicates, self.mask_contrast, *self.reasons.values()]
+        for w in widgets:
+            w.blockSignals(True)
+        level = self.store.get_setting("rejects.level") or "cautious"
+        self.level.setCurrentIndex(max(0, self.level.findData(level)))
+        off = set((self.store.get_setting("rejects.off") or "").split(","))
+        for r, box in self.reasons.items():
+            box.setChecked(r not in off)
+        self.duplicates.setChecked(self.store.get_bool("rejects.duplicates"))
+        self.mask_contrast.setChecked(self.store.get_setting("view.sharpness_mask_colour") == "contrast")
+        for w in widgets:
+            w.blockSignals(False)
+
     def _reload(self) -> None:
         """Show the values after a reset."""
+        self._load_suggestions()
         for box, key in ((self.auto_advance, "auto_advance"), (self.full_raw, "full_raw_zoom"),
                          (self.reopen_last, "startup.reopen_last")):
             box.blockSignals(True)

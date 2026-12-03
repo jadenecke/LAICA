@@ -125,6 +125,15 @@ CONTRACT = [
     (S, "M", "board.merge"), (S, "F2", "board.name"), (S, "S", "board.similar"), (S, "O", "board.reorder"),
     (S, "Shift+S", "board.singles"), (S, "Delete", "board.ignore"), (S, "Backspace", "board.ignore"),
     (S, "Mod+Z", "edit.undo"),
+    # Feature 006 (specs/006-reject-suggestions/contracts/keyboard-shortcuts.md)
+    *[(ctx, spec, aid) for ctx in (G, L) for spec, aid in (
+        ("Shift+R", "rejects.jump"), ("B", "rejects.next"), ("Shift+B", "rejects.prev"),
+        ("Mod+Shift+B", "rejects.reject_all"), ("D", "rejects.dismiss"),
+        ("Mod+Shift+D", "rejects.group_duplicates"), ("Alt+Shift+X", "rejects.group_reject_marked"),
+        ("Alt+B", "filter.suggested"))],
+    (L, "Shift+D", "rejects.details"),
+    (L, "Shift+S", "view.sharpness_mask"), (C, "Shift+S", "view.sharpness_mask"),
+    (F, "R", "finalize.review_suggestions"),
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

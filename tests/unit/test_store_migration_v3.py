@@ -67,10 +67,10 @@ def test_v2_catalog_is_upgraded_in_place(tmp_path: Path) -> None:
     assert [g.members for g in store.load_groups(folder)] == [("a", "b")]
     assert store.load_stacks(folder) == [] and store.dismissed_sets(folder) == set()
     store.close()
-    assert SCHEMA_VERSION == 3
+    assert SCHEMA_VERSION >= 3
     assert _tables(db) >= V3_TABLES
     conn = sqlite3.connect(db)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     conn.close()
 
 
@@ -78,7 +78,7 @@ def test_newer_catalog_opens_read_only(tmp_path: Path) -> None:
     db = tmp_path / "s.sqlite3"
     SessionStore(db).close()
     conn = sqlite3.connect(db)
-    conn.execute("PRAGMA user_version = 4")
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
     conn.commit()
     conn.close()
     store = SessionStore(db)

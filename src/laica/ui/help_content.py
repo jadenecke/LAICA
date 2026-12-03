@@ -138,7 +138,20 @@ frames in the large view. {key:people.library} opens the person library, where {
 about a person and you can delete a
 person or clear all people data — that cannot be undone, and your photos are never touched.</p>
 
-<h3>9. Finish</h3>
+<h3>9. Suggestions to remove</h3>
+<p>LAICA looks at every photo on this computer and collects the obvious failures — black or white
+frames, blurred photos, a soft face while something else is sharp, badly exposed or accidental
+shots — under “Suggested to remove” after the last group, each with its reason. Nothing is rejected
+until you say so: {key:rejects.reject_all} rejects all of them (they stay in that section),
+{key:cull.reject} one. {key:rejects.dismiss} (“Not a reject”), {key:cull.keep} or {key:cull.clear}
+puts a photo back into its group — a single stays a single — and it is not suggested again.
+{key:rejects.jump} goes to the section, {key:rejects.next} to the next suggestion,
+{key:rejects.details} in the large view shows why. {key:view.sharpness_mask} colours the sharp
+areas of any photo in the large view and the comparison. For bursts, {key:rejects.group_duplicates}
+marks the weaker near-duplicates of a group in place; {key:rejects.group_reject_marked} rejects them.
+How eager LAICA is, and which reasons it uses, is in the settings.</p>
+
+<h3>10. Finish</h3>
 <p>{key:file.export} moves the kept photos into one folder per group (singles together in
 “Singles”, each stack in its own folder inside its group) after an overview; rejected and
 unmarked photos stay. {key:filter.mark_unmarked} and

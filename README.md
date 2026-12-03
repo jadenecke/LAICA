@@ -28,6 +28,10 @@ folder only after you have reviewed and confirmed a list of them.
   kept in a separate `people.sqlite3` in the per-user data folder; deleting a person, a folder's
   faces or all people data removes it completely (the file is rewritten), and it can be switched
   off in the People menu.
+- **Suggestions never remove anything.** LAICA suggests obvious failures (black or white frames,
+  blurred photos, a soft face while something else is sharp, badly exposed or accidental shots) in
+  a separate "Suggested to remove" section; only you reject them, and a photo taken back returns to
+  its group.
 
 ## Licences
 

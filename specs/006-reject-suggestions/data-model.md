@@ -46,8 +46,9 @@ the section (it is a tab in the group, FR-015b).
 
 ## Group duplicate switch (column `photo_group.dup_check`, int 0/1)
 
-Default 0. Group edits (feature 003): rename keeps it; merge → on if either was on; split → both
-parts take it; a new group → 0. Settings switch "for all groups" is the preference
+Default 0. Group edits (feature 003) carry it by members: a group after an edit has it when any
+group it took members from had it — rename keeps it, merge → on if either was on, split → both
+parts, a new group made from photos of a switched-on group → on. Settings switch "for all groups" is the preference
 `rejects.duplicates` (default off).
 
 ## SuggestionChange (undo history)

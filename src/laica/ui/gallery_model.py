@@ -36,6 +36,9 @@ GroupRole = Qt.ItemDataRole.UserRole + 4
 TypeRole = Qt.ItemDataRole.UserRole + 5
 StackRole = Qt.ItemDataRole.UserRole + 6
 PeopleRole = Qt.ItemDataRole.UserRole + 7  # feature 005: (number of persons, only suggested?)
+SuggestionRole = Qt.ItemDataRole.UserRole + 8  # feature 006: SuggestionInfo or None
+SECTION_PREFIX = "rejects:"  # GroupInfo.group_id of the "Suggested to remove" headings
+SECTION_TINT = 2  # GroupInfo.tint of the section's bands
 
 # Feature 004 type filters (FR-019): what each shows.
 TYPE_FILTERS = {"composites": "Composites / HDR", "brackets": "Brackets", "panoramas": "Panoramas",
@@ -67,6 +70,19 @@ class GroupInfo:
     position: int  # 0-based index of the item within its group
     day: date | None
     day_start: bool  # first photo of its day in gallery order
+
+@dataclass(frozen=True)
+class SuggestionInfo:
+    """Feature 006: a tile's removal suggestion as the delegate shows it."""
+
+    reasons: tuple[str, ...]  # labels, in section order
+    confirmed: bool  # rejected from the section
+    weaker_than: str | None = None  # near-duplicate tab: the sharper frame's display name
+
+
+def is_section(group_id: str | None) -> bool:
+    return bool(group_id) and str(group_id).startswith(SECTION_PREFIX)
+
 
 _MAX_TIME = datetime.max
 
@@ -116,6 +132,13 @@ class GalleryModel(QAbstractListModel):
         self.open_stacks: set[str] = set()
         # Feature 005: who is in a photo, set by the window: key → (persons, all only suggested)
         self.people_of: Callable[[str], tuple[int, bool]] = lambda _key: (0, False)
+        # Feature 006: the "Suggested to remove" section (keys in section order, after all groups),
+        # its headings, the tiles' suggestions and the near-duplicate tabs.
+        self.section: list[str] = []
+        self._section_set: set[str] = set()
+        self._section_heading: dict[str, tuple[str, str, int, bool]] = {}
+        self.dup_of: dict[str, str] = {}
+        self.suggestion_of: Callable[[str], SuggestionInfo | None] = lambda _key: None
 
     # -- Qt model API --------------------------------------------------------------------
 
@@ -138,6 +161,8 @@ class GalleryModel(QAbstractListModel):
             return self.stack_info(it.base_key)
         if role == PeopleRole:
             return self.people_of(it.base_key)
+        if role == SuggestionRole:
+            return self.suggestion_of(it.base_key)
         if role == ThumbRole:
             img = self.thumbs.get(it.base_key)
             if img is None and it.preview_state in (PreviewState.PENDING, PreviewState.READY):
@@ -178,6 +203,15 @@ class GalleryModel(QAbstractListModel):
                 and self.sort_order is SortOrder.CAPTURE_TIME)
 
     def _arranged(self, items: list[Item]) -> list[Item]:
+        """Group order (or the sort order), then the "Suggested to remove" section (feature 006)."""
+        arranged = self._arranged_groups(items)
+        if not self._section_set:
+            return arranged
+        by_key = {it.base_key: it for it in arranged}
+        tail = [by_key[k] for k in self.section if k in by_key]
+        return [it for it in arranged if it.base_key not in self._section_set] + tail
+
+    def _arranged_groups(self, items: list[Item]) -> list[Item]:
         if self.groups_shown:
             assert self.grouping is not None
             by_key = {it.base_key: it for it in items}
@@ -217,8 +251,27 @@ class GalleryModel(QAbstractListModel):
             self.groups_enabled = enabled
         self._rearrange()
 
+    def set_section(self, keys: list[str], headings: dict[str, tuple[str, str, int, bool]],
+                    dup_of: dict[str, str]) -> None:
+        """Feature 006: show ``keys`` after the last group, under their reason headings."""
+        same = keys == self.section and headings == self._section_heading
+        changed_tabs = set(dup_of.items()) ^ set(self.dup_of.items())
+        self.dup_of = dict(dup_of)
+        if same:
+            if changed_tabs:
+                self.refresh({k for k, _ref in changed_tabs})
+            return
+        self.section = list(keys)
+        self._section_set = set(keys)
+        self._section_heading = dict(headings)
+        self._rearrange()
+
+    def in_section(self, key: str) -> bool:
+        return key in self._section_set
+
     def _update_group_info(self) -> None:
         self._group_info = {}
+        self._update_section_info()
         if not self.groups_shown:
             return
         g = self.grouping
@@ -238,6 +291,21 @@ class GalleryModel(QAbstractListModel):
                                                   day_start)
             first_day = False
             last_day = grp.day
+        self._update_section_info()
+
+    def _update_section_info(self) -> None:
+        """Section tiles get a heading per reason instead of their group (the group itself is
+        unchanged: taking a photo back shows it there again, research R8)."""
+        position: dict[str, int] = {}
+        for key in self.section:
+            heading = self._section_heading.get(key)
+            if heading is None:
+                continue
+            gid, label, size, _confirmed = heading
+            i = position.get(gid, 0)
+            position[gid] = i + 1
+            self._group_info[key] = GroupInfo(gid, f"Suggested to remove · {label}", SECTION_TINT, size, i,
+                                              None, False)
 
     def group_info(self, key: str) -> GroupInfo | None:
         return self._group_info.get(key)
@@ -354,19 +422,23 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         self.collapse_stacks = True  # feature 004: a closed stack shows only its cover
         self.type_filter: str | None = None  # feature 004: a key of TYPE_FILTERS
         self.person_filter: PersonFilter | None = None  # feature 005
+        self.suggested_only = False  # feature 006: only the "Suggested to remove" section
         self.persons_of: Callable[[str], set[str]] = lambda _key: set()
         self.setDynamicSortFilter(False)
 
     @property
     def active(self) -> bool:
         return (self.mark_filter is not None or self.min_rating > 0 or self.unrated_only
-                or self.type_filter is not None or self.person_filter is not None)
+                or self.type_filter is not None or self.person_filter is not None or self.suggested_only)
 
     def set_person_filter(self, flt: PersonFilter | None) -> None:
         self._refilter(lambda: setattr(self, "person_filter", flt))
 
     def set_type_filter(self, name: str | None) -> None:
         self._refilter(lambda: setattr(self, "type_filter", name))
+
+    def set_suggested_only(self, on: bool) -> None:
+        self._refilter(lambda: setattr(self, "suggested_only", on))
 
     def _refilter(self, apply: Callable[[], None]) -> None:
         if hasattr(self, "beginFilterChange"):  # Qt ≥ 6.10
@@ -406,6 +478,7 @@ class GalleryFilterProxy(QSortFilterProxyModel):
             self.unrated_only = False
             self.type_filter = None
             self.person_filter = None
+            self.suggested_only = False
 
         self._refilter(apply)
 
@@ -425,6 +498,8 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         if self.type_filter is not None and model.type_group(it.base_key) != self.type_filter:
             return False
         if self.person_filter is not None and not self.person_filter.matches(self.persons_of(it.base_key)):
+            return False
+        if self.suggested_only and not model.in_section(it.base_key):
             return False
         return self.accepts(it)
 

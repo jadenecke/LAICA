@@ -76,6 +76,15 @@ HINTS: dict[str, list[tuple[tuple[str, ...], str]]] = {
         (("people.ignore",), "Ignore these faces"),
         (("people.leave",), "Back to the photos"),
     ],
+    # Feature 006: a suggested photo is selected
+    "suggested": [
+        (("cull.reject",), "Reject (stays in the section)"),
+        (("rejects.dismiss",), "Not a reject: back to its group"),
+        (("cull.keep",), "Keep: back to its group"),
+        (("rejects.next", "rejects.prev"), "Next / previous suggestion"),
+        (("rejects.reject_all",), "Reject all suggested"),
+        (("rejects.details",), "Show why (large view)"),
+    ],
     "compare": [
         (("compare.focus_left", "compare.focus_right"), "Move between photos"),
         (("compare.remove",), "Reject the focused photo"),

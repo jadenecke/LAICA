@@ -16,14 +16,18 @@ from laica.core.models import Item, Mark, PairType, PreviewState
 from laica.imaging.thumbnail_cache import ByteLRU
 from laica.ui import theme
 from laica.ui.gallery_model import (
+    SECTION_TINT,
     GroupInfo,
     GroupRole,
     ItemRole,
     PeopleRole,
     StackInfo,
     StackRole,
+    SuggestionInfo,
+    SuggestionRole,
     ThumbRole,
     TypeRole,
+    is_section,
 )
 
 CELL_PAD = 6
@@ -170,6 +174,7 @@ class GalleryDelegate(QStyledItemDelegate):
         self.paint_stack(painter, option, image_rect, it.base_key, index.data(StackRole))
         self.paint_people(painter, image_rect, it.base_key, index.data(PeopleRole))
         self.paint_mark(painter, image_rect, it)
+        self.paint_suggestion(painter, image_rect, index.data(SuggestionRole))
         self.paint_rating(painter, image_rect, it)
         if it.missing:
             self._paint_center_note(painter, image_rect, "Missing on disk", theme.REJECT)
@@ -228,6 +233,7 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.save()
         painter.setClipRect(rect)
         color = (theme.GROUP_DROP if target else theme.GROUP_CURRENT if current
+                 else theme.SECTION_BAND if g.tint == SECTION_TINT
                  else theme.GROUP_TINT_A if g.tint == 0 else theme.GROUP_TINT_B)
         painter.fillPath(path, QColor(color))
         painter.restore()
@@ -246,7 +252,11 @@ class GalleryDelegate(QStyledItemDelegate):
         A suggested name starts with the date, which the day's first photo already shows; the
         pill leaves it out ("09-41 Series 3").
         """
-        if g.size < 2 or (prev is not None and prev.group_id == g.group_id):
+        if prev is not None and prev.group_id == g.group_id:
+            return None
+        if is_section(g.group_id):
+            return f"{g.name} ({g.size})"
+        if g.size < 2:
             return None
         day = g.day.isoformat() if g.day is not None else ""
         if day and g.name.startswith(day + " "):
@@ -537,6 +547,33 @@ class GalleryDelegate(QStyledItemDelegate):
             painter.drawLine(int(c.x() - s), int(c.y() - s), int(c.x() + s), int(c.y() + s))
             painter.drawLine(int(c.x() - s), int(c.y() + s), int(c.x() + s), int(c.y() - s))
         painter.restore()
+
+    def paint_suggestion(self, painter: QPainter, image_rect: QRect, info: object) -> None:
+        """Feature 006: a dashed frame and the reason for a removal suggestion (visibly not a
+        reject, FR-009); a rejected suggestion keeps only the reason; a near-duplicate tab names
+        the sharper frame."""
+        if not isinstance(info, SuggestionInfo):
+            return
+        painter.save()
+        if not info.confirmed:
+            pen = QPen(QColor(theme.SUGGEST), 2, Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRectF(image_rect).adjusted(1, 1, -1, -1))
+        if info.weaker_than:
+            text = f"Weaker than {info.weaker_than}"
+        else:
+            text = info.reasons[0] if info.reasons else ""
+            if len(info.reasons) > 1:
+                text += f" +{len(info.reasons) - 1}"
+        painter.setFont(self._badge_font(painter))
+        fm = painter.fontMetrics()
+        text = fm.elidedText(text, Qt.TextElideMode.ElideRight, max(20, image_rect.width() - 40))
+        w = fm.horizontalAdvance(text) + 8
+        fg = theme.TEXT_DIM if info.confirmed else theme.SUGGEST
+        painter.restore()
+        self._paint_pill(painter, image_rect.center().x() - w / 2, image_rect.top() + 6, text, fg,
+                         QColor(0, 0, 0, 190))
 
     def paint_rating(self, painter: QPainter, image_rect: QRect, it: Item) -> None:
         """Star rating, bottom-right; legible at every size without hiding the image."""

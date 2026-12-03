@@ -40,6 +40,8 @@ from laica.core.models import (
     StackKind,
     StackOrigin,
     StoredItem,
+    SuggestionState,
+    SuggestionStatus,
     validate_mark,
     validate_rating,
 )
@@ -49,7 +51,7 @@ from laica.platform.paths import normalise_folder_path
 if TYPE_CHECKING:
     from laica.core.export import ExportPlan, ExportResult
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Version 1 (features 001, 002). Version 2 (feature 003) only adds tables (_SCHEMA_V2), so a
 # version-1 catalog is upgraded in place by creating them.
@@ -205,7 +207,38 @@ CREATE TABLE IF NOT EXISTS pano_pair (
 );
 """
 
-_SCHEMA = SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3
+# Feature 006 (specs/006-reject-suggestions/data-model.md): quality measurements, answers to
+# removal suggestions; plus the column photo_group.dup_check (added by ``_migrate_v4``).
+_SCHEMA_V4 = """
+CREATE TABLE IF NOT EXISTS item_quality (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    signature    TEXT NOT NULL,
+    version      INTEGER NOT NULL,
+    data         BLOB NOT NULL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS suggestion_state (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    state        TEXT NOT NULL CHECK (state IN ('CONFIRMED','DISMISSED')),
+    reasons      TEXT NOT NULL,
+    signature    TEXT NOT NULL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+"""
+
+_SCHEMA = SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4
+
+
+def _migrate_v4(conn: sqlite3.Connection) -> None:
+    """photo_group.dup_check (feature 006, data-model.md Group duplicate switch), default off."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(photo_group)")}
+    if "dup_check" not in cols:
+        conn.execute("ALTER TABLE photo_group ADD COLUMN dup_check INTEGER NOT NULL DEFAULT 0")
 _SET_SEP = "\x1f"
 
 
@@ -277,6 +310,7 @@ class SessionStore:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(_SCHEMA)
+            _migrate_v4(conn)
             if version < SCHEMA_VERSION:
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("PRAGMA foreign_keys=ON")
@@ -887,6 +921,74 @@ class SessionStore:
                 [(fkey, k, sig, d.version, d.phash_signed, d.grid, d.hist)
                  for k, sig, d in rows if k in known],
             )
+
+    # -- suggested rejects (feature 006, data-model.md) -----------------------------------------
+
+    def load_qualities(self, folder: Path) -> dict[str, tuple[str, int, bytes]]:
+        """``item key → (signature, version, packed measurement)`` (data-model.md QualityMeasure)."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT base_key, signature, version, data FROM item_quality WHERE folder_path=?", (fkey,)
+            ).fetchall()
+        return {r["base_key"]: (r["signature"], r["version"], bytes(r["data"])) for r in rows}
+
+    def save_qualities(self, folder: Path, rows: Sequence[tuple[str, str, int, bytes]]) -> None:
+        """Store ``(item key, signature, version, data)`` rows in one transaction."""
+        if not rows:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            known = {r["base_key"] for r in c.execute(
+                "SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            c.executemany(
+                "INSERT OR REPLACE INTO item_quality(folder_path, base_key, signature, version, data) "
+                "VALUES (?,?,?,?,?)",
+                [(fkey, k, sig, v, data) for k, sig, v, data in rows if k in known],
+            )
+
+    def suggestion_states(self, folder: Path) -> dict[str, SuggestionState]:
+        """The user's answers to removal suggestions (data-model.md SuggestionState)."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT base_key, state, reasons, signature FROM suggestion_state WHERE folder_path=?", (fkey,)
+            ).fetchall()
+        return {r["base_key"]: SuggestionState(SuggestionStatus(r["state"]),
+                                               tuple(x for x in r["reasons"].split(",") if x), r["signature"])
+                for r in rows}
+
+    def save_suggestion_states(self, folder: Path, states: Mapping[str, SuggestionState | None]) -> None:
+        """Write answers; ``None`` removes an item's answer (an open suggestion again)."""
+        if not states:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            known = {r["base_key"] for r in c.execute(
+                "SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            gone = [(fkey, k) for k, st in states.items() if st is None]
+            if gone:
+                c.executemany("DELETE FROM suggestion_state WHERE folder_path=? AND base_key=?", gone)
+            c.executemany(
+                "INSERT OR REPLACE INTO suggestion_state(folder_path, base_key, state, reasons, signature) "
+                "VALUES (?,?,?,?,?)",
+                [(fkey, k, st.state.value, ",".join(st.reasons), st.signature)
+                 for k, st in states.items() if st is not None and k in known],
+            )
+
+    def dup_check_groups(self, folder: Path) -> set[str]:
+        """Ids of the groups with "weaker near-duplicates" switched on (data-model.md)."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id FROM photo_group WHERE folder_path=? AND dup_check=1", (fkey,)).fetchall()
+        return {r["id"] for r in rows}
+
+    def set_dup_check(self, folder: Path, group_ids: Sequence[str], on: bool) -> None:
+        fkey = self.key(folder)
+        with self._tx() as c:
+            c.executemany("UPDATE photo_group SET dup_check=? WHERE id=? AND folder_path=?",
+                          [(1 if on else 0, gid, fkey) for gid in group_ids])
 
     # -- export log (feature 003, data-model.md ExportLog) --------------------------------
 

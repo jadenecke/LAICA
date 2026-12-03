@@ -1,0 +1,82 @@
+"""Quality measurements (feature 006, T003 / T032): exposure statistics, the sharpness map, the
+per-pixel sharpness mask, packing."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from laica.core import quality as Q
+from tests.helpers import quality_images as q
+
+FACE = (0.42, 0.35, 0.15, 0.2)
+
+
+def test_exposure_statistics() -> None:
+    b, w = Q.measure(q.black()), Q.measure(q.white())
+    assert b.black > 0.98 and b.p99 < 0.05 and b.white == 0
+    assert w.white > 0.98 and w.p01 > 0.95 and w.black == 0
+    mid = Q.measure(np.full((800, 1200), 0.5, dtype=np.float32))
+    assert abs(mid.mean - 0.5) < 1e-6 and mid.std < 1e-6
+
+
+def test_sharpness_map_separates_sharp_and_blurred() -> None:
+    sharp = Q.measure(q.sharp_texture())
+    soft = Q.measure(q.blurred(q.sharp_texture(), 8))
+    assert sharp.peak > 0.7 and sharp.detail > 0.9
+    assert soft.peak < 0.1 and soft.detail == 0
+
+
+def test_soft_area_is_found_by_the_tiles() -> None:
+    m = Q.measure(q.soft_area(q.sharp_texture(), (0.4, 0.3, 0.2, 0.3)))
+    assert m.peak > 0.7
+    assert m.area_max(FACE) < 0.1  # the soft region
+    assert m.area_max((0.05, 0.05, 0.2, 0.2)) > 0.7  # elsewhere sharp
+    assert m.area_max((0.45, 0.4, 0.03, 0.03)) < 0.1  # smaller than a tile: the tile under it
+
+
+def test_dark_but_sharp_is_not_blurred() -> None:
+    assert Q.measure(q.dark_but_sharp()).peak > 0.3
+
+
+def test_one_hot_tile_does_not_make_a_photo_sharp() -> None:
+    img = q.blurred(q.sharp_texture(), 8)
+    img[20:120, 20:120] = q.sharp_texture()[20:120, 20:120]  # one small sharp spot in one tile
+    m = Q.measure(img)
+    assert max(m.tiles) > 0.3 and m.peak < 0.15
+
+
+def test_pack_round_trip() -> None:
+    m = Q.measure(q.night_sky())
+    back = Q.unpack(Q.pack(m))
+    assert back.version == Q.QUALITY_VERSION
+    assert back.mean == pytest.approx(m.mean, rel=1e-6)
+    assert np.allclose(back.tiles, m.tiles, rtol=1e-3, atol=1e-4)
+    with pytest.raises(ValueError):
+        Q.unpack(b"nope")
+
+
+def test_measure_is_deterministic_and_rejects_tiny_images() -> None:
+    img = q.sharp_texture()
+    assert Q.measure(img) == Q.measure(img.copy())
+    with pytest.raises(ValueError):
+        Q.measure(np.zeros((10, 10), dtype=np.float32))
+
+
+# -- sharpness mask (US6, T032) ---------------------------------------------------------------
+
+
+def test_mask_marks_the_sharp_subject_only() -> None:
+    img = q.sharp_area(q.sharp_texture(), (0.4, 0.3, 0.2, 0.3))
+    mask = Q.sharpness_mask(img)
+    assert mask.shape == img.shape and mask.dtype == np.uint8
+    h, w = img.shape
+    inside = mask[int(0.35 * h):int(0.55 * h), int(0.45 * w):int(0.55 * w)]
+    outside = mask[int(0.05 * h):int(0.2 * h), int(0.05 * w):int(0.3 * w)]
+    assert inside.mean() > 150 and outside.mean() < 10
+
+
+def test_mask_of_nothing_sharp_is_empty_and_dark_detail_counts() -> None:
+    assert Q.sharpness_mask(q.blurred(q.sharp_texture(), 8)).mean() < 2
+    assert Q.sharpness_mask(q.black()).mean() < 2
+    assert Q.sharpness_mask(q.dark_but_sharp()).mean() > 60

@@ -104,6 +104,12 @@ calibration on the user's photos (last task, as in feature 005).
 - **Alternatives**: hand-made heuristics on the eye patch (unreliable on small faces); larger
   face-attribute models (licences mostly non-commercial / research-only, as InsightFace).
 
+- **Result (T046, 2026-12-03)**: the model's `model.yml` names only a link to the
+  openvino_training_extensions LICENSE as its licence, and it was trained on the MRL Eye Dataset,
+  whose licence is not stated. Not clearly permissive → **"Eyes closed" is left out of this
+  feature** (T047–T050 dropped). The rule stays in `core/rejects.py` (it never fires: no eye states
+  are measured) so a licensed model can be added later without new rules.
+
 ## R7 — Weaker near-duplicates (opt-in per group)
 
 - **Decision**: inside one group with `dup_check` on (or all groups when switched on in the
@@ -143,8 +149,8 @@ calibration on the user's photos (last task, as in feature 005).
 ## R12 — Sharpness mask (change request)
 
 - **Decision**: a decode-pool task `sharpness_mask_task(item, folder, edge)` computes, from the
-  preview at the large view's display size (≤ 2560 px long edge, the size the loupe already
-  shows), the same contrast-normalised Laplacian energy as R2 but per pixel: smoothed over a small
+  preview at `QUALITY_EDGE` (1600 px long edge; enough to tell eyes from ears at screen size,
+  ~180 ms per photo — 2560 px would miss SC-007), the same contrast-normalised Laplacian energy as R2 but per pixel: smoothed over a small
   window (≈ 0.3 % of the edge), thresholded with the same `SHARP_REF`-relative limit that R3 calls
   "sharp", and returned as an 8-bit alpha mask (one byte per pixel, compressed). The loupe paints it
   as a tinted layer (accent colour, ~45 % opacity; alternative colour for bright photos) under the
