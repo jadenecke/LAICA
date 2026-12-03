@@ -47,6 +47,11 @@ what is stored and for how long.
   the person library automatically** under a placeholder name ("Unnamed person N") and can be
   renamed later; the sidebar People list gets a right-click menu (filter, name / rename, merge,
   confirm, forget, library). See contracts/recognition-rules.md rule 2a.
+- Change request (after implementation): a **"Sort people" board** (context S) shows every
+  person, face group and single face of the folder as large tiles, look-alikes side by side, to
+  merge many people quickly (shoots with 60–100 people); edits are undoable like the People
+  list's. For calibration (T050) every named / confirmed face is **temporarily** stored as an
+  example while recognition still uses `EXAMPLES_MAX` (20); this is switched off before release.
 - Q: Should the person search find photos across all folders or only in the open folder? → A:
   **The open folder**; in addition the person library lists each person's folders with photo
   counts and opens a chosen folder with that person's filter already on.

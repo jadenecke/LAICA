@@ -1,7 +1,8 @@
 # Contract: Keyboard Shortcuts (feature 005 additions)
 
 Extends features 001–004. "Mod" = Ctrl / Cmd. Contexts: G gallery, L large view, C comparison,
-**P people section** (the sidebar's People list has focus), **B person library** dialog (new).
+**P people section** (the sidebar's People list has focus), **B person library** dialog (new),
+**S "Sort people" board** (new).
 `tests/ui/test_shortcut_contract.py` mirrors this table. All keys can be changed by the user.
 
 | Action id | Action | Default key(s) | Context | Effect |
@@ -26,6 +27,14 @@ Extends features 001–004. "Mod" = Ctrl / Cmd. Contexts: G gallery, L large vie
 | `library.merge` | Merge selected persons | M | B | All folders; confirmed, **not undoable** (the history covers only the open folder; M in the People list stays undoable) |
 | `library.open_folder` | Open folder filtered to this person | Enter | B | On a folder row of the selected person |
 | `library.clear_all` | Clear all people data… | Mod+Shift+Delete | B | Confirmation (not undoable) |
+| `people.board` | Sort people… | Mod+Shift+M | G, L, P | Opens the "Sort people" board (context S): every person, face group and single face of the folder as large tiles, look-alikes side by side |
+| `board.merge` | Merge the selected tiles into one person | M | S | Like Shift+M in the People list (one undoable step; a name the user gave wins); dragging tiles onto a tile does the same |
+| `board.name` | Name person… | F2 | S | Also double-click |
+| `board.similar` | Look-alikes of this one first | S | S | The selected tile first, then all others from most to least alike, with how alike (0–1) |
+| `board.reorder` | Look-alikes side by side | O | S | Back to the look-alike order |
+| `board.singles` | Single faces on / off | Shift+S | S | Faces in no group yet (shown by default) |
+| `board.ignore` | Forget / ignore these faces | Delete, Backspace | S | As in the People list |
+| `edit.undo` / `edit.redo` | Undo / redo | Mod+Z / Mod+Shift+Z | S | The board's edits are in the folder's undo history |
 | `people.clear_folder` | Clear face data of this folder… | — (People menu) | G | Confirmation |
 | `view.faces_enabled` | Face recognition on / off | — (settings, People menu) | G, L | Shows the explanation when switched on and consent is not given |
 

@@ -180,8 +180,8 @@ class PersonLibraryDialog(QDialog):
         store = self.people.store
         examples = store.examples()
         pool: list[ExampleFace] = [e for pid in (keep, *others) for e in examples.get(pid, [])]
-        chosen = [ExampleFace(keep, pool[i].vector, pool[i].year, pool[i].source)
-                  for i in fz.choose_examples([e.vector for e in pool])]
+        unique = list({e.vector: e for e in pool}.values())
+        chosen = [ExampleFace(keep, e.vector, e.year, e.source) for e in fz.stored_examples(unique)]
         moved = 0
         for other in others:
             moved += self.people.sync(lambda other=other: store.merge_person(keep, other, chosen))

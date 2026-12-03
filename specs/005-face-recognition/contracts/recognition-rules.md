@@ -16,7 +16,7 @@ Constants are provisional until calibrated on the user's samples; any change bum
 | `CLUSTER_MEAN` | 0.40 | A cluster whose members are on average less alike is split (no chaining) |
 | `MATCH_SIM` | 0.50 | Minimum similarity to a person's best example face for a suggestion |
 | `MATCH_MARGIN` | 0.08 | Required lead over the next-best person |
-| `EXAMPLES_MAX` | 20 | Example faces kept per person |
+| `EXAMPLES_MAX` | 20 | Example faces per person used for recognition (`LAICA_FACE_EXAMPLES=n` overrides it for calibration). **Temporary (T050):** while `EXAMPLES_STORE_ALL` is on, every named / confirmed face is stored as an example and recognition uses `EXAMPLES_MAX` of them; switched off before the release |
 
 ## Rules
 

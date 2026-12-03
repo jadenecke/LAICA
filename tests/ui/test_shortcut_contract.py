@@ -17,6 +17,7 @@ from laica.ui.shortcuts import (
     L,
     P,
     R,
+    S,
     ShortcutClashError,
     chord,
     chord_from_event,
@@ -120,6 +121,10 @@ CONTRACT = [
     (G, "Mod+Shift+P", "people.library"), (L, "Mod+Shift+P", "people.library"),
     (B, "F2", "library.rename"), (B, "M", "library.merge"), (B, "Delete", "library.delete"),
     (B, "Enter", "library.open_folder"), (B, "Mod+Shift+Delete", "library.clear_all"),
+    *[(ctx, "Mod+Shift+M", "people.board") for ctx in (G, L, P)],
+    (S, "M", "board.merge"), (S, "F2", "board.name"), (S, "S", "board.similar"), (S, "O", "board.reorder"),
+    (S, "Shift+S", "board.singles"), (S, "Delete", "board.ignore"), (S, "Backspace", "board.ignore"),
+    (S, "Mod+Z", "edit.undo"),
 ]
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),

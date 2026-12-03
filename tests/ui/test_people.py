@@ -21,7 +21,7 @@ from laica.core.session_store import SessionStore
 from laica.ui.main_window import LOUPE_PAGE, MainWindow
 from tests.helpers.face_vectors import faces, person, to_bytes
 from tests.helpers.makernotes import fuji, fuji_series
-from tests.ui.conftest import open_and_wait, press
+from tests.ui.conftest import open_and_wait, press, send_key
 
 SHIFT = Qt.KeyboardModifier.ShiftModifier
 ALT = Qt.KeyboardModifier.AltModifier
@@ -474,3 +474,99 @@ def test_library_shows_everything_stored_about_a_person(qtbot, window: MainWindo
     assert text.count("named by you") == 3 and "no picture is kept" in text
     assert len([line for line in text.splitlines() if line.startswith("      ") and "+" in line]) >= 3 * 16
     dialog.close()
+
+
+# -- the "Sort people" board -------------------------------------------------------------------
+
+
+def board(window: MainWindow):  # noqa: ANN201
+    from laica.ui.people_board import PeopleBoardDialog
+
+    dialog = PeopleBoardDialog(window, window.people, window._name_prompt, window._menu_add)  # noqa: SLF001
+    window._board_dialog = dialog  # noqa: SLF001
+    window.registry.attach(dialog)
+    dialog.show()
+    QApplication.processEvents()
+    return dialog
+
+
+def tiles(dialog) -> list[str]:  # noqa: ANN001
+    return [dialog.grid.item(i).text().split("\n")[0] for i in range(dialog.grid.count())]
+
+
+def test_board_shows_groups_and_single_faces(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, {**THREE, 7: [9]})  # person 9 is in one photo only
+    opened(qtbot, window, folder)
+    dialog = board(window)
+    assert sorted(tiles(dialog)) == ["Single face", "Unnamed person 1", "Unnamed person 2", "Unnamed person 3"]
+    assert dialog.count.text() == "3 in the library · 1 not yet"
+    dialog.grid.setCurrentRow(0)
+    assert dialog.strip.count() == len(dialog.faces_of(dialog.current_key()))
+    send_key(qtbot, dialog, Qt.Key.Key_S, SHIFT)  # single faces off
+    assert "Single face" not in tiles(dialog)
+    dialog.close()
+    window._board_dialog = None  # noqa: SLF001
+
+
+def test_board_merges_with_keys_keeps_the_place_and_undoes(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, {**THREE, 7: [9]})
+    opened(qtbot, window, folder)
+    dialog = board(window)
+    before = tiles(dialog)
+    single = before.index("Single face")
+    into = dialog.grid.item(0).data(Qt.ItemDataRole.UserRole + 1).key
+    dialog.select_key(into)
+    dialog.grid.item(single).setSelected(True)
+    send_key(qtbot, dialog, Qt.Key.Key_M)
+    wait_saved(window)
+    after = tiles(dialog)
+    assert len(after) == 3 and after[0] == before[0] and "Single face" not in after
+    assert "merged into" in dialog.last_report
+    send_key(qtbot, dialog, Qt.Key.Key_Z, MOD)  # undo works on the board
+    wait_saved(window)
+    assert tiles(dialog) == before and dialog.last_report.startswith("Undone")
+    dialog.close()
+    window._board_dialog = None  # noqa: SLF001
+
+
+def test_board_lookalikes_first_and_naming(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    dialog = board(window)
+    last = dialog.grid.item(dialog.grid.count() - 1).data(Qt.ItemDataRole.UserRole + 1).key
+    dialog.select_key(last)
+    send_key(qtbot, dialog, Qt.Key.Key_S)
+    assert dialog.current_key() == last and dialog.grid.row(dialog.grid.currentItem()) == 0
+    assert all(" · " in dialog.grid.item(i).text() for i in range(1, dialog.grid.count()))  # how alike
+    window._name_override = "Bea"  # noqa: SLF001
+    send_key(qtbot, dialog, Qt.Key.Key_F2)
+    wait_saved(window)
+    assert tiles(dialog)[0] == "Bea"
+    send_key(qtbot, dialog, Qt.Key.Key_O)
+    assert dialog.scores == {} and sorted(tiles(dialog))[0] == "Bea"
+    dialog.close()
+    window._board_dialog = None  # noqa: SLF001
+
+
+def test_board_opens_from_the_people_menu(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    titles = [a.text().split("\t")[0] for a in window.people_menu().actions() if a.text()]
+    assert "Sort people…" in titles
+    assert window.registry.action("people.board").shortcut_label()
+
+
+def test_all_named_faces_are_stored_as_examples(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    import laica.core.faces as fz
+
+    folder = photos(tmp_path, "f", 30)
+    seed(window, folder, {i: [1] for i in range(25)})
+    opened(qtbot, window, folder)
+    wait_saved(window)
+    pid = next(iter(window.people.persons))
+    assert len(window.people.store.examples()[pid]) == 25  # all kept (calibration, TEMPORARY)
+    assert len(window.people.matching()[pid]) == fz.EXAMPLES_MAX  # recognition uses 20

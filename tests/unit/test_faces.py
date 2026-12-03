@@ -216,3 +216,30 @@ def test_ignoring_can_drop_a_placeholder_person() -> None:
     change = fz.ignore_faces([f], True, drop=p)
     assert change.persons_before == (p,) and change.persons_after == ()
     assert change.faces_after[0].state is FaceState.IGNORED
+
+
+# -- all examples stored, EXAMPLES_MAX used (calibration, T050) ------------------------------------
+
+
+def test_all_examples_are_stored_but_only_examples_max_recognise() -> None:
+    vs = faces(person(6), 45, spread=0.7)
+    pool = [ExampleFace("p", to_bytes(v), 2026, f"f:{i}") for i, v in enumerate(vs)]
+    assert fz.EXAMPLES_STORE_ALL  # TEMPORARY: switched off before the release
+    assert fz.stored_examples(pool) == pool
+    used = fz.matching_examples(pool)
+    assert len(used) == fz.EXAMPLES_MAX and all(e in pool for e in used)
+    assert len(fz.matching_examples(pool, k=40)) == 40
+
+
+# -- look-alike order (the "Sort people" board) ---------------------------------------------------
+
+
+def test_lookalike_order_puts_alike_people_side_by_side() -> None:
+    a, b, c = person(10), person(11), person(12)
+    twin_a = look_alike(a, 0.9)  # alike to a
+    centres = [fz.centroid([to_bytes(v) for v in faces(x, 3, seed=i)]) for i, x in enumerate((a, b, twin_a, c))]
+    order = fz.lookalike_order(centres, [5, 9, 1, 2])
+    assert order[0] == 1  # the largest first
+    assert sorted(order) == [0, 1, 2, 3]
+    assert abs(order.index(0) - order.index(2)) == 1  # a and its look-alike next to each other
+    assert fz.lookalike_order([], []) == []

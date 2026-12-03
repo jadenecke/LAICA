@@ -46,6 +46,7 @@ class PeopleController:
         self.persons: dict[str, Person] = {}
         self.examples: dict[str, list[ExampleFace]] = {}
         self.rejections: set[tuple[int, str]] = set()
+        self._matching: dict[str, tuple[list[ExampleFace], list[ExampleFace]]] = {}
         self.analysed: dict[str, str] = {}
         self.groups: list[list[Face]] = []
         self.cluster_of: dict[int, str] = {}
@@ -184,7 +185,7 @@ class PeopleController:
         epoch = self._epoch
         faces = list(self.faces.values())
         order = {k: i for i, k in enumerate(self.w.model.keys())}
-        examples = dict(self.examples) if suggest else {}
+        examples = self.matching() if suggest else {}
         rejections = set(self.rejections)
 
         def work() -> tuple[list[Face], list[list[Face]], dict[int, str], dict[str, set[str]], dict[str, set[str]]]:
@@ -253,12 +254,17 @@ class PeopleController:
             return self.persons[key].name
         if key.startswith("cluster:"):
             return f"New face group {key.split(':')[1]}"
+        if key.startswith("face:"):
+            return "Single face"
         return key
 
     def faces_of(self, key: str) -> list[Face]:
-        """The faces of a person (in this folder) or of an unnamed cluster."""
+        """The faces of a person (in this folder), an unnamed cluster or a single face."""
         if key.startswith("cluster:"):
             return [f for f in self.faces.values() if self.cluster_of.get(f.id) == key]
+        if key.startswith("face:"):  # a face in no group yet (the "Sort people" board)
+            f = self.faces.get(int(key.split(":")[1]))
+            return [f] if f is not None and f.state is FaceState.UNNAMED and not f.person_id else []
         return [f for f in self.faces.values() if f.person_id == key and f.state is not FaceState.IGNORED]
 
     # -- edits (through the shared history) --------------------------------------------------
@@ -333,8 +339,21 @@ class PeopleController:
                 y = it.capture_time.year if it is not None and it.capture_time else year
                 pool.append(ExampleFace(pid, f.vector, y, f"{f.folder}:{f.item}"))
                 known.add(f.vector)
-        chosen = fz.choose_examples([e.vector for e in pool])
-        return [pool[i] for i in chosen]
+        return fz.stored_examples(pool)
+
+    def matching(self) -> dict[str, list[ExampleFace]]:
+        """The examples recognition uses: up to ``EXAMPLES_MAX`` of each person's stored ones
+        (all are stored while ``EXAMPLES_STORE_ALL`` is on); re-chosen only when they change."""
+        out: dict[str, list[ExampleFace]] = {}
+        for pid, ex in self.examples.items():
+            cached = self._matching.get(pid)
+            if cached is None or cached[0] is not ex:
+                cached = (ex, fz.matching_examples(ex) if len(ex) > fz.EXAMPLES_MAX else list(ex))
+                self._matching[pid] = cached
+            out[pid] = cached[1]
+        for pid in set(self._matching) - set(self.examples):
+            del self._matching[pid]
+        return out
 
     # -- commands used by the UI ---------------------------------------------------------------
 

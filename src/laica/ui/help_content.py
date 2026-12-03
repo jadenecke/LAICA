@@ -126,7 +126,10 @@ sidebar's People list ({key:people.focus} goes there, or right-click a row):
 {key:people.name} names or renames one, {key:people.merge_next} merges it with the next; select
 several (⌘ / Ctrl / Shift + click) and press {key:people.merge_selected}, or drag rows onto another
 row, to make them one person;
-{key:people.ignore} forgets faces you don't care about. {key:people.filter_this}
+{key:people.ignore} forgets faces you don't care about. With many people (a shoot with 60–100),
+{key:people.board} opens “Sort people”: every person, group and single face as a large tile,
+look-alikes side by side — select tiles and press {key:board.merge}, or press {key:board.similar}
+to bring the look-alikes of a tile to the front. {key:people.filter_this}
 shows only that person's photos ({key:people.filter_add_all} / {key:people.filter_add_any} add a
 second person, together or either); {key:people.find} finds a person by typing a name. In other
 folders LAICA suggests these people (marked “?”): {key:people.confirm} confirms the

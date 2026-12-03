@@ -72,7 +72,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   truncation, "clear all" rewrites the file with `VACUUM` — never removes it), `ui/people.py`
   (`PeopleController`: analysis after the descriptors, only with consent; recompute off the GUI
   thread above 500 faces), `ui/people_section.py` (sidebar, context P), `ui/person_library.py`
-  (context B), `ui/person_find.py`, `ui/face_consent.py`. Licences of every component:
+  (context B), `ui/person_find.py`, `ui/face_consent.py`, `ui/people_board.py` ("Sort people" board, context S;
+  tile keys `face:<id>` for single faces). `faces.EXAMPLES_STORE_ALL` (temporary, calibration):
+  all named faces are stored as examples, recognition uses `EXAMPLES_MAX` (`PeopleController.matching`). Licences of every component:
   `src/laica/licenses/` + `tests/unit/test_licenses.py`. UI tests store synthetic faces
   (`tests/helpers/face_vectors.py`) before opening a folder; window fixtures answer the consent
   with `_consent_override`.

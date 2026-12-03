@@ -8,6 +8,7 @@ named, confirmed or ignored are never changed here.
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -25,7 +26,22 @@ CLUSTER_SIM = 0.45
 CLUSTER_MEAN = 0.40
 MATCH_SIM = 0.50
 MATCH_MARGIN = 0.08
-EXAMPLES_MAX = 20
+
+
+def _examples_max() -> int:
+    """Example faces used for recognition per person; ``LAICA_FACE_EXAMPLES=n`` overrides it for
+    calibration (tasks T050: compare 20 with 50)."""
+    try:
+        return max(1, int(os.environ.get("LAICA_FACE_EXAMPLES", "20")))
+    except ValueError:
+        return 20
+
+
+EXAMPLES_MAX = _examples_max()
+# TEMPORARY for calibration (T050): every named / confirmed face is stored as an example, and
+# recognition uses only EXAMPLES_MAX of them (``matching_examples``). Set to False before the
+# release: then only EXAMPLES_MAX are stored, as data-model.md ExampleFace describes.
+EXAMPLES_STORE_ALL = True
 
 Vec = NDArray[np.float32]
 
@@ -189,6 +205,51 @@ def choose_examples(vectors: Sequence[bytes], k: int = EXAMPLES_MAX) -> list[int
         chosen.append(nxt)
         best = np.maximum(best, m @ m[nxt])
     return chosen
+
+
+def stored_examples(examples: Sequence[ExampleFace]) -> list[ExampleFace]:
+    """The examples kept in the library: all of them while ``EXAMPLES_STORE_ALL`` is on, else
+    the ``EXAMPLES_MAX`` chosen for recognition."""
+    if EXAMPLES_STORE_ALL:
+        return list(examples)
+    return matching_examples(examples)
+
+
+def matching_examples(examples: Sequence[ExampleFace], k: int | None = None) -> list[ExampleFace]:
+    """The examples recognition compares with: up to ``k`` (EXAMPLES_MAX) varied ones."""
+    chosen = choose_examples([e.vector for e in examples], k or EXAMPLES_MAX)
+    return [examples[i] for i in chosen]
+
+
+# --------------------------------------------------------------------------------------------
+# Look-alike order (the "Sort people" board)
+# --------------------------------------------------------------------------------------------
+
+
+def centroid(vectors: Sequence[bytes]) -> Vec:
+    """The normalised mean of face vectors (a group's or person's typical face)."""
+    m = np.stack([as_vec(v) for v in vectors]).mean(axis=0)
+    n = float(np.linalg.norm(m))
+    return (m / n if n > 0 else m).astype(np.float32)
+
+
+def lookalike_order(centres: Sequence[Vec], sizes: Sequence[int]) -> list[int]:
+    """An order that puts alike people next to each other: start with the largest, then always
+    the most alike of the rest to the one placed last (greedy chain). Deterministic."""
+    n = len(centres)
+    if n == 0:
+        return []
+    m = np.stack(centres)
+    sims = m @ m.T
+    left = set(range(n))
+    cur = min(range(n), key=lambda i: (-sizes[i], i))
+    out = [cur]
+    left.discard(cur)
+    while left:
+        cur = max(left, key=lambda j: (float(sims[cur, j]), -j))
+        out.append(cur)
+        left.discard(cur)
+    return out
 
 
 # --------------------------------------------------------------------------------------------

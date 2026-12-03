@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from laica.core.faces import is_auto_name
+from laica.core.faces import EXAMPLES_MAX, EXAMPLES_STORE_ALL, choose_examples, is_auto_name
 
 STATE_WORDS = {"NAMED": "named by you", "CONFIRMED": "suggestion confirmed", "SUGGESTED": "suggested",
                "UNNAMED": "unnamed", "IGNORED": "ignored"}
@@ -59,11 +59,16 @@ def person_report(record: Mapping[str, Any]) -> str:
         f"  Last changed:  {person['updated_at']}",
         f"  Stored in:     {record.get('path', '')}",
         "",
-        f"EXAMPLE FACES  {len(examples)} (at most 20) — these recognise {name} in other folders",
+        f"EXAMPLE FACES  {len(examples)} — {min(len(examples), EXAMPLES_MAX)} of them (marked ●) recognise "
+        f"{name} in other folders",
         "  Each is a description of a face as 128 numbers (512 bytes); no picture is kept.",
     ]
-    for e in examples:
-        out.append(f"  #{e['position'] + 1}  year {e['year'] or '—'}  from {e['source'] or '—'}")
+    if EXAMPLES_STORE_ALL:
+        out.append(f"  For calibration, every named / confirmed face is kept; recognition uses up to {EXAMPLES_MAX}.")
+    used = set(choose_examples([bytes(e["vector"]) for e in examples], EXAMPLES_MAX)) if examples else set()
+    for i, e in enumerate(examples):
+        mark = "●" if i in used else "○"
+        out.append(f"  {mark} #{e['position'] + 1}  year {e['year'] or '—'}  from {e['source'] or '—'}")
         out.extend(_numbers(e["vector"]))
     folders = sorted({f["folder"] for f in faces})
     out += ["", f"FACES IN FOLDERS  {len(faces)} in {len(folders)} folder{'s' if len(folders) != 1 else ''}",

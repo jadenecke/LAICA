@@ -92,6 +92,7 @@ from laica.ui.loupe_view import (
     zoom_percent,
 )
 from laica.ui.people import PeopleController
+from laica.ui.people_board import PeopleBoardDialog
 from laica.ui.people_section import PeopleRow
 from laica.ui.qt_util import GuiBridge, packed_to_qimage, pil_to_qimage, run_in_thread
 from laica.ui.restore_banner import RestoreBanner
@@ -303,6 +304,7 @@ class MainWindow(QMainWindow):
         self._last_person_filter: PersonFilter | None = None
         self._pending_person_filter: str | None = None  # the library opened a folder for a person
         self._library_dialog: object | None = None
+        self._board_dialog: PeopleBoardDialog | None = None
         self.proxy.persons_of = self._persons_of
         self.model.people_of = self._people_badge
         self.sidebar.people.row_activated.connect(lambda key: self.filter_by_person(key))
@@ -445,9 +447,9 @@ class MainWindow(QMainWindow):
                    self.clear_filters, group="Filter",
                    enabled=lambda: self.proxy.active or self._open_stack_here() is not None)
         redo_keys = ["Mod+Shift+Z"] if IS_MAC else ["Mod+Shift+Z", "Mod+Y"]
-        r.register("edit.undo", "Undo", ["Mod+Z"], [G, L, C, "F"], self.undo, group="Edit",
+        r.register("edit.undo", "Undo", ["Mod+Z"], [G, L, C, "F", "S"], self.undo, group="Edit",
                    enabled=lambda: self.history is not None and self.history.can_undo)
-        r.register("edit.redo", "Redo", redo_keys, [G, L, C, "F"], self.redo, group="Edit",
+        r.register("edit.redo", "Redo", redo_keys, [G, L, C, "F", "S"], self.redo, group="Edit",
                    enabled=lambda: self.history is not None and self.history.can_redo)
         r.register("restore.apply", "Restore earlier marks", ["Mod+R"], [G, L, R], self.restore_earlier,
                    group="Restore", enabled=self._banner_shown)
@@ -557,6 +559,19 @@ class MainWindow(QMainWindow):
                    group="People")
         r.register("view.faces_enabled", "Face recognition on / off", [], [G, L], self.toggle_faces_enabled,
                    group="People")
+        r.register("people.board", "Sort people…", ["Mod+Shift+M"], [G, L, P], self.open_people_board,
+                   group="People")
+        board = lambda name: (lambda: self._board_call(name))  # noqa: E731
+        r.register("board.merge", "Merge the selected tiles into one person", ["M"], ["S"], board("merge_selected"),
+                   group="Sort people")
+        r.register("board.name", "Name person…", ["F2"], ["S"], board("name_current"), group="Sort people")
+        r.register("board.similar", "Look-alikes of this one first", ["S"], ["S"], board("similar_first"),
+                   group="Sort people")
+        r.register("board.reorder", "Look-alikes side by side", ["O"], ["S"], board("reorder"), group="Sort people")
+        r.register("board.singles", "Single faces on / off", ["Shift+S"], ["S"], board("toggle_singles"),
+                   group="Sort people")
+        r.register("board.ignore", "Forget / ignore these faces", ["Delete", "Backspace"], ["S"],
+                   board("ignore_current"), group="Sort people")
         lib = lambda name: (lambda: self._library_call(name))  # noqa: E731
         r.register("library.rename", "Rename person", ["F2"], [B], lib("rename_current"), group="Person library")
         r.register("library.data", "Show stored data of this person", ["I"], [B], lib("show_data"),
@@ -660,7 +675,8 @@ class MainWindow(QMainWindow):
                     "stack.confirm", "stack.dissolve"):
             self.add_menu_action("Stack", aid)
         for aid in ("people.find", "people.filter_toggle", "people.focus", "people.confirm", "people.confirm_person",
-                    "people.reject", "people.frames", "people.library", "people.clear_folder", "view.faces_enabled"):
+                    "people.reject", "people.frames", "people.board", "people.library", "people.clear_folder",
+                    "view.faces_enabled"):
             self.add_menu_action("People", aid)
         self.add_menu_action("Group", "compare.open")
         self.menus["Group"].addSeparator()
@@ -1831,6 +1847,7 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         add(menu, "people.ignore", ok, "Forget these faces" if not named else "Ignore these faces")
         menu.addSeparator()
+        add(menu, "people.board", True)
         add(menu, "people.library", True)
         return menu
 
@@ -3047,6 +3064,9 @@ class MainWindow(QMainWindow):
         if change is not None:
             self._reveal(change)
             self.notify(f"Undone: {self._describe(change)}", 3000)
+            if self._board_dialog is not None:  # the status bar is behind the board
+                self._board_dialog.last_report = f"Undone: {self._describe(change)}"
+                self._board_dialog.report.setText(self._board_dialog.last_report)
 
     def redo(self) -> None:
         if self.history is None:
@@ -3055,6 +3075,9 @@ class MainWindow(QMainWindow):
         if change is not None:
             self._reveal(change)
             self.notify(f"Redone: {self._describe(change)}", 3000)
+            if self._board_dialog is not None:  # the status bar is behind the board
+                self._board_dialog.last_report = f"Redone: {self._describe(change)}"
+                self._board_dialog.report.setText(self._board_dialog.last_report)
 
     @staticmethod
     def _describe(change: DecisionChange | GroupingChange | StackChange | PeopleChange) -> str:
@@ -3504,6 +3527,8 @@ class MainWindow(QMainWindow):
             note = "Finding faces …" if pc.busy else ("" if rows else "No faces found")
             self.sidebar.people.set_rows(rows, note)
         self._highlight_people()
+        if self._board_dialog is not None:
+            self._board_dialog.rebuild()
         if self.proxy.person_filter is not None:
             self._apply_filter(self.proxy.refilter)
         self.model.refresh_all()
@@ -3697,6 +3722,25 @@ class MainWindow(QMainWindow):
             person = existing or pc.store.new_person(name)
             pc.apply(fz.name_faces([face], person, new=existing is None))
         self.loupe.update()
+
+    def _board_call(self, name: str) -> None:
+        dialog = self._board_dialog
+        if dialog is not None:
+            getattr(dialog, name)()
+
+    def open_people_board(self) -> None:
+        """Mod+Shift+M: the "Sort people" board for the open folder (context S)."""
+        if not self.people.faces:
+            self.notify("No people found in this folder yet", 2500)
+            return
+        dialog = PeopleBoardDialog(self, self.people, self._name_prompt, self._menu_add)
+        self.registry.attach(dialog)
+        self._board_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._board_dialog = None
+        self._refresh_people()
 
     def _library_call(self, name: str) -> None:
         dialog = self._library_dialog
