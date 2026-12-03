@@ -100,7 +100,7 @@ class LoupeView(QWidget):
         self._press_at: QPointF | None = None
         # Feature 006: the suggestion line, "Show why" and the sharpness mask (set by the window)
         self.suggestion_for: Callable[[str], tuple[tuple[str, ...], bool] | None] = lambda _key: None
-        self.details_for: Callable[[str], tuple[list[str], list[tuple[float, float, float, float]],
+        self.details_for: Callable[[str], tuple[list[str], list,  # type: ignore[type-arg]
                                                  tuple[float, float, float, float] | None]] = (
             lambda _key: ([], [], None))
         self.show_details = False
@@ -392,8 +392,21 @@ class LoupeView(QWidget):
         p.save()
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(theme.SUGGEST), 2, Qt.PenStyle.DashLine))
-        for b in faces:
-            p.drawRoundedRect(box(b), 4, 4)
+        for face in faces:
+            b, label = face if len(face) == 2 and isinstance(face[1], str) else (face, "")  # type: ignore[misc]
+            r = box(b)  # type: ignore[arg-type]
+            p.drawRoundedRect(r, 4, 4)
+            if label:
+                p.save()
+                p.setFont(theme.resized_font(p.font(), -1))
+                fm = p.fontMetrics()
+                tag = QRectF(r.x(), r.bottom() + 3, fm.horizontalAdvance(label) + 10, fm.height() + 4)
+                path = QPainterPath()
+                path.addRoundedRect(tag, 4, 4)
+                p.fillPath(path, QColor(0, 0, 0, 180))
+                p.setPen(QColor(theme.SUGGEST))
+                p.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
+                p.restore()
         if sharpest is not None:
             p.setPen(QPen(QColor(theme.KEEP), 2, Qt.PenStyle.DashLine))
             p.drawRect(box(sharpest))
@@ -402,7 +415,7 @@ class LoupeView(QWidget):
         for text in texts or ["No reason recorded"]:
             r = self._note(p, QPointF(self.width() / 2, y), text, theme.SUGGEST, center=True)
             y = r.bottom() + 6 + r.height() / 2
-        self._note(p, QPointF(self.width() / 2, y), "orange: faces checked · green: sharpest area",
+        self._note(p, QPointF(self.width() / 2, y), "orange: the faces (the subject) and their focus · green: sharpest area",
                    theme.TEXT_DIM, center=True)
 
     def _paint_faces(self, p: QPainter, rect: QRectF) -> None:

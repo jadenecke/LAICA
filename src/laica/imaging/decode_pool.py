@@ -250,6 +250,20 @@ def quality_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, 
     return out
 
 
+def face_focus_task(item: Item, folder: Path, boxes: list[tuple[float, float, float, float]]
+                    ) -> tuple[str, str, list[float]] | None:
+    """Focus of each face of one photo, measured on the faces (feature 006, "Subject out of focus")."""
+    import numpy as np
+
+    from laica.core.quality import FACE_EDGE, face_focus
+
+    res = load_preview(item, folder, FACE_EDGE)
+    if isinstance(res, PreviewFailure):
+        return None
+    grey = np.asarray(res.image.convert("L"), dtype=np.float32) / 255.0
+    return item.base_key, item.signature, face_focus(grey, boxes)
+
+
 def sharpness_mask_task(item: Item, folder: Path, edge: int) -> tuple[str, str, int, int, bytes] | None:
     """The sharpness mask of one photo (feature 006 US6, research R12): ``(key, signature, width,
     height, zlib-compressed alpha bytes)`` at the preview size (long edge ≤ ``edge``)."""

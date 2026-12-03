@@ -19,6 +19,7 @@ from laica.core.rejects import (
     entry,
     judge,
     section_order,
+    subject_candidate,
 )
 from tests.helpers import quality_images as q
 
@@ -91,14 +92,30 @@ def test_hits_explain_themselves() -> None:
 
 def test_soft_face_with_sharp_background_is_suggested() -> None:
     img = q.soft_area(SHARP, (0.4, 0.3, 0.2, 0.3))
-    hits = judge(Q.measure(img), faces=[FaceBox(FACE_BOX)])
+    m = Q.measure(img)
+    assert subject_candidate(m, [FaceBox(FACE_BOX)])
+    assert judge(m, faces=[FaceBox(FACE_BOX)]) == ()  # not before the face itself is measured
+    focus = Q.face_focus(img, [FACE_BOX])
+    assert focus[0] < 0.3
+    hits = judge(m, faces=[FaceBox(FACE_BOX, None, focus[0])])
     assert [h.reason for h in hits] == [Reason.SUBJECT_SOFT] and "face is soft" in hits[0].detail
+    assert judge(m, faces=[FaceBox(FACE_BOX, None, 0.6)]) == ()  # the face itself is sharp enough
+
+
+def test_face_focus_measures_the_face() -> None:
+    sharp_face = Q.face_focus(SHARP, [FACE_BOX])[0]
+    soft_face = Q.face_focus(q.soft_area(SHARP, (0.4, 0.3, 0.2, 0.3)), [FACE_BOX])[0]
+    assert sharp_face > 0.6 and soft_face < 0.3
+    import math
+
+    assert math.isnan(Q.face_focus(q.black(), [FACE_BOX])[0])  # nothing to judge
 
 
 def test_a_sharp_face_further_back_keeps_the_photo() -> None:
     img = q.soft_area(SHARP, (0.4, 0.3, 0.2, 0.3))  # large face in front: soft
-    small_sharp = FaceBox((0.05, 0.05, 0.06, 0.08))  # smaller face behind: sharp
-    assert judge(Q.measure(img), faces=[FaceBox(FACE_BOX), small_sharp]) == ()
+    small_sharp = FaceBox((0.05, 0.05, 0.06, 0.08), None, 0.9)  # smaller face behind: sharp
+    assert not subject_candidate(Q.measure(img), [FaceBox(FACE_BOX, None, 0.1), small_sharp])
+    assert judge(Q.measure(img), faces=[FaceBox(FACE_BOX, None, 0.1), small_sharp]) == ()
 
 
 def test_faces_too_small_or_absent_are_not_judged() -> None:
@@ -159,7 +176,7 @@ def test_dismissed_reasons_stay_away_until_the_file_changes() -> None:
 
 def test_a_new_reason_is_shown_alone() -> None:
     img = q.soft_area(SHARP, (0.4, 0.3, 0.2, 0.3))
-    hits = judge(Q.measure(img), faces=[FaceBox(FACE_BOX, 0.99)])
+    hits = judge(Q.measure(img), faces=[FaceBox(FACE_BOX, 0.99, 0.1)])
     assert {h.reason for h in hits} == {Reason.SUBJECT_SOFT, Reason.EYES_CLOSED}
     st = SuggestionState(SuggestionStatus.DISMISSED, ("SUBJECT_SOFT",), "s")
     e = entry("a", hits, Mark.NONE, st, "s")

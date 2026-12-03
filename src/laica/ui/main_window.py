@@ -212,6 +212,7 @@ class MainWindow(QMainWindow):
             "desc": self._on_descriptor_result,
             "face": lambda key, result: self.people.on_result(key, result),
             "quality": lambda key, result: self.rejects.on_result(key, result),
+            "focus": lambda key, result: self.rejects.on_focus(key, result),
             "pano": self._on_pano_result,
             "mask": self._on_mask_result,
         }
@@ -341,6 +342,7 @@ class MainWindow(QMainWindow):
             "Measuring panoramas": lambda: len(self._pano_pending),
             "Finding faces": lambda: len(self.people._pending),  # noqa: SLF001
             "Checking sharpness and exposure": lambda: len(self.rejects._pending),  # noqa: SLF001
+            "Checking faces for focus": lambda: len(self.rejects._focus_pending),  # noqa: SLF001
         })
         self._task_timer = QTimer(self)
         self._task_timer.setInterval(300)
@@ -4175,7 +4177,7 @@ class MainWindow(QMainWindow):
         self.loupe.show_details = not self.loupe.show_details
         self.loupe.update()
 
-    def _suggestion_details(self, key: str) -> tuple[list[str], list[tuple[float, float, float, float]],
+    def _suggestion_details(self, key: str) -> tuple[list[str], list[tuple[tuple[float, float, float, float], str]],
                                                        tuple[float, float, float, float] | None]:
         """(detail texts, checked face boxes, sharpest area) for the large view."""
         e = self.rejects.entries.get(key)
@@ -4185,7 +4187,15 @@ class MainWindow(QMainWindow):
             it = self.model.item(ref)
             texts.append(f"Weaker near-duplicate: {it.display_name if it else ref} of the same moment is sharper")
         m = self.rejects.measures.get(key)
-        faces = [f.box for f in self.rejects.faces_of(key)]
+        faces = []
+        for f in self.rejects.faces_of(key):
+            if f.focus is None:
+                label = "face"
+            elif f.focus != f.focus:  # NaN
+                label = "face: cannot judge"
+            else:
+                label = f"face focus {f.focus:.2f} ({'soft' if f.focus <= 0.3 else 'sharp'})"
+            faces.append((f.box, label))
         return texts, faces, (m.sharpest_box() if m is not None else None)
 
     def toggle_group_duplicates(self, group_id: str | None = None) -> None:

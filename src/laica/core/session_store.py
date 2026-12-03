@@ -220,6 +220,16 @@ CREATE TABLE IF NOT EXISTS item_quality (
     FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS face_focus (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    signature    TEXT NOT NULL,
+    boxes        TEXT NOT NULL,
+    scores       TEXT NOT NULL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS suggestion_state (
     folder_path  TEXT NOT NULL,
     base_key     TEXT NOT NULL,
@@ -946,6 +956,23 @@ class SessionStore:
                 "VALUES (?,?,?,?,?)",
                 [(fkey, k, sig, v, data) for k, sig, v, data in rows if k in known],
             )
+
+    def load_face_focus(self, folder: Path) -> dict[str, tuple[str, str, str]]:
+        """``item key → (signature, boxes JSON, scores JSON)``: focus measured on the faces."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT base_key, signature, boxes, scores FROM face_focus WHERE folder_path=?", (fkey,)).fetchall()
+        return {r["base_key"]: (r["signature"], r["boxes"], r["scores"]) for r in rows}
+
+    def save_face_focus(self, folder: Path, rows: Sequence[tuple[str, str, str, str]]) -> None:
+        if not rows:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            known = {r["base_key"] for r in c.execute("SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            c.executemany("INSERT OR REPLACE INTO face_focus(folder_path, base_key, signature, boxes, scores) "
+                          "VALUES (?,?,?,?,?)", [(fkey, *r) for r in rows if r[0] in known])
 
     def suggestion_states(self, folder: Path) -> dict[str, SuggestionState]:
         """The user's answers to removal suggestions (data-model.md SuggestionState)."""

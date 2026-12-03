@@ -10,6 +10,7 @@ the shared undo history; writes go through the window's ordered persist queue.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Hashable, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,7 @@ from laica.core.rejects import (
     entry,
     judge,
     section_order,
+    subject_candidate,
 )
 from laica.core.similarity import similarity
 from laica.imaging.decode_pool import quality_batch_task
@@ -43,7 +45,11 @@ if TYPE_CHECKING:
     from laica.ui.main_window import MainWindow
 
 RESULT_DELAY_MS = 500
-QUALITY_BATCH = 2  # short jobs: a viewer preview never waits long for a free process
+QUALITY_BATCH = 2
+
+
+def _boxes_key(boxes: Sequence[Sequence[float]]) -> tuple[tuple[float, ...], ...]:
+    return tuple(tuple(round(float(v), 4) for v in b) for b in boxes)  # short jobs: a viewer preview never waits long for a free process
 BRACKET_KINDS = {StackKind.EXPOSURE_BRACKET, StackKind.DR_BRACKET, StackKind.FLASH_BRACKET, StackKind.ISO_BRACKET,
                  StackKind.MIXED}
 FOCUS_KINDS = {StackKind.FOCUS_BRACKET, StackKind.APERTURE_BRACKET}
@@ -74,6 +80,9 @@ class RejectsController:
         self._batches: dict[str, list[str]] = {}
         self._buffer: list[tuple[str, str, int, bytes]] = []
         self.on_changed: Callable[[], None] = lambda: None
+        # Focus measured on the faces (confirms "Subject out of focus"): key → (signature, boxes, scores)
+        self.focus: dict[str, tuple[str, tuple[tuple[float, ...], ...], list[float]]] = {}
+        self._focus_pending: set[str] = set()
         self.level = Level.CAUTIOUS
         self.off: set[Reason] = set()
         self.duplicates_everywhere = False
@@ -107,7 +116,7 @@ class RejectsController:
         """Runs in the folder-open worker thread."""
         store = self.w.store
         return {"qualities": store.load_qualities(folder), "states": store.suggestion_states(folder),
-                "dup_groups": store.dup_check_groups(folder)}
+                "dup_groups": store.dup_check_groups(folder), "focus": store.load_face_focus(folder)}
 
     def folder_loaded(self, folder: str, items: Sequence[Item], data: dict[str, Any] | None) -> None:
         self.folder = folder
@@ -123,6 +132,14 @@ class RejectsController:
                     continue
         self.unreadable = set()
         self.states = dict(data.get("states", {}))
+        self.focus = {}
+        for key, (sig, boxes, scores) in data.get("focus", {}).items():
+            if signatures.get(key) == sig:
+                try:
+                    self.focus[key] = (sig, _boxes_key(json.loads(boxes)), [float(v) for v in json.loads(scores)])
+                except (ValueError, TypeError):
+                    continue
+        self._focus_pending.clear()
         self.dup_groups = set(data.get("dup_groups", set()))
         self._pending.clear()
         self._batches.clear()
@@ -193,8 +210,45 @@ class RejectsController:
         pc = self.w.people
         if not pc.active:
             return []
-        return [FaceBox(f.box, getattr(f, "eyes_closed", None)) for f in pc.faces_in_photo(key)
-                if f.state.value != "IGNORED"]
+        boxes = [f.box for f in pc.faces_in_photo(key) if f.state.value != "IGNORED"]
+        it = self.w.model.item(key)
+        cached = self.focus.get(key)
+        scores: list[float] | None = None
+        if cached is not None and it is not None and cached[0] == it.signature and cached[1] == _boxes_key(boxes):
+            scores = cached[2]
+        return [FaceBox(b, None, scores[i] if scores is not None else None) for i, b in enumerate(boxes)]
+
+    def _request_focus(self, key: str, faces: Sequence[FaceBox]) -> None:
+        """Measure the faces themselves (higher resolution) before "Subject out of focus" is shown."""
+        w = self.w
+        it = w.model.item(key)
+        if it is None or w.session is None or key in self._focus_pending:
+            return
+        from laica.imaging.decode_pool import face_focus_task
+
+        boxes = [f.box for f in faces]
+        folder, gen = w.session.folder_path, w._generation  # noqa: SLF001
+        self._focus_pending.add(key)
+        w.jobs.submit(("focus", key), Priority.ANALYSIS,
+                      lambda: (gen, boxes, w.decode_pool.run(face_focus_task, it, folder, boxes)))
+
+    def on_focus(self, key: Hashable, result: Any) -> None:
+        assert isinstance(key, tuple)
+        item_key = str(key[1])
+        self._focus_pending.discard(item_key)
+        if isinstance(result, Exception):
+            return
+        gen, boxes, data = result
+        if gen != self.w._generation or data is None:  # noqa: SLF001
+            return
+        _k, signature, scores = data
+        self.focus[item_key] = (signature, _boxes_key(boxes), list(scores))
+        session = self.w.session
+        if session is not None:
+            row = (item_key, signature, json.dumps([list(b) for b in boxes]), json.dumps(scores))
+            self.w._persist_queue.submit(self.w.store.save_face_focus, session.folder_path, [row])  # noqa: SLF001
+        if not self._result_timer.isActive():
+            self._result_timer.start()
 
     def _unit(self, key: str) -> tuple[list[str], Role] | None:
         """The frames judged for the tile ``key`` and their role; None for a hidden frame."""
@@ -219,7 +273,11 @@ class RejectsController:
         if not measured:
             return ()
         best_key, best = max(measured, key=lambda km: (km[1].peak, -abs(km[1].mean - 0.45)))
-        return judge(best, role=role, faces=self.faces_of(best_key), level=self.level, off=self.off)
+        faces = self.faces_of(best_key)
+        if (faces and any(f.focus is None for f in faces) and role is not Role.FOCUS
+                and Reason.SUBJECT_SOFT not in self.off and subject_candidate(best, faces, self.level)):
+            self._request_focus(best_key, faces)  # shown once the faces themselves are measured
+        return judge(best, role=role, faces=faces, level=self.level, off=self.off)
 
     def recompute(self) -> None:
         """Section entries and duplicate tabs from the stored numbers (≤ 50 ms / 1,000 photos)."""

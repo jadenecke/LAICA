@@ -75,3 +75,17 @@ of the measurements bumps `QUALITY_VERSION`; a change of limits does not (reason
 - **EXPOSURE** judges the bright end, not the dark share (night shots are mostly black on purpose):
   underexposed when even the 99th percentile is ≤ 0.12 / 0.20; overexposed when ≥ 55 % / 45 % is
   blown out **and** even the 1st percentile is ≥ 0.35 / 0.25 (no dark detail left).
+
+## Subject out of focus, confirmed on the faces (2026-12-04, user feedback: "too often")
+
+- The coarse tiles only make a photo a **candidate** (faces ≥ 8 % / 6 % of the width; the
+  sharpest face tile ≤ 0.20 / 0.30 × `peak` and ≤ 0.25 / 0.30; `peak` ≥ 0.80 / 0.70; every face
+  ≥ 4 % wide counts for "a sharp face keeps the photo").
+- A candidate is then **measured on the faces themselves** (`quality.face_focus`: each face box
+  + 10 %, preview at `FACE_EDGE` 2400 px, 90th percentile of the edge acuity, a focused face ≈ 1),
+  in the background, cached in the catalog (`face_focus`). It is suggested only when the sharpest
+  face's own focus is ≤ `face_soft` 0.30 / 0.35. Until measured, nothing is suggested.
+- The subject is always a found face (feature 005); photos without faces are judged only as
+  "Blurred". "Show why" (Shift+D) labels each face with its measured focus.
+- On a private sample set (about 630 photos): 40 suggestions before → 2 (cautious) / 4 (normal), all
+  checked by eye as soft faces.

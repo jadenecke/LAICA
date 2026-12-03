@@ -44,6 +44,8 @@ CLIP = 0.97  # blown highlights: their edges are ignored too
 BLACK_LEVEL = 6 / 255
 WHITE_LEVEL = 250 / 255
 MASK_FROM = 0.45  # relative sharpness at which the mask starts (tile scale)
+FACE_EDGE = 2400  # long edge of the preview used to measure the focus of faces
+FACE_EDGES = 50  # a face needs this many edge pixels to be judged
 
 Grey = NDArray[np.float32]
 F64 = NDArray[np.floating]  # float32 or float64
@@ -228,6 +230,30 @@ def unpack(data: bytes) -> QualityMeasure:
     tiles = np.frombuffer(data, dtype="<f2", offset=_HEAD.size).astype(np.float64)
     return QualityMeasure(mean, std, p01, p99, blk, wht, peak, median, detail,
                           tuple(float(v) for v in tiles), version)
+
+
+def face_focus(grey: Grey, boxes: list[tuple[float, float, float, float]]) -> list[float]:
+    """Focus of each face, measured on the face itself (a margin of 10 % around its box) at the
+    higher ``FACE_EDGE`` resolution: the 90th percentile of its edge acuity, relative to a focused
+    edge (≈ 1). NaN when the face has too few edges to judge. Used to confirm "Subject out of
+    focus" — the coarse tiles mix a small face with its background."""
+    g = np.asarray(grey, dtype=np.float32)
+    h, w = g.shape
+    out: list[float] = []
+    for x, y, bw, bh in boxes:
+        x0, y0 = max(0, int((x - 0.1 * bw) * w)), max(0, int((y - 0.1 * bh) * h))
+        x1, y1 = min(w, int((x + 1.1 * bw) * w)), min(h, int((y + 1.1 * bh) * h))
+        crop = g[y0:y1, x0:x1]
+        if crop.shape[0] < 24 or crop.shape[1] < 24:
+            out.append(math.nan)
+            continue
+        ratio, edges = _acuity(crop)
+        values = ratio[edges]
+        if values.size < FACE_EDGES:
+            out.append(math.nan)
+            continue
+        out.append(float((np.percentile(values, 90) - 1.0) / (R_SHARP - 1.0)))
+    return out
 
 
 def sharpness_mask(grey: Grey) -> NDArray[np.uint8]:
