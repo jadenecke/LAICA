@@ -177,10 +177,10 @@ def test_find_person_by_typing(qtbot, window: MainWindow, tmp_path: Path) -> Non
     window._find_override = ("mai", None)  # noqa: SLF001
     press(qtbot, window, Qt.Key.Key_F, MOD)
     assert window.proxy.visible_keys() == ["img000", "img001", "img002"]
-    # After naming, the unnamed clusters are numbered again: "Unnamed person 2" is now person 3.
+    # The groups joined the library as "Unnamed person 1-3"; naming one keeps the others' numbers.
     window._find_override = ("unnamed person 2", FilterMode.ANY)  # noqa: SLF001
     press(qtbot, window, Qt.Key.Key_F, MOD)
-    assert window.proxy.visible_keys() == ["img000", "img001", "img002", "img004", "img005", "img006"]
+    assert window.proxy.visible_keys() == ["img000", "img001", "img002", "img003", "img004"]
 
 
 # -- library and deletion (T031) ----------------------------------------------------------------
@@ -198,7 +198,7 @@ def test_library_delete_and_clear_all(qtbot, window: MainWindow, tmp_path: Path)
     window._confirm_override = True  # noqa: SLF001
     dialog = PersonLibraryDialog(window, window.people)
     names = [dialog.persons.item(i).text().split("\n")[0] for i in range(dialog.persons.count())]
-    assert names == ["Annabelle", "Bertrand"]
+    assert names == ["Annabelle", "Bertrand", "Unnamed person 3"]  # the third group joined unnamed
     dialog.persons.setCurrentRow(0)
     assert dialog.folders.count() == 1 and str(folder.name) in dialog.folders.item(0).text()
     dialog.delete_current()
@@ -319,3 +319,83 @@ def test_person_badge_on_thumbnails(qtbot, window: MainWindow, tmp_path: Path) -
     window.gallery.list.viewport().repaint()
     badges = window.gallery.delegate.people_badges
     assert badges.get("img002") == "◉2" and badges.get("img000") == "◉1" and "img007" not in badges
+
+
+# -- groups join the library; right-click menu; forgetting ---------------------------------------
+
+
+def test_groups_join_the_library_with_placeholder_names(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    wait_saved(window)
+    assert sorted(p.name for p in window.people.store.persons()) == [
+        "Unnamed person 1", "Unnamed person 2", "Unnamed person 3"]
+    assert all(r.is_person for r in window.sidebar.people.rows)
+    assert all(window.people.store.examples().get(p.id) for p in window.people.store.persons())
+
+
+def test_forget_twice_in_a_row_and_undo(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    press(qtbot, window, Qt.Key.Key_P, SHIFT)
+    window.sidebar.people.list.setCurrentRow(1)
+    press(qtbot, window, Qt.Key.Key_Backspace)  # the selection moves to the row now in its place
+    assert [t for t, _ in rows(window)] == ["Unnamed person 1", "Unnamed person 3"]
+    assert window.sidebar.people.current_key() is not None
+    press(qtbot, window, Qt.Key.Key_Backspace)
+    assert [t for t, _ in rows(window)] == ["Unnamed person 1"]
+    wait_saved(window)
+    assert [p.name for p in window.people.store.persons()] == ["Unnamed person 1"]  # forgotten
+    press(qtbot, window, Qt.Key.Key_Z, MOD)
+    wait_saved(window)
+    assert [t for t, _ in rows(window)] == ["Unnamed person 1", "Unnamed person 3"]
+    assert sorted(p.name for p in window.people.store.persons()) == ["Unnamed person 1", "Unnamed person 3"]
+
+
+def test_named_person_is_not_forgotten_by_ignoring(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    window.people.name(window.sidebar.people.rows[0].key, "Anna")
+    window.sidebar.people.select_key(window.sidebar.people.rows[0].key)
+    window.people.ignore(window.sidebar.people.current_key() or "")
+    wait_saved(window)
+    assert "Anna" not in [t for t, _ in rows(window)]
+    assert window.people.store.person_by_name("Anna") is not None
+
+
+def test_people_right_click_menu(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    window.sidebar.people.list.setCurrentRow(0)
+    titles = [a.text().split("\t")[0] for a in window.people_menu().actions() if a.text()]
+    assert {"Name…", "Forget these faces", "Merge with the next person", "Person library…"} <= set(titles)
+    name = next(a for a in window.people_menu().actions() if a.text().startswith("Name…"))
+    window._name_override = "Clara"  # noqa: SLF001
+    name.trigger()
+    wait_saved(window)
+    assert rows(window)[0] == ("Clara", 3)
+    window.sidebar.people.select_key(window.sidebar.people.rows[0].key)
+    titles = [a.text().split("\t")[0] for a in window.people_menu().actions() if a.text()]
+    assert "Rename…" in titles and "Ignore these faces" in titles
+
+
+def test_library_rename_shows_the_new_name(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, "f", 8)
+    seed(window, folder, THREE)
+    opened(qtbot, window, folder)
+    wait_saved(window)
+    from laica.ui.person_library import PersonLibraryDialog
+
+    dialog = PersonLibraryDialog(window, window.people)
+    dialog.persons.setCurrentRow(0)
+    window._name_override = "Dora"  # noqa: SLF001
+    dialog.rename_current()
+    names = [dialog.persons.item(i).text().split("\n")[0] for i in range(dialog.persons.count())]
+    assert "Dora" in names and dialog.last_report == "Renamed to Dora"
+    dialog.close()
+    QApplication.processEvents()
+    assert "Dora" in [t for t, _ in rows(window)]

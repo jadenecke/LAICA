@@ -9,6 +9,7 @@ persist queue, never on the GUI thread.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable, Hashable, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
@@ -207,6 +208,9 @@ class PeopleController:
                         self.faces[f.id] = f
                 store = self.store
                 self._submit(lambda: store.save_faces(changed))
+            if self._adopt():
+                self.recompute()
+                return
             self.on_changed()
 
         if len(faces) <= ASYNC_FACES:
@@ -216,6 +220,31 @@ class PeopleController:
 
             run_in_thread(self.w.bridge, work, apply)
 
+    def _adopt(self) -> bool:
+        """Once the folder is analysed, every group of alike unnamed faces joins the person
+        library as "Unnamed person N" (rule 2a): it is recognised in other folders and can be
+        renamed later. Automatic, so not in the undo history."""
+        if self._pending or not self.active or self.folder is None or not any(len(g) > 1 for g in self.groups):
+            return False
+        persons, changed = fz.adopt_clusters(self.groups, [p.name for p in self.persons.values()],
+                                             lambda: uuid.uuid4().hex)
+        for f in changed:
+            self.faces[f.id] = f
+        for p in persons:
+            self.persons[p.id] = p
+        examples = {p.id: self._examples_for(p.id, set()) for p in persons}
+        self.examples.update(examples)
+        store = self.store
+
+        def save() -> None:
+            store.save_persons(persons)
+            store.save_faces(changed)
+            for pid, ex in examples.items():
+                store.set_examples(pid, ex)
+
+        self._submit(save)
+        return True
+
     def persons_in(self, item: str) -> set[str]:
         return self.item_persons.get(item, set())
 
@@ -223,7 +252,7 @@ class PeopleController:
         if key in self.persons:
             return self.persons[key].name
         if key.startswith("cluster:"):
-            return f"Unnamed person {key.split(':')[1]}"
+            return f"New face group {key.split(':')[1]}"
         return key
 
     def faces_of(self, key: str) -> list[Face]:
@@ -257,6 +286,10 @@ class PeopleController:
             self.rejections -= set(change.rejections_added)
         else:
             self.rejections |= set(change.rejections_added)
+        # a merged-away person's faces in other folders go to the person it was merged into
+        merged_into = {} if undo else {
+            str(b.person_id): str(a.person_id) for b, a in zip(change.faces_before, change.faces_after, strict=False)
+            if b.person_id in gone_ids and a.person_id and a.person_id not in gone_ids}
         touched = {f.person_id for f in (*change.faces_before, *change.faces_after) if f.person_id}
         touched |= {p.id for p in persons_now}
         touched -= gone_ids
@@ -267,7 +300,7 @@ class PeopleController:
         store, rejections = self.store, change.rejections_added
 
         def save() -> None:
-            store.save_persons(list(persons_now), removed_ids=sorted(gone_ids))
+            store.save_persons(list(persons_now), removed_ids=sorted(gone_ids), merged_into=merged_into)
             store.save_faces(faces)
             if undo:
                 store.remove_rejections(rejections)
@@ -337,9 +370,20 @@ class PeopleController:
         return "Name one of the two clusters first, then merge the other into it"
 
     def ignore(self, key: str) -> str:
+        """Ignore a row's faces in this folder. A placeholder-named person found nowhere else
+        leaves the library with them (undoable); a person the user named stays."""
         faces = self.faces_of(key)
-        self.apply(fz.ignore_faces(faces, True))
-        return f"{len(faces)} face{'s' if len(faces) != 1 else ''} ignored"
+        if not faces:
+            return "No faces to ignore"
+        drop = None
+        person = self.persons.get(key)
+        if person is not None and fz.is_auto_name(person.name):
+            store, folder = self.store, self.folder
+            elsewhere = self.sync(lambda: [f for f, _n in store.person_folders(key) if f != folder])
+            drop = None if elsewhere else person
+        self.apply(fz.ignore_faces(faces, True, drop=drop))
+        n = len(faces)
+        return f"{n} face{'s' if n != 1 else ''} ignored" + (f" · {person.name} forgotten" if drop and person else "")
 
     def confirm(self, faces: Sequence[Face]) -> int:
         change = fz.confirm_faces(faces)

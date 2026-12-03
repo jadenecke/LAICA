@@ -29,7 +29,9 @@ Extends features 001–004. "Mod" = Ctrl / Cmd. Contexts: G gallery, L large vie
 
 Every new action is in the shortcut sheet, the searchable list, the People menu, the right-click
 menu (person entries on a photo) and the key hints (P context: Enter filter, F2 name, M merge,
-Delete ignore, Esc back).
+Delete ignore, Esc back). Right-clicking a row of the People list selects it and opens a menu of
+the P actions for it (show photos, add together / either, name or rename, merge with the next,
+confirm all suggestions, forget / ignore these faces, person library); no new keys.
 
 Escape in G keeps its meaning (clear filters, then close an open stack); the person filter is
 cleared with the other filters.

@@ -8,7 +8,8 @@ named, confirmed or ignored are never changed here.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
@@ -138,6 +139,37 @@ def cluster_keys(groups: Sequence[Sequence[Face]]) -> dict[int, str]:
     return {f.id: cluster_key(i) for i, g in enumerate(groups, start=1) if len(g) > 1 for f in g}
 
 
+# Clusters are added to the person library under a placeholder name (rule 2a).
+AUTO_PREFIX = "Unnamed person"
+_AUTO = re.compile(rf"^{AUTO_PREFIX} (\d+)$")
+
+
+def is_auto_name(name: str) -> bool:
+    """A placeholder name LAICA gave (``Unnamed person 7``); the user has not named the person."""
+    return _AUTO.match(name) is not None
+
+
+def next_auto_names(existing: Iterable[str], n: int) -> list[str]:
+    """``n`` new placeholder names, numbered after the highest one in the library."""
+    top = max((int(m.group(1)) for name in existing if (m := _AUTO.match(name))), default=0)
+    return [f"{AUTO_PREFIX} {top + i}" for i in range(1, n + 1)]
+
+
+def adopt_clusters(groups: Sequence[Sequence[Face]], existing_names: Iterable[str],
+                   new_id: Callable[[], str]) -> tuple[list[Person], list[Face]]:
+    """Every cluster of two or more faces becomes a library person with a placeholder name; its
+    faces are NAMED to it. Returns the new persons and the changed faces."""
+    multi = [g for g in groups if len(g) > 1]
+    names = next_auto_names(existing_names, len(multi))
+    persons: list[Person] = []
+    changed: list[Face] = []
+    for group, name in zip(multi, names, strict=True):
+        person = Person(new_id(), name)
+        persons.append(person)
+        changed.extend(replace(f, state=FaceState.NAMED, person_id=person.id, similarity=None) for f in group)
+    return persons, changed
+
+
 # --------------------------------------------------------------------------------------------
 # Example faces of a person (rule 4, research F6)
 # --------------------------------------------------------------------------------------------
@@ -214,11 +246,14 @@ def move_faces(faces: Iterable[Face], person: Person | None) -> PeopleChange:
     return PeopleChange(before, after, "Move face")
 
 
-def ignore_faces(faces: Iterable[Face], on: bool) -> PeopleChange:
+def ignore_faces(faces: Iterable[Face], on: bool, drop: Person | None = None) -> PeopleChange:
+    """Ignore (or stop ignoring) faces; ``drop`` is a placeholder-named person left without faces,
+    removed from the library in the same (undoable) step."""
     before = tuple(faces)
     state = FaceState.IGNORED if on else FaceState.UNNAMED
     after = tuple(replace(f, state=state, person_id=None, similarity=None) for f in before)
-    return PeopleChange(before, after, "Ignore face" if on else "Stop ignoring face")
+    return PeopleChange(before, after, "Ignore face" if on else "Stop ignoring face",
+                        (drop,) if drop is not None else (), ())
 
 
 def confirm_faces(faces: Iterable[Face]) -> PeopleChange:

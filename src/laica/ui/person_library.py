@@ -46,7 +46,8 @@ class PersonLibraryDialog(QDialog):
         self.setModal(True)
         self.resize(620, 460)
         lay = QVBoxLayout(self)
-        intro = QLabel("People you have named, shared by all folders. Their data stays on this computer.")
+        intro = QLabel("People LAICA found or you named, shared by all folders (“Unnamed person …” until you "
+                       "rename them). Their data stays on this computer.")
         intro.setObjectName("dim")
         intro.setWordWrap(True)
         lay.addWidget(intro)
@@ -140,7 +141,8 @@ class PersonLibraryDialog(QDialog):
         if pid is None:
             return
         prompt = getattr(self.window_, "_name_prompt", None)
-        name = prompt(self.people.label(pid)) if prompt is not None else None
+        current = self.people.label(pid)
+        name = prompt("" if fz.is_auto_name(current) else current) if prompt is not None else None
         if not name:
             return
         existing = self.people.store.person_by_name(name)
@@ -149,11 +151,15 @@ class PersonLibraryDialog(QDialog):
             return
         person = next((p for p in self.people.store.persons() if p.id == pid), None)
         if person is not None:
-            if pid in self.people.persons:
-                self.people.apply(fz.rename_person(person, name))
-            else:
-                store = self.people.store
+            store = self.people.store
+            # Undoable when a folder is open; otherwise saved directly. Either way the write is
+            # finished before the list is read again (it used to show the old name).
+            if not self.people.apply(fz.rename_person(person, name)):
                 self.people.sync(lambda: store.save_persons([type(person)(pid, name)]))
+                self.people.persons[pid] = type(person)(pid, name)
+            self.people.sync(lambda: None)
+            self.last_report = f"Renamed to {name}"
+            self.report.setText(self.last_report)
         self.rebuild()
 
     def merge_selected(self) -> None:

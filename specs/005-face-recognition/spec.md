@@ -43,6 +43,10 @@ what is stored and for how long.
   independent of folders, removed only by deleting the person or clearing everything. Where the
   recognition method allows, these examples are kept **only as comparison data (a numeric
   description of the face), not as pictures**.
+- Change request (after implementation): every face cluster of two or more faces is **added to
+  the person library automatically** under a placeholder name ("Unnamed person N") and can be
+  renamed later; the sidebar People list gets a right-click menu (filter, name / rename, merge,
+  confirm, forget, library). See contracts/recognition-rules.md rule 2a.
 - Q: Should the person search find photos across all folders or only in the open folder? → A:
   **The open folder**; in addition the person library lists each person's folders with photo
   counts and opens a chosen folder with that person's filter already on.

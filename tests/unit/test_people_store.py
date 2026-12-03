@@ -96,3 +96,19 @@ def test_database_lives_in_the_user_data_dir(tmp_path: Path, monkeypatch: pytest
     s = PeopleStore(p)
     s.close()
     assert p.exists()
+
+
+def test_removing_a_person_moves_or_releases_its_faces_elsewhere(store: PeopleStore) -> None:
+    """A person merged away (or dropped) in one folder still has faces in other folders: they go
+    to the kept person, or become unnamed again — never a named face without a person."""
+    keep, gone, dropped = store.new_person("Anna"), store.new_person("Unnamed person 1"), store.new_person("B")
+    store.save_persons([keep, gone, dropped])
+    v = [to_bytes(x) for x in faces(person(1), 3)]
+    store.add_analysis("/other", [("a", "s1", [face("/other", "a", v[0], FaceState.CONFIRMED, gone.id)]),
+                                  ("b", "s1", [face("/other", "b", v[1], FaceState.SUGGESTED, dropped.id)]),
+                                  ("c", "s1", [face("/other", "c", v[2], FaceState.IGNORED)])], 1)
+    store.save_persons([], removed_ids=[gone.id, dropped.id], merged_into={gone.id: keep.id})
+    by_item = {f.item: f for f in store.faces("/other")}
+    assert (by_item["a"].state, by_item["a"].person_id) == (FaceState.CONFIRMED, keep.id)
+    assert (by_item["b"].state, by_item["b"].person_id) == (FaceState.UNNAMED, None)
+    assert [p.name for p in store.persons()] == ["Anna"]

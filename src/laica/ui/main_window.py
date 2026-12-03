@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from laica.core import recent
 from laica.core import stacks as stack_edits
-from laica.core.faces import FilterMode, PersonFilter
+from laica.core.faces import FilterMode, PersonFilter, is_auto_name
 from laica.core.grouping import Grouping, merge, merge_many, move, regroup_all, split, suggest
 from laica.core.history import DecisionHistory, mark_change, rating_change
 from laica.core.imagetypes import stack_name
@@ -298,6 +298,7 @@ class MainWindow(QMainWindow):
         self.proxy.persons_of = self._persons_of
         self.model.people_of = self._people_badge
         self.sidebar.people.row_activated.connect(lambda key: self.filter_by_person(key))
+        self.sidebar.people.menu_requested.connect(lambda _key, pos: self.show_people_menu(pos))
         self.loupe.faces_for = self._face_frames
         self.loupe.face_clicked.connect(self._face_menu)
         self.gallery.list.rename_committed.connect(self.finish_rename)
@@ -1734,15 +1735,7 @@ class MainWindow(QMainWindow):
         g = self.current_group() if groups_ok else None
         key = self.gallery.list.current_key()
         n_selected = len(self.gallery.list.selected_keys())
-
-        def add(target: QMenu, aid: str, enabled: bool = True, title: str | None = None) -> QAction:
-            action = self.registry.action(aid)
-            label = action.shortcut_label()
-            text = title or action.title
-            qa = target.addAction(f"{text}\t{label}" if label else text)
-            qa.setEnabled(enabled and action.enabled())
-            qa.triggered.connect(lambda _=False, a=aid: self.registry.trigger(a))
-            return qa
+        add = self._menu_add
 
         add(menu, "loupe.toggle", key is not None, "Open large view")
         add(menu, "compare.open", g is not None, "Compare this group…")
@@ -1785,6 +1778,50 @@ class MainWindow(QMainWindow):
         add(menu, "file.reveal", key is not None)
         add(menu, "file.copy_path", key is not None)
         return menu
+
+    def _menu_add(self, target: QMenu, aid: str, enabled: bool = True, title: str | None = None,
+                  run: Callable[[], None] | None = None) -> QAction:
+        """A right-click menu entry for a registered action (its key shown on the right); ``run``
+        replaces the action's callback where the menu knows its target better."""
+        action = self.registry.action(aid)
+        label = action.shortcut_label()
+        text = title or action.title
+        qa = target.addAction(f"{text}\t{label}" if label else text)
+        qa.setEnabled(enabled and action.enabled())
+        if run is not None:
+            qa.triggered.connect(lambda _=False: run())
+        else:
+            qa.triggered.connect(lambda _=False, a=aid: self.registry.trigger(a))
+        return qa
+
+    def people_menu(self) -> QMenu:
+        """The People list's right-click menu, for the selected row (context P actions)."""
+        menu = QMenu(self)
+        sec = self.sidebar.people
+        row = sec.current_row()
+        ok = row is not None
+        add = self._menu_add
+        add(menu, "people.filter_this", ok)
+        filtering = self.proxy.person_filter is not None
+        add(menu, "people.filter_add_all", ok and filtering)
+        add(menu, "people.filter_add_any", ok and filtering)
+        menu.addSeparator()
+        named = row is not None and row.is_person and not is_auto_name(row.title)
+        add(menu, "people.name", ok, "Rename…" if named else "Name…")
+        add(menu, "people.merge_next", ok and row is not None and sec.next_row(row.key) is not None)
+        if row is not None:
+            key = row.key
+            add(menu, "people.confirm_person", row.suggested > 0, run=lambda: self.confirm_person_all(key))
+        menu.addSeparator()
+        add(menu, "people.ignore", ok, "Forget these faces" if not named else "Ignore these faces")
+        menu.addSeparator()
+        add(menu, "people.library", True)
+        return menu
+
+    def show_people_menu(self, global_pos: Any) -> None:
+        menu = self.people_menu()
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(global_pos)
 
     def show_gallery_menu(self, global_pos: Any) -> None:
         if self.session is None:
@@ -3527,7 +3564,7 @@ class MainWindow(QMainWindow):
         row = self.sidebar.people.current_row()
         if row is None:
             return
-        name = self._name_prompt(row.title if row.is_person else "")
+        name = self._name_prompt(row.title if row.is_person and not is_auto_name(row.title) else "")
         if not name:
             return
         self._people_message(lambda: self.people.name(row.key, name))
@@ -3666,10 +3703,11 @@ class MainWindow(QMainWindow):
         n = self.people.confirm(faces)
         self.notify(f"{n} name{'s' if n != 1 else ''} confirmed" if n else "No suggested name in this photo", 2500)
 
-    def confirm_person_all(self) -> None:
+    def confirm_person_all(self, pid: str | None = None) -> None:
         """Shift+Y: all suggestions of a person (the selected People row, else the person suggested
         in the current photo) in one undoable step."""
-        pid = self.sidebar.people.current_key() if self.sidebar.people.has_focus_within() else None
+        if pid is None and self.sidebar.people.has_focus_within():
+            pid = self.sidebar.people.current_key()
         if pid is None or pid not in self.people.persons:
             key = self._current_key()
             suggested = [f.person_id for f in self.people.faces_in_photo(key) if f.state.value == "SUGGESTED"] \

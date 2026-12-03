@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import QLabel, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
@@ -48,6 +48,7 @@ class PeopleList(QListWidget):
 
 class PeopleSection(QWidget):
     row_activated = Signal(str)  # double-click / Enter on a row: filter by it
+    menu_requested = Signal(str, QPoint)  # right-click on a row: (row key, global position)
 
     def __init__(self) -> None:
         super().__init__()
@@ -59,6 +60,8 @@ class PeopleSection(QWidget):
         self.note.setWordWrap(True)
         self.list = PeopleList()
         self.list.itemDoubleClicked.connect(lambda it: self.row_activated.emit(it.data(RowRole).key))
+        self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._context_menu)
         lay.addWidget(self.note)
         lay.addWidget(self.list)
         self.rows: list[PeopleRow] = []
@@ -66,8 +69,17 @@ class PeopleSection(QWidget):
 
     # -- content -------------------------------------------------------------------------
 
+    def _context_menu(self, pos: QPoint) -> None:
+        item = self.list.itemAt(pos)
+        if item is None:
+            return
+        self.list.setCurrentItem(item)
+        self.list.setFocus(Qt.FocusReason.MouseFocusReason)
+        self.menu_requested.emit(item.data(RowRole).key, self.list.viewport().mapToGlobal(pos))
+
     def set_rows(self, rows: list[PeopleRow], note: str = "") -> None:
         current = self.current_key()
+        index = self.list.currentRow()
         self.rows = rows
         self.list.blockSignals(True)
         self.list.clear()
@@ -86,8 +98,10 @@ class PeopleSection(QWidget):
         self.note.setVisible(bool(note))
         self.list.setVisible(bool(rows))
         self.set_highlight(self._highlight)
-        if current is not None:
-            self.select_key(current)
+        # The selected row stays selected; if it is gone (ignored, merged), the row now in its
+        # place is, so Delete / M can be pressed again.
+        if current is not None and not self.select_key(current) and rows:
+            self.list.setCurrentRow(min(max(index, 0), len(rows) - 1))
 
     @staticmethod
     def _text(row: PeopleRow) -> str:

@@ -25,6 +25,14 @@ Constants are provisional until calibrated on the user's samples; any change bum
    stack frame); cached by item signature; never writes into photo folders.
 2. **Clusters** are computed for UNNAMED faces of the open folder only; deterministic numbering by
    first appearance in gallery order; a one-face cluster is listed under "Other faces".
+   2a. **Clusters join the library** (change request 2026-12-03): once the folder's analysis has
+   finished, every cluster of two or more faces becomes a library person named "Unnamed person N"
+   (N continues after the highest placeholder number in the library); its faces become NAMED, its
+   examples are chosen as in rule 4, so it is recognised in other folders. Automatic, so not in the
+   undo history; while the analysis runs, clusters show as "New face group n". Renaming such a
+   person to an existing name merges it into that person (its faces in other folders follow).
+   Ignoring all faces of a placeholder-named person that has no faces in other folders removes it
+   from the library in the same undoable step ("Forget these faces"); a person the user named stays.
 3. **Recognition** compares UNNAMED faces with every person's example faces; suggests P only if
    `sim ≥ MATCH_SIM` and `sim − second_best ≥ MATCH_MARGIN` and no Rejection (face, P) exists.
    NAMED / CONFIRMED / IGNORED faces are never changed by recognition.

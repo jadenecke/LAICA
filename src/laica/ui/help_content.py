@@ -119,12 +119,13 @@ between stacks; {key:filter.composites}, {key:filter.brackets}, {key:filter.pano
 
 <h3>8. People</h3>
 <p>LAICA can find the faces in your photos — after you allow it once, and only on this computer.
-Faces that look alike appear as “Unnamed person” in the sidebar's People list
-({key:people.focus} goes there): {key:people.name} names one, {key:people.merge_next} merges it
-with the next, {key:people.ignore} ignores faces you don't care about. {key:people.filter_this}
+Faces that look alike join the person library as “Unnamed person 1, 2 …” and appear in the
+sidebar's People list ({key:people.focus} goes there, or right-click a row):
+{key:people.name} names or renames one, {key:people.merge_next} merges it with the next,
+{key:people.ignore} forgets faces you don't care about. {key:people.filter_this}
 shows only that person's photos ({key:people.filter_add_all} / {key:people.filter_add_any} add a
 second person, together or either); {key:people.find} finds a person by typing a name. In other
-folders LAICA suggests the people you have named (marked “?”): {key:people.confirm} confirms the
+folders LAICA suggests these people (marked “?”): {key:people.confirm} confirms the
 suggestions in a photo, {key:people.confirm_person} all of a person. {key:people.frames} shows face
 frames in the large view. {key:people.library} opens the person library, where you can delete a
 person or clear all people data — that cannot be undone, and your photos are never touched.</p>

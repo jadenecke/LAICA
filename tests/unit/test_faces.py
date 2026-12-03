@@ -185,3 +185,34 @@ def test_empty_and_single() -> None:
     lone = mk("a", person(1))
     assert fz.clusters([lone]) == [[lone]]
     assert fz.suggest([], {}, set()) == []
+
+
+# -- clusters join the library under placeholder names (rule 2a) ---------------------------------
+
+
+def test_placeholder_names_continue_after_the_highest() -> None:
+    assert fz.is_auto_name("Unnamed person 7") and not fz.is_auto_name("Unnamed person Anna")
+    assert not fz.is_auto_name("Anna")
+    assert fz.next_auto_names(["Anna", "Unnamed person 2", "Unnamed person 9"], 2) == [
+        "Unnamed person 10", "Unnamed person 11"]
+    assert fz.next_auto_names([], 1) == ["Unnamed person 1"]
+
+
+def test_clusters_are_adopted_singles_are_not() -> None:
+    all_faces, _ = shoot(2, 4)
+    single = mk("z999", faces(person(99), 1, seed=5)[0])
+    groups = fz.clusters([*all_faces, single])
+    ids = iter(["a", "b", "c"])
+    persons, changed = fz.adopt_clusters(groups, ["Unnamed person 1"], lambda: next(ids))
+    assert [p.name for p in persons] == ["Unnamed person 2", "Unnamed person 3"]
+    assert len(changed) == 8 and single.id not in {f.id for f in changed}
+    assert {f.state for f in changed} == {FaceState.NAMED}
+    assert {f.person_id for f in changed} == {"a", "b"}
+
+
+def test_ignoring_can_drop_a_placeholder_person() -> None:
+    p = Person("x", "Unnamed person 4")
+    f = mk("p1", faces(person(1), 1)[0], FaceState.NAMED, "x")
+    change = fz.ignore_faces([f], True, drop=p)
+    assert change.persons_before == (p,) and change.persons_after == ()
+    assert change.faces_after[0].state is FaceState.IGNORED

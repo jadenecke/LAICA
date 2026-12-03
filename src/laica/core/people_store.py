@@ -175,12 +175,23 @@ class PeopleStore:
     def new_person(self, name: str) -> Person:
         return Person(uuid.uuid4().hex, name)
 
-    def save_persons(self, persons: Sequence[Person], removed_ids: Sequence[str] = ()) -> None:
-        """Create or rename persons; ``removed_ids`` are merged-away persons (their faces have been
-        moved by the caller; their example faces go with them)."""
+    def save_persons(self, persons: Sequence[Person], removed_ids: Sequence[str] = (),
+                     merged_into: Mapping[str, str] | None = None) -> None:
+        """Create or rename persons; ``removed_ids`` are removed persons (their example faces go
+        with them). Their faces in other folders go to the person in ``merged_into`` or become
+        unnamed again (the caller saves the open folder's faces afterwards)."""
         now = _now()
+        merged_into = merged_into or {}
         with self._tx() as c:
             for pid in removed_ids:
+                keep = merged_into.get(pid)
+                if keep is not None:
+                    c.execute("UPDATE face SET person_id=? WHERE person_id=?", (keep, pid))
+                    c.execute("UPDATE OR IGNORE rejection SET person_id=? WHERE person_id=?", (keep, pid))
+                else:
+                    c.execute("UPDATE face SET state='UNNAMED', person_id=NULL, similarity=NULL "
+                              "WHERE person_id=? AND state!='IGNORED'", (pid,))
+                    c.execute("UPDATE face SET person_id=NULL WHERE person_id=?", (pid,))
                 c.execute("DELETE FROM person WHERE id=?", (pid,))
             for p in persons:
                 c.execute(
