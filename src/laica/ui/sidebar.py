@@ -414,6 +414,8 @@ class Sidebar(QScrollArea):
 
     def set_subjects(self, text: str | None) -> None:
         """Feature 007: "Subject: dog · Objects: dog, 2 × person" (None: hidden)."""
+        if (text or "") == self.subjects_line.text() and bool(text) == self.subjects_line.isVisibleTo(self):
+            return  # unchanged: no relayout of the sidebar
         self.subjects_line.setText(text or "")
         self.subjects_line.setVisible(bool(text))
 

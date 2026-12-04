@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPaintEvent, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPaintEvent, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from laica.ui import theme
@@ -57,6 +57,9 @@ class HistogramWidget(QWidget):
         super().__init__()
         self.setObjectName("histogram")
         self.data: Histogram | None = None
+        self._version = 0  # bumped with every new data
+        self._cache: tuple[int, tuple[int, int], float] | None = None  # (version, size, dpr) of _pixmap
+        self._pixmap: QPixmap | None = None
         self.setMinimumHeight(70)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(86)
@@ -65,6 +68,7 @@ class HistogramWidget(QWidget):
         if data is self.data:
             return
         self.data = data
+        self._version += 1
         self.update()
 
     def _path(self, values: NDArray[np.float64], rect: QRectF) -> QPainterPath:
@@ -78,7 +82,39 @@ class HistogramWidget(QWidget):
         return path
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        """Drawn once per photo and size into a pixmap (the antialiased paths cost ~50 ms; the
+        sidebar repaints often while browsing)."""
+        dpr = self.devicePixelRatioF()
+        key = (self._version, (self.width(), self.height()), dpr)
+        if self._pixmap is None or self._cache != key:
+            pm = QPixmap(max(1, int(self.width() * dpr)), max(1, int(self.height() * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(QColor(0, 0, 0, 0))
+            self._render(QPainter(pm))
+            self._pixmap, self._cache = pm, key
         p = QPainter(self)
+        p.drawPixmap(0, 0, self._pixmap)
+        p.end()
+
+    @staticmethod
+    def _areas(d: Histogram, w: int, h: int) -> QImage:
+        """The red, green and blue areas, added together (like light), as an image — NumPy instead of
+        three antialiased paths with additive blending, which cost tens of ms per photo."""
+        cols = np.linspace(0, 255, w)
+        rows = np.arange(h, dtype=np.float64)[:, None]
+        img = np.zeros((h, w, 3), dtype=np.float64)
+        for values, colour in ((d.red, (200, 60, 60)), (d.green, (60, 180, 80)), (d.blue, (70, 110, 230))):
+            heights = np.minimum(1.0, np.interp(cols, np.arange(256), values)) * h
+            inside = rows >= (h - heights)[None, :]
+            img += inside[:, :, None] * (np.array(colour, dtype=np.float64) * 150 / 255)
+        bg = QColor(theme.BG)
+        base = np.array([bg.red(), bg.green(), bg.blue()], dtype=np.float64)
+        rgb = np.clip(base + img, 0, 255).astype(np.uint8)
+        rgba = np.dstack([rgb, np.where(img.sum(axis=2) > 0, 255, 0).astype(np.uint8)])
+        out = QImage(np.ascontiguousarray(rgba).data, w, h, 4 * w, QImage.Format.Format_RGBA8888)
+        return out.copy()  # owns its pixels
+
+    def _render(self, p: QPainter) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         p.fillRect(rect, QColor(theme.BG))
@@ -92,12 +128,8 @@ class HistogramWidget(QWidget):
             p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "—")
             p.end()
             return
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
-        p.setPen(Qt.PenStyle.NoPen)
-        for values, colour in ((d.red, QColor(200, 60, 60, 150)), (d.green, QColor(60, 180, 80, 150)),
-                               (d.blue, QColor(70, 110, 230, 150))):
-            p.setBrush(colour)
-            p.drawPath(self._path(values, rect))
+        p.drawImage(rect, self._areas(d, max(1, int(rect.width() * p.device().devicePixelRatioF())),
+                                      max(1, int(rect.height() * p.device().devicePixelRatioF()))))
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(230, 230, 230, 200), 1.2))
