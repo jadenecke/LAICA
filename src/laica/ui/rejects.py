@@ -239,7 +239,7 @@ class RejectsController:
         boxes = [f.box for f in faces]
         folder, gen = w.session.folder_path, w._generation  # noqa: SLF001
         self._focus_pending.add(key)
-        w.jobs.submit(("focus", key), Priority.ANALYSIS,
+        w.jobs.submit(("focus", key), Priority.BACKGROUND,  # before queued analysis jobs
                       lambda: (gen, boxes, w.decode_pool.run(face_focus_task, it, folder, boxes)))
 
     def on_focus(self, key: Hashable, result: Any) -> None:

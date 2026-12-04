@@ -63,8 +63,11 @@ class JobScheduler:
         workers: int | None = None,
         limits: dict[str, int] | None = None,
         background: tuple[int, int] | None = None,
+        groups: dict[str, str] | None = None,
     ) -> None:
         """``limits`` caps concurrently running jobs per kind (the first element of a tuple key).
+        ``groups`` maps kinds to a shared lane name: kinds of one group share its limit (e.g. all
+        model analyses together run one at a time).
 
         ``background`` is ``(min_priority, max_running)``: low-priority work never uses every
         worker, so a newly visible thumbnail or the large view always finds a free one.
@@ -72,6 +75,7 @@ class JobScheduler:
         self._on_result = on_result
         self._caps: dict[str, int] = {f"kind:{k}": v for k, v in (limits or {}).items()}
         self._background = background
+        self._groups = dict(groups or {})
         if background is not None:
             self._caps[self._BACKGROUND] = background[1]
         self._lanes: dict[str, list[_Job]] = {}
@@ -91,7 +95,8 @@ class JobScheduler:
     # -- submission ----------------------------------------------------------------------
 
     def _lane(self, key: Hashable, priority: int) -> str:
-        kind = f"kind:{self._kind(key)}"
+        name = self._kind(key)
+        kind = f"kind:{self._groups.get(name, name)}"
         if kind in self._caps:
             return kind
         if self._background is not None and priority >= self._background[0]:

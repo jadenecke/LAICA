@@ -105,6 +105,23 @@ class SettingsDialog(QDialog):
         hint5.setContentsMargins(28, 0, 0, 10)
         lay.addWidget(hint5)
 
+        # The graphics card for the AI models (constitution V)
+        from laica.imaging import accelerator
+
+        gpu = accelerator.gpu_name()
+        self.gpu = QCheckBox("Use the graphics card for AI models when available")
+        self.gpu.setChecked(accelerator.wants_gpu(store.get_setting("ai.accelerator")))
+        self.gpu.setEnabled(gpu is not None)
+        self.gpu.toggled.connect(lambda on: store.set_setting("ai.accelerator",
+                                                              accelerator.AUTO if on else accelerator.CPU))
+        lay.addWidget(self.gpu)
+        hint6 = QLabel(f"Found: {gpu}. Subjects and objects are recognised there; falls back to the processor "
+                       "on any problem." if gpu else "No usable graphics card found: the processor is used.")
+        hint6.setObjectName("dim")
+        hint6.setWordWrap(True)
+        hint6.setContentsMargins(28, 0, 0, 10)
+        lay.addWidget(hint6)
+
         # Feature 006: suggested rejects — level, reasons, near-duplicates, sharpness mask colour
         from laica.core.rejects import LABELS, Reason
 

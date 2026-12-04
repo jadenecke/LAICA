@@ -250,7 +250,7 @@ def quality_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, 
     return out
 
 
-def subject_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, bytes | None]]:
+def subject_batch_task(items: list[Item], folder: Path, gpu: bool = True) -> list[tuple[str, str, bytes | None]]:
     """Named objects and main subject of several photos (feature 007, research R3): ``(item key,
     signature, packed SubjectInfo)`` per item; ``None`` if the photo cannot be read. Never raises
     for one item. Uses the same 1,600 px preview as the quality pass."""
@@ -265,7 +265,7 @@ def subject_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, 
             if isinstance(res, PreviewFailure):
                 out.append((it.base_key, it.signature, None))
                 continue
-            out.append((it.base_key, it.signature, pack(subject_models.analyse(res.image))))
+            out.append((it.base_key, it.signature, pack(subject_models.analyse(res.image, gpu))))
         except Exception:  # noqa: BLE001 - one bad photo must not fail the batch
             log.debug("subject analysis failed for %s", it.base_key, exc_info=True)
             out.append((it.base_key, it.signature, None))

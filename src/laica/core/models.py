@@ -191,6 +191,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "view.people_split": "",  # People window: [tiles, faces] heights, JSON; "" = default
     # Feature 007 (specs/007-object-recognition/data-model.md, Preferences)
     "subjects.enabled": "true",
+    "ai.accelerator": "auto",  # auto: AI models on the GPU when available; cpu: never
     # Feature 003 (specs/003-photo-groups/data-model.md, Preferences)
     "view.groups": "true",
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each

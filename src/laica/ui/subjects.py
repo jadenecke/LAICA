@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from laica.core import subjects as S
 from laica.core.models import Item
+from laica.imaging import accelerator
 from laica.imaging.decode_pool import subject_batch_task
 from laica.imaging.prefetch import Priority
 
@@ -25,7 +26,6 @@ if TYPE_CHECKING:
 
 RESULT_DELAY_MS = 500
 SUBJECT_BATCH = 4
-JOB_LIMIT = 1  # concurrent "subjects" jobs (research R3; 1 keeps browsing within P2 / P9 / P10)
 
 
 class SubjectsController:
@@ -117,6 +117,7 @@ class SubjectsController:
         if w.session is None or not self.enabled or w._shut_down:  # noqa: SLF001
             return
         folder_path, gen = w.session.folder_path, w._generation  # noqa: SLF001
+        gpu = accelerator.wants_gpu(w.store.get_setting("ai.accelerator"))
         todo = [it for it in w.model.items if not it.missing and it.base_key not in self.infos
                 and it.base_key not in self.unreadable and it.base_key not in self._pending]
         for start in range(0, len(todo), SUBJECT_BATCH):
@@ -125,7 +126,7 @@ class SubjectsController:
             self._pending.update(keys)
             self._batches[keys[0]] = keys
             w.jobs.submit(("subjects", keys[0]), Priority.ANALYSIS,
-                          lambda batch=batch: (gen, w.decode_pool.run(subject_batch_task, batch, folder_path)))
+                          lambda batch=batch: (gen, w.decode_pool.run(subject_batch_task, batch, folder_path, gpu)))
 
     def on_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
@@ -189,7 +190,7 @@ class SubjectsController:
         folder, gen = w.session.folder_path, w._generation  # noqa: SLF001
         box, mask = info.box, info.mask
         self._focus_pending.add(key)
-        w.jobs.submit(("subject_focus", key), Priority.ANALYSIS,
+        w.jobs.submit(("subject_focus", key), Priority.BACKGROUND,  # before queued analysis jobs
                       lambda: (gen, w.decode_pool.run(subject_focus_task, it, folder, box, mask)))
 
     def on_focus(self, key: Hashable, result: Any) -> None:

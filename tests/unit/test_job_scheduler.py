@@ -79,6 +79,35 @@ def test_kind_limit_caps_concurrency() -> None:
     assert _peak({"meta": 2}, None, "meta", Priority.METADATA) == 2
 
 
+def test_grouped_kinds_share_one_limit() -> None:
+    """Feature 007 perf: all model analyses share one lane and run one at a time."""
+    running = 0
+    peak = 0
+    order: list[str] = []
+    lock = threading.Lock()
+
+    def job(kind: str) -> None:
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+            order.append(kind)
+        time.sleep(0.01)
+        with lock:
+            running -= 1
+
+    groups = {"face": "analysis", "quality": "analysis", "subjects": "analysis", "subject_focus": "analysis"}
+    jobs = JobScheduler(lambda _k, _r: None, workers=6, limits={"analysis": 1}, groups=groups)
+    for i in range(8):
+        for kind in ("face", "quality", "subjects"):
+            jobs.submit((kind, i), Priority.ANALYSIS, lambda kind=kind: job(kind))
+    jobs.submit(("subject_focus", 0), Priority.BACKGROUND, lambda: job("subject_focus"))
+    assert jobs.wait_idle(10)
+    jobs.shutdown()
+    assert peak == 1
+    assert order.index("subject_focus") <= 2  # a focus check jumps the queued analyses
+
+
 def test_background_cap_leaves_workers_free() -> None:
     assert _peak(None, (Priority.OFFSCREEN, 2), "preview", Priority.OFFSCREEN) == 2
     assert _peak(None, (Priority.OFFSCREEN, 2), "preview", Priority.VISIBLE) > 2

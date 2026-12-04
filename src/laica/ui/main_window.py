@@ -120,7 +120,6 @@ from laica.ui.shortcut_reference import ShortcutReference
 from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, E, G, L, P, R, chord
 from laica.ui.sidebar import InfoPanelContent, Sidebar
 from laica.ui.status_items import StatusPanel, TaskTracker
-from laica.ui.subjects import JOB_LIMIT as SUBJECT_JOBS
 from laica.ui.subjects import SubjectsController
 from laica.ui.toast import Toast
 
@@ -173,6 +172,13 @@ class InfoBanner(QFrame):
             self._on_close()
 
 
+# Model analyses and measurements share one lane: together at most ANALYSIS_JOBS run at a time,
+# so previews and thumbnails keep the CPU while browsing (feature 007 perf). Descriptors and
+# panorama shifts stay in the background lane (grouping needs them first).
+ANALYSIS_KINDS = ("face", "focus", "quality", "subjects", "subject_focus")
+ANALYSIS_JOBS = 1
+
+
 class MainWindow(QMainWindow):
     def __init__(self, store: SessionStore, registry: ActionRegistry) -> None:
         super().__init__()
@@ -199,7 +205,8 @@ class MainWindow(QMainWindow):
         self.bridge = GuiBridge()
         # Pure-Python EXIF parsing and off-screen thumbnails hold the GIL part of the time; capping
         # them keeps painting and input responsive (research R6, FR-030).
-        self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2, "quality": 1, "subjects": SUBJECT_JOBS, "subject_focus": 1},
+        self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2, "analysis": ANALYSIS_JOBS},
+                                 groups=dict.fromkeys(ANALYSIS_KINDS, "analysis"),
                                  background=(Priority.OFFSCREEN, 2))
         self.previews = PreviewScheduler(self.jobs, self._load_preview_job)
         # 512 px thumbnails: on disk (written by the decode processes) and in memory here.
