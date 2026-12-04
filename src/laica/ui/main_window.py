@@ -66,7 +66,7 @@ from laica.core.models import (
 from laica.core.navigation import find_unmarked
 from laica.core.people_store import PeopleStore
 from laica.core.recent import RecentFolder
-from laica.core.rejects import FACE_SEEN
+from laica.core.rejects import FACE_SEEN, Level
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
 from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor
@@ -120,6 +120,7 @@ from laica.ui.shortcut_reference import ShortcutReference
 from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, E, G, L, P, R, chord
 from laica.ui.sidebar import InfoPanelContent, Sidebar
 from laica.ui.status_items import StatusPanel, TaskTracker
+from laica.ui.subjects import JOB_LIMIT as SUBJECT_JOBS
 from laica.ui.subjects import SubjectsController
 from laica.ui.toast import Toast
 
@@ -198,7 +199,7 @@ class MainWindow(QMainWindow):
         self.bridge = GuiBridge()
         # Pure-Python EXIF parsing and off-screen thumbnails hold the GIL part of the time; capping
         # them keeps painting and input responsive (research R6, FR-030).
-        self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2, "quality": 1, "subjects": 2},
+        self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2, "quality": 1, "subjects": SUBJECT_JOBS, "subject_focus": 1},
                                  background=(Priority.OFFSCREEN, 2))
         self.previews = PreviewScheduler(self.jobs, self._load_preview_job)
         # 512 px thumbnails: on disk (written by the decode processes) and in memory here.
@@ -353,10 +354,16 @@ class MainWindow(QMainWindow):
             "Checking faces for focus": lambda: len(self.rejects._focus_pending),  # noqa: SLF001
             "Recognising subjects and objects": lambda: len(self.subjects._pending),  # noqa: SLF001
             "Checking subjects for focus": lambda: len(self.subjects._focus_pending),  # noqa: SLF001
+        }, waiting={
+            "Reading photo details": lambda: self._analysis_open() and not self.metadata_settled,
+            "Grouping similar photos": lambda: self._analysis_open() and bool(self.descriptors_missing()),
+            "Finding faces": self._faces_waiting,
+            "Checking sharpness and exposure": self._quality_waiting,
+            "Recognising subjects and objects": self._subjects_waiting,
         })
         self._task_timer = QTimer(self)
         self._task_timer.setInterval(300)
-        self._task_timer.timeout.connect(lambda: self.status.set_tasks(self.tasks.update()))
+        self._task_timer.timeout.connect(self._update_tasks)
         self._task_timer.start()
         self._histogram_key: tuple[str, int] | None = None
         self._histogram: Any = None
@@ -1047,6 +1054,7 @@ class MainWindow(QMainWindow):
         self.watcher.stop()
         self._pending_meta.clear()
         self._meta_batches.clear()
+        self.tasks.reset()
         self._reset_grouping_work()
         self.notify(f"Opening {folder} …", 0)
         store = self.store
@@ -4149,12 +4157,48 @@ class MainWindow(QMainWindow):
             self.loupe.update()
         self.update_key_hints()
 
+    # -- background work in the status bar ------------------------------------------------------
+
+    def _update_tasks(self) -> None:
+        if self._shut_down:
+            return
+        running = self.tasks.update()
+        self.status.set_tasks(running, self.tasks.stages())
+
+    def _analysis_open(self) -> bool:
+        return self.session is not None and not self._shut_down
+
+    def _unanalysed(self, done: Callable[[Item], bool]) -> bool:
+        return any(not it.missing and not done(it) for it in self.model.items)
+
+    def _faces_waiting(self) -> bool:
+        pc = self.people
+        if not self._analysis_open() or not pc.active or pc.folder in pc._cleared:  # noqa: SLF001
+            return False
+        return self._unanalysed(lambda it: pc.analysed.get(it.base_key) == it.signature
+                                or it.base_key in pc._pending)  # noqa: SLF001
+
+    def _quality_waiting(self) -> bool:
+        rc = self.rejects
+        if not self._analysis_open() or rc.level is Level.OFF:
+            return False
+        return self._unanalysed(lambda it: it.base_key in rc.measures or it.base_key in rc.unreadable
+                                or it.base_key in rc._pending)  # noqa: SLF001
+
+    def _subjects_waiting(self) -> bool:
+        sc = self.subjects
+        if not self._analysis_open() or not sc.enabled:
+            return False
+        return self._unanalysed(lambda it: sc.analysed(it.base_key) or it.base_key in sc._pending)  # noqa: SLF001
+
     def on_subjects_changed(self) -> None:
         """New subjects / objects or subject focus (SubjectsController, debounced): re-derive the
         suggestions, the groups (rule 4b), the sidebar and the frames."""
         if self._shut_down:
             return
-        self.rejects.recompute()
+        timer = self.rejects._result_timer  # noqa: SLF001 - share the suggestions' debounce
+        if not timer.isActive():
+            timer.start()
         if not self.subjects.busy:
             self.request_regroup()  # rule 4b: once a day's subjects are complete
         if self.proxy.person_filter is not None:
@@ -4464,6 +4508,7 @@ class MainWindow(QMainWindow):
         self._regroup_timer.stop()
         self._task_timer.stop()
         self.subjects.stop()
+        self.rejects._result_timer.stop()  # noqa: SLF001
         self._flush_descriptors()
         self.rejects.flush()
         self.subjects.flush()

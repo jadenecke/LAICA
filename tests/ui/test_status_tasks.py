@@ -24,14 +24,48 @@ def test_tracker_counts_up_and_forgets_finished_work() -> None:
 
 def test_status_bar_shows_and_hides_the_work(qtbot, window: MainWindow) -> None:  # noqa: ANN001
     window._pending_meta.update({"x", "y"})  # noqa: SLF001
-    window.status.set_tasks(window.tasks.update())
+    window._update_tasks()  # noqa: SLF001
     assert not window.status.tasks_item.isHidden() and "Reading photo details 0/2" in window.status.tasks_item.text()
     window.status.show_tasks()
     assert window.status.popup is not None and window.status.popup.isVisible()
     window._pending_meta.discard("x")  # noqa: SLF001
-    window.status.set_tasks(window.tasks.update())
+    window._update_tasks()  # noqa: SLF001
     rows = window.status.popup.property("rows")
-    assert rows[0][1].text() == "Reading photo details   1 of 2"  # updated in place
+    assert rows[0][2].text() == "⟳  Reading photo details   1 of 2"  # updated in place
     window._pending_meta.clear()  # noqa: SLF001
-    window.status.set_tasks(window.tasks.update())
+    window._update_tasks()  # noqa: SLF001
     assert window.status.tasks_item.isHidden() and not window.status.popup.isVisible()  # all done: closes
+
+
+def test_stages_list_done_running_and_waiting() -> None:
+    pending = {"a": 2, "b": 0, "c": 0}
+    waits = {"b": True, "c": False}
+    t = TaskTracker({"Details": lambda: pending["a"], "Groups": lambda: pending["b"], "Faces": lambda: pending["c"]},
+                    waiting={"Groups": lambda: waits["b"], "Faces": lambda: waits["c"]})
+    t.update()
+    assert [(s.name, s.state) for s in t.stages()] == [("Details", "running"), ("Groups", "waiting")]
+    pending["a"], pending["b"], waits["b"] = 0, 3, False  # details done, grouping starts
+    t.update()
+    assert [(s.name, s.state, s.done, s.total) for s in t.stages()] == [
+        ("Details", "done", 2, 2), ("Groups", "running", 0, 3)]
+    t.reset()
+    t.update()
+    assert [s.name for s in t.stages()] == ["Groups"]
+
+
+def test_box_lists_waiting_steps(qtbot, window: MainWindow) -> None:  # noqa: ANN001
+    from laica.ui.status_items import Stage, Task
+
+    tasks = [Task("Finding faces", 10, 4)]
+    stages = [Stage("Reading photo details", "done", 5, 5), Stage("Finding faces", "running", 6, 10),
+              Stage("Recognising subjects and objects", "waiting")]
+    window.status.set_tasks(tasks, stages)
+    assert "+1" in window.status.tasks_item.text()
+    window.status.show_tasks()
+    texts = [label.text() for _n, _s, label, _b in window.status.popup.property("rows")]
+    assert texts == ["✓  Reading photo details   5 done", "⟳  Finding faces   6 of 10",
+                     "…  Recognising subjects and objects   waiting"]
+    # Only waiting steps left: the item stays and says so.
+    window.status.set_tasks([], [Stage("Recognising subjects and objects", "waiting")])
+    assert not window.status.tasks_item.isHidden()
+    assert window.status.tasks_item.text().startswith("⟳  Waiting: Recognising subjects")

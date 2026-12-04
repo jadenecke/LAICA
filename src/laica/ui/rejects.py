@@ -295,6 +295,8 @@ class RejectsController:
 
     def recompute(self) -> None:
         """Section entries and duplicate tabs from the stored numbers (≤ 50 ms / 1,000 photos)."""
+        if self.w._shut_down:  # noqa: SLF001 - a late timer after the window closed
+            return
         model = self.w.model
         entries: dict[str, Entry] = {}
         if self.level is not Level.OFF and model.items:

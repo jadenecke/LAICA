@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 RESULT_DELAY_MS = 500
 SUBJECT_BATCH = 4
-JOB_LIMIT = 2  # concurrent "subjects" jobs (research R3)
+JOB_LIMIT = 1  # concurrent "subjects" jobs (research R3; 1 keeps browsing within P2 / P9 / P10)
 
 
 class SubjectsController:

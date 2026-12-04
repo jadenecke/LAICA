@@ -5,8 +5,9 @@ with a small detail box on click or by its key.
 - Culling progress: symbols and numbers only (✓ kept, ✕ rejected, ○ unmarked, ★ rated,
   ? suggested to remove); the box names them and shows how much is decided.
 - Background work: what LAICA is still doing (reading photo details, grouping, panorama shifts,
-  faces, photo quality) with a progress bar; hidden once everything is done. The box lists each
-  task with its own bar.
+  faces, photo quality, subjects) with a progress bar; hidden once everything is done. The box
+  lists every step of the folder's analysis in order: done (✓), running (with its own bar) and
+  still waiting for an earlier step.
 
 Photo-specific information stays in the sidebar. The detail boxes look like the key hints panel.
 """
@@ -97,19 +98,39 @@ class Task:
         return max(0, self.total - self.pending)
 
 
-class TaskTracker:
-    """Follows the pending counts of the background work (polled while anything runs)."""
+@dataclass(frozen=True)
+class Stage:
+    """One step of the folder's analysis as listed in the detail box."""
 
-    def __init__(self, sources: dict[str, Callable[[], int]]) -> None:
+    name: str
+    state: str  # "done", "running" or "waiting"
+    done: int = 0
+    total: int = 0
+
+
+class TaskTracker:
+    """Follows the pending counts of the background work (polled while anything runs).
+
+    ``waiting`` (optional, per task name): the step will still run for this folder but has not
+    started yet (it waits for an earlier step); such steps are listed as waiting."""
+
+    def __init__(self, sources: dict[str, Callable[[], int]],
+                 waiting: dict[str, Callable[[], bool]] | None = None) -> None:
         self.sources = sources
+        self.waiting = waiting or {}
         self.tasks: dict[str, Task] = {}
+        self.finished: dict[str, Task] = {}  # steps that ran and completed since the folder opened
 
     def update(self) -> list[Task]:
         for name, pending_of in self.sources.items():
             pending = max(0, int(pending_of()))
             task = self.tasks.get(name)
             if pending == 0:
-                self.tasks.pop(name, None)
+                gone = self.tasks.pop(name, None)
+                if gone is not None:
+                    prev = self.finished.get(name)
+                    total = gone.total + (prev.total if prev is not None else 0)
+                    self.finished[name] = Task(name, total, 0)
                 continue
             if task is None:
                 task = self.tasks[name] = Task(name, pending, pending)
@@ -118,8 +139,26 @@ class TaskTracker:
             task.pending = pending
         return [self.tasks[n] for n in self.sources if n in self.tasks]
 
+    def stages(self) -> list[Stage]:
+        """Every step in order: running, waiting for an earlier step, or done (since the folder
+        opened). Steps that neither ran nor will run are left out."""
+        out: list[Stage] = []
+        for name in self.sources:
+            task = self.tasks.get(name)
+            if task is not None:
+                out.append(Stage(name, "running", task.done, task.total))
+                continue
+            wait = self.waiting.get(name)
+            if wait is not None and wait():
+                out.append(Stage(name, "waiting"))
+            elif name in self.finished:
+                f = self.finished[name]
+                out.append(Stage(name, "done", f.total, f.total))
+        return out
+
     def reset(self) -> None:
         self.tasks.clear()
+        self.finished.clear()
 
 
 class StatusPanel(QWidget):
@@ -155,6 +194,7 @@ class StatusPanel(QWidget):
         self.progress.setRange(0, 1)
         self.progress_text = QLabel("")
         self.task_list: list[Task] = []
+        self.stage_list: list[Stage] = []
         self.popup: StatusPopup | None = None
         self.set_folder(None)
         self.set_counts(0, 0, 0, 0)
@@ -187,9 +227,11 @@ class StatusPanel(QWidget):
     def _counts_label(self) -> QLabel:
         return self.counts_item
 
-    def set_tasks(self, tasks: list[Task]) -> None:
+    def set_tasks(self, tasks: list[Task], stages: list[Stage] | None = None) -> None:
         self.task_list = tasks
-        busy = bool(tasks)
+        self.stage_list = stages if stages is not None else [Stage(t.name, "running", t.done, t.total) for t in tasks]
+        waiting = [st for st in self.stage_list if st.state == "waiting"]
+        busy = bool(tasks) or bool(waiting)
         self.tasks_item.setVisible(busy)
         self.tasks_bar.setVisible(busy)
         if not busy:
@@ -200,16 +242,21 @@ class StatusPanel(QWidget):
         done = sum(t.done for t in tasks)
         self.tasks_bar.setRange(0, max(1, total))
         self.tasks_bar.setValue(done)
-        first = tasks[0]
-        more = f"  +{len(tasks) - 1}" if len(tasks) > 1 else ""
-        self.tasks_item.setText(f"⟳  {first.name} {first.done}/{first.total}{more}")
+        more_n = len(tasks) - 1 + len(waiting)
+        more = f"  +{more_n}" if more_n > 0 else ""
+        if tasks:
+            first = tasks[0]
+            self.tasks_item.setText(f"⟳  {first.name} {first.done}/{first.total}{more}")
+        else:
+            self.tasks_item.setText(f"⟳  Waiting: {waiting[0].name}{f'  +{len(waiting) - 1}' if len(waiting) > 1 else ''}")
         if self.popup is not None and self.popup.isVisible() and self.popup.property("kind") == "tasks":
             rows = self.popup.property("rows") or []
-            if [name for name, _l, _b in rows] == [t.name for t in tasks]:
-                for (_n, label, bar), t in zip(rows, tasks, strict=True):  # live, in place
-                    label.setText(f"{t.name}   {t.done} of {t.total}")
-                    bar.setRange(0, max(1, t.total))
-                    bar.setValue(t.done)
+            if [(name, state) for name, state, _l, _b in rows] == [(st.name, st.state) for st in self.stage_list]:
+                for (_n, _s, label, bar), st in zip(rows, self.stage_list, strict=True):  # live, in place
+                    label.setText(self._stage_text(st))
+                    if bar is not None:
+                        bar.setRange(0, max(1, st.total))
+                        bar.setValue(st.done)
             else:
                 self.show_tasks()
 
@@ -270,22 +317,34 @@ class StatusPanel(QWidget):
         popup.setMinimumWidth(220)
         popup.show_above(self.counts_item)
 
+    @staticmethod
+    def _stage_text(st: Stage) -> str:
+        if st.state == "running":
+            return f"⟳  {st.name}   {st.done} of {st.total}"
+        if st.state == "waiting":
+            return f"…  {st.name}   waiting"
+        return f"✓  {st.name}   {st.total} done"
+
     def show_tasks(self) -> None:
         anchor = self.tasks_item if self.tasks_item.isVisible() else self.counts_item
         popup = self._open("tasks", "Background work", anchor)
-        if not self.task_list:
+        if not any(st.state != "done" for st in self.stage_list):
             popup.lay.addWidget(QLabel("Nothing running — all done."))
         rows = []
-        for t in self.task_list:
-            label = QLabel(f"{t.name}   {t.done} of {t.total}")
+        for st in self.stage_list:
+            label = QLabel(self._stage_text(st))
+            if st.state != "running":
+                label.setObjectName("dim")
             popup.lay.addWidget(label)
-            bar = QProgressBar()
-            bar.setTextVisible(False)
-            bar.setFixedHeight(4)
-            bar.setRange(0, max(1, t.total))
-            bar.setValue(t.done)
-            popup.lay.addWidget(bar)
-            rows.append((t.name, label, bar))
+            bar = None
+            if st.state == "running":
+                bar = QProgressBar()
+                bar.setTextVisible(False)
+                bar.setFixedHeight(4)
+                bar.setRange(0, max(1, st.total))
+                bar.setValue(st.done)
+                popup.lay.addWidget(bar)
+            rows.append((st.name, st.state, label, bar))
         popup.setProperty("rows", rows)
         note = QLabel("Culling keeps working while this runs; results fill in as they arrive.")
         note.setObjectName("dim")
