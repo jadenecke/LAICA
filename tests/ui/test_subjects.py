@@ -121,3 +121,170 @@ def test_objects_in_info(qtbot, window: MainWindow, tmp_path: Path) -> None:  # 
     [key] = seed(window, folder, {0: info})
     opened(qtbot, window, folder)
     assert window.subjects.describe(key) == "Objects: 2 × person, dog"
+
+
+# -- US2: groups that follow the subject (T029) ---------------------------------------------------
+
+
+def test_regrouping_uses_subject_signs(qtbot, window: MainWindow, tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    import laica.ui.main_window as mw
+
+    folder = photos(tmp_path, 3, step=timedelta(seconds=20))
+    keys = seed(window, folder, {0: dog(), 1: named_subject("car", SUBJECT_BOX), 2: dog()})
+    opened(qtbot, window, folder)
+    signs = window.subject_signs()
+    assert signs is not None and set(signs) == set(keys)
+    assert signs[keys[1]] is not None and "car" in signs[keys[1]].weights
+    seen: list[object] = []
+    real = mw.suggest
+
+    def spy(*a, **kw):  # noqa: ANN002, ANN003, ANN202
+        seen.append(kw.get("subjects"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(mw, "suggest", spy)
+    window.subjects.store_results([(keys[0], dog())])  # new results: groups are suggested again
+    qtbot.waitUntil(lambda: bool(seen), timeout=5000)
+    assert seen[-1] is not None and set(seen[-1]) == set(keys)  # type: ignore[arg-type]
+
+
+def test_no_signs_when_switched_off(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, 2)
+    seed(window, folder, {0: dog(), 1: dog()})
+    window.store.set_setting("subjects.enabled", "false")
+    opened(qtbot, window, folder)
+    assert window.subject_signs() is None
+
+
+# -- US3: see subjects and objects (T030) ---------------------------------------------------------
+
+
+def _select(window: MainWindow, key: str) -> None:
+    window.gallery.list.select_row(window.proxy.row_of(key))
+    QApplication.processEvents()
+
+
+def test_frames_show_subject_and_objects(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    from PySide6.QtCore import QPointF, Qt
+
+    from tests.ui.conftest import press
+
+    folder = photos(tmp_path, 2)
+    info = SubjectInfo(dog().objects + (obj("bicycle", (0.7, 0.6, 0.2, 0.3)),), *(
+        getattr(dog(), f) for f in ("clear", "box", "mask", "area", "contrast", "name")))
+    keys = seed(window, folder, {0: info, 1: SubjectInfo()})
+    opened(qtbot, window, folder)
+    _select(window, keys[0])
+    window.open_loupe()
+    press(qtbot, window, Qt.Key.Key_F, Qt.KeyboardModifier.ShiftModifier)
+    assert window.loupe.show_faces
+    rect = window.loupe.image_rect()
+    frames = window.loupe.object_rects(rect)
+    assert [name for _r, name in frames] == ["dog", "bicycle"]
+    bike = frames[1][0]
+    assert abs(bike.x() - (rect.x() + 0.7 * rect.width())) < 1
+    path = window.loupe.subject_path(keys[0], info)
+    assert path is not None and path.contains(QPointF(0.5, 0.5)) and not path.contains(QPointF(0.05, 0.05))
+    window.loupe.repaint()
+    # Zoomed to 100 % and panned: the frames follow the photo's rectangle.
+    window.loupe.set_scale(1.0)
+    rect2 = window.loupe.image_rect()
+    bike2 = window.loupe.object_rects(rect2)[1][0]
+    assert abs(bike2.x() - (rect2.x() + 0.7 * rect2.width())) < 1
+    window.loupe.repaint()
+    assert window.sidebar.subjects_line.text() == "Subject: dog · Objects: bicycle, dog"
+    press(qtbot, window, Qt.Key.Key_Escape)  # back to the gallery
+    _select(window, keys[1])
+    window.update_sidebar_subjects()
+    assert window.sidebar.subjects_line.text() == "Nothing recognised"
+
+
+def test_unnamed_subject_text(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    from tests.helpers.subject_infos import unnamed_subject
+
+    folder = photos(tmp_path, 1)
+    [key] = seed(window, folder, {0: unnamed_subject()})
+    opened(qtbot, window, folder)
+    assert window.subjects.describe(key) == "Subject: (outlined)"
+
+
+# -- US4: find and filter by object (T039) --------------------------------------------------------
+
+
+def _shown(window: MainWindow) -> set[str]:
+    return {window.proxy.key_at(r) for r in range(window.proxy.rowCount())}
+
+
+def test_find_and_filter_by_object(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    from laica.core.faces import FilterMode
+
+    folder = photos(tmp_path, 4)
+    with_dog = SubjectInfo((obj("dog", (0.1, 0.1, 0.3, 0.3)),))
+    with_both = SubjectInfo((obj("dog", (0.1, 0.1, 0.3, 0.3)), obj("bicycle", (0.5, 0.5, 0.3, 0.3))))
+    with_bike = SubjectInfo((obj("bicycle", (0.5, 0.5, 0.3, 0.3)),))
+    keys = seed(window, folder, {0: with_dog, 1: with_both, 2: with_bike})
+    opened(qtbot, window, folder)
+    assert window.object_choices() == {"obj:bicycle": "bicycle — 2 photos", "obj:dog": "dog — 2 photos"}
+    window._find_override = ("do", None)  # noqa: SLF001
+    window.find_person()
+    assert _shown(window) == {keys[0], keys[1]}
+    window._find_override = ("bicycle", FilterMode.ALL)  # noqa: SLF001 - Shift+Enter: together
+    window.find_person()
+    assert _shown(window) == {keys[1]}
+    window._find_override = ("dog", None)  # noqa: SLF001
+    window.find_person()
+    window._find_override = ("bicycle", FilterMode.ANY)  # noqa: SLF001 - Alt+Enter: either
+    window.find_person()
+    assert _shown(window) == {keys[0], keys[1], keys[2]}
+    window.toggle_person_filter()
+    assert len(_shown(window)) == 4
+    window.toggle_person_filter()
+    assert len(_shown(window)) == 3
+
+
+def test_object_filter_is_fast(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    import time
+
+    from laica.core.faces import PersonFilter
+
+    folder = photos(tmp_path, 2)
+    seed(window, folder, {0: SubjectInfo((obj("dog", (0.1, 0.1, 0.3, 0.3)),))})
+    opened(qtbot, window, folder)
+    flt = PersonFilter(frozenset({"obj:dog"}))
+    infos = [SubjectInfo((obj("dog" if i % 3 else "cat", (0.1, 0.1, 0.3, 0.3)),)) for i in range(1000)]
+    t = time.perf_counter()
+    shown = sum(flt.matches(set(info.tokens())) for info in infos)
+    assert time.perf_counter() - t < 1.0 and shown == 666  # SC-005
+
+
+def test_closed_stack_with_the_object_in_one_frame_shows_once(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    from laica.core.models import Stack, StackKind, StackOrigin
+    from laica.core.session_store import SessionStore
+
+    folder = photos(tmp_path, 3, step=timedelta(seconds=1))
+    keys = seed(window, folder, {1: SubjectInfo((obj("dog", (0.1, 0.1, 0.3, 0.3)),))})
+    window.store.save_stacks(folder, [Stack("s1", SessionStore.key(folder), StackKind.EXPOSURE_BRACKET,
+                                            (keys[0], keys[1]), keys[0], StackOrigin.USER)])
+    opened(qtbot, window, folder)
+    assert window.model.stack_of(keys[1]) is not None
+    window._find_override = ("dog", None)  # noqa: SLF001
+    window.find_person()
+    assert _shown(window) == {keys[0]}  # the stack's tile, once
+
+
+# -- switching off (FR-014, T042) ------------------------------------------------------------------
+
+
+def test_switch_off_schedules_nothing_and_on_analyses(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    folder = photos(tmp_path, 2)
+    opened(qtbot, window, folder)  # subjects are off in UI tests
+    qtbot.waitUntil(lambda: window.grouping_settled, timeout=15000)
+    assert not window.subjects.busy and window.subjects.infos == {}
+    assert window.subject_signs() is None
+    window.set_subjects_enabled(True)
+    assert window.store.get_bool("subjects.enabled") and window.subjects.busy  # analysis queued
+    qtbot.waitUntil(lambda: not window.subjects.busy, timeout=60000)
+    assert set(window.subjects.infos) | window.subjects.unreadable == {it.base_key for it in window.model.items}
+    window.set_subjects_enabled(False)
+    assert window.subjects.info(next(iter(window.subjects.infos))) is None if window.subjects.infos else True
+    assert window.subject_signs() is None

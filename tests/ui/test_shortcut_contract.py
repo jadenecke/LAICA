@@ -138,7 +138,18 @@ CONTRACT = [
     (F, "R", "finalize.review_suggestions"),
     *[(ctx, spec, aid) for ctx in (G, L) for spec, aid in (
         ("Mod+Shift+L", "status.folder"), ("Mod+Shift+I", "status.progress"), ("Mod+Shift+J", "status.tasks"))],
+    # Feature 007 (specs/007-object-recognition/contracts/keyboard-shortcuts.md): same keys, new labels
+    (L, "Shift+F", "people.frames"), (G, "Mod+F", "people.find"), (L, "Mod+F", "people.find"),
+    (G, "Mod+9", "people.filter_toggle"), (L, "Mod+9", "people.filter_toggle"),
 ]
+
+# Feature 007: labels and the switch without a default key (contracts/keyboard-shortcuts.md)
+LABELS_007 = {
+    "people.frames": "Frames on / off (faces, subjects, objects)",
+    "people.find": "Find person or object…",
+    "people.filter_toggle": "Person / object filter on / off",
+    "view.subjects_enabled": "Subject and object recognition on / off",
+}
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),
           (G, "PageDown"), (G, "PageUp"), (G, "Shift+Right"), (G, "Mod+A")]
@@ -149,6 +160,13 @@ def test_contract_binding(window: MainWindow, ctx: str, spec: str, action_id: st
     action = window.registry.binding(ctx, chord(spec))
     assert action is not None, f"{spec} is not bound in context {ctx}"
     assert action.id == action_id
+
+
+def test_feature_007_labels(window: MainWindow) -> None:
+    for aid, title in LABELS_007.items():
+        assert window.registry.action(aid).title == title
+    switch = window.registry.action("view.subjects_enabled")
+    assert not switch.chords and set(switch.contexts) == {G, L}
 
 
 @pytest.mark.parametrize(("ctx", "spec"), NATIVE)

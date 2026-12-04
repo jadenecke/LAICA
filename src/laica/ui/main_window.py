@@ -71,6 +71,7 @@ from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
 from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor
 from laica.core.stacks import Frame, pano_pairs_needed, recognise
+from laica.core.subjects import TOKEN, SubjectSign, subject_sign
 from laica.imaging.decode_pool import (
     ThumbnailResult,
     descriptor_batch_task,
@@ -331,7 +332,7 @@ class MainWindow(QMainWindow):
         self._pending_person_filter: str | None = None  # the library opened a folder for a person
         self._library_dialog: object | None = None
         self._board_dialog: PeopleBoardDialog | None = None
-        self.proxy.persons_of = self._persons_of
+        self.proxy.persons_of = self._present_of
         # Feature 006: suggested rejects (measurements in the catalog, the section is a view)
         self.rejects = RejectsController(self)
         self.rejects.on_changed = self._refresh_rejects
@@ -607,15 +608,15 @@ class MainWindow(QMainWindow):
         r.register("people.ignore", "Ignore these faces", ["Delete", "Backspace"], [P], self.ignore_person_row,
                    group="People")
         r.register("people.leave", "Back to the photos", ["Escape"], [P], self.leave_people, group="People")
-        r.register("people.find", "Find person…", ["Mod+F"], [G, L], self.find_person, group="People")
-        r.register("people.filter_toggle", "Person filter on / off", ["Mod+9"], [G, L], self.toggle_person_filter,
+        r.register("people.find", "Find person or object…", ["Mod+F"], [G, L], self.find_person, group="People")
+        r.register("people.filter_toggle", "Person / object filter on / off", ["Mod+9"], [G, L], self.toggle_person_filter,
                    group="People")
         r.register("people.confirm", "Confirm the suggested names in this photo", ["Y"], [G, L],
                    self.confirm_people_here, group="People")
         r.register("people.confirm_person", "Confirm all suggestions of this person", ["Shift+Y"], [G, L, P],
                    self.confirm_person_all, group="People")
         r.register("people.reject", "Not this person", [], [G, L, P], self.reject_people_here, group="People")
-        r.register("people.frames", "Face frames on / off", ["Shift+F"], [L], self.toggle_face_frames,
+        r.register("people.frames", "Frames on / off (faces, subjects, objects)", ["Shift+F"], [L], self.toggle_face_frames,
                    group="People")
         r.register("people.library", "Person library…", ["Mod+Shift+P"], [G, L], self.open_person_library,
                    group="People")
@@ -623,6 +624,9 @@ class MainWindow(QMainWindow):
                    group="People")
         r.register("view.faces_enabled", "Face recognition on / off", [], [G, L], self.toggle_faces_enabled,
                    group="People")
+        # Feature 007 (specs/007-object-recognition/contracts/keyboard-shortcuts.md)
+        r.register("view.subjects_enabled", "Subject and object recognition on / off", [], [G, L],
+                   self.toggle_subjects_enabled, group="View")
         r.register("people.board", "People of this folder…", ["Mod+Shift+M"], [G, L, P], self.open_people_board,
                    group="People")
         # Feature 006 (specs/006-reject-suggestions/contracts/keyboard-shortcuts.md)
@@ -756,6 +760,7 @@ class MainWindow(QMainWindow):
         self.add_menu_action("View", "view.groups")
         self.add_menu_action("View", "view.key_hints")
         self.add_menu_action("View", "view.sharpness_mask")
+        self.add_menu_action("View", "view.subjects_enabled")
         self.add_menu_action("View", "view.type_badges")
         self.menus["View"].addSeparator()
         self.add_menu_action("Group", "group.next")
@@ -1413,9 +1418,29 @@ class MainWindow(QMainWindow):
         keep, epoch, gen = self.grouping, self._grouping_epoch, self._generation
         fkey = SessionStore.key(self.session.folder_path)
         stacks = list(self.stacks)
+        signs = self.subject_signs()
         self._grouping_busy = True
-        run_in_thread(self.bridge, lambda: suggest(items, descs, keep=keep, folder=fkey, stacks=stacks),
+        run_in_thread(self.bridge, lambda: suggest(items, descs, keep=keep, folder=fkey, stacks=stacks,
+                                                   subjects=signs),
                       lambda res: self._on_suggested(gen, epoch, res))
+
+    def subject_signs(self) -> dict[str, SubjectSign | None] | None:
+        """Feature 007 (rule 4b): the subject sign of every analysed photo; persons from the found
+        faces while face recognition is on. None while subjects are off."""
+        sc = self.subjects
+        if not sc.enabled:
+            return None
+        faces_on = self.people.active
+        out: dict[str, SubjectSign | None] = {}
+        for it in self.model.items:
+            key = it.base_key
+            if it.missing:
+                out[key] = None
+            elif sc.analysed(key):
+                persons = ([f.box for f in self.people.faces_in_photo(key) if f.state.value != "IGNORED"]
+                           if faces_on else None)
+                out[key] = subject_sign(sc.info(key), persons)
+        return out
 
     def _on_suggested(self, gen: int, epoch: int, result: object) -> None:
         self._grouping_busy = False
@@ -2025,7 +2050,7 @@ class MainWindow(QMainWindow):
         for it in self.model.items:
             if it.missing:
                 descs.setdefault(it.base_key, None)
-        self.apply_grouping_change(regroup_all(self.grouping, descs))
+        self.apply_grouping_change(regroup_all(self.grouping, descs, list(self.stacks), self.subject_signs()))
         self.notify("Folder regrouped", 2000)
 
     # -- group gallery, rejecting groups, key hints (US7) --------------------------------------
@@ -2874,6 +2899,7 @@ class MainWindow(QMainWindow):
         self._update_histogram(it.base_key)
         self._update_group_section(it)
         self._update_type_section(it)
+        self.sidebar.set_subjects(self.subjects.describe(it.base_key))
         self._highlight_people()
         if self.stack.currentIndex() == LOUPE_PAGE:
             self._request_exposure([it.base_key, *self._neighbour_keys(1)])
@@ -3078,7 +3104,8 @@ class MainWindow(QMainWindow):
                                 on_toggle_faces=self.toggle_faces_enabled,
                                 on_clear_people=self.clear_all_people,
                                 on_shortcuts=self.open_shortcut_reference,
-                                on_suggestions=self.suggestion_settings_changed)
+                                on_suggestions=self.suggestion_settings_changed,
+                                on_subjects=self.set_subjects_enabled)
         self.registry.attach(dialog)
         dialog.exec()
         if self.stack.currentIndex() == LOUPE_PAGE:
@@ -3206,7 +3233,7 @@ class MainWindow(QMainWindow):
         pf = self.proxy.person_filter
         if pf is not None:
             joiner = " and " if pf.mode is FilterMode.ALL else " or "
-            parts.append(joiner.join(self.people.label(k) for k in sorted(pf.ids, key=self.people.label)))
+            parts.append(joiner.join(self.filter_label(k) for k in sorted(pf.ids, key=self.filter_label)))
         chips = []
         if self.proxy.mark_filter is not None:
             chips.append(names[self.proxy.mark_filter])
@@ -3679,6 +3706,22 @@ class MainWindow(QMainWindow):
             return out
         return self.people.persons_in(key)
 
+    def _present_of(self, key: str) -> set[str]:
+        """Who and what is in the photo — persons and named objects (``obj:<name>``, feature 007);
+        for a closed stack, in any of its frames (contracts/subject-rules.md §5)."""
+        out = self._persons_of(key)
+        st = self.model.stack_of(key)
+        if st is not None and st.id not in self.model.open_stacks:
+            for k in st.members:
+                out |= self.subjects.tokens(k)
+        else:
+            out |= self.subjects.tokens(key)
+        return out
+
+    def filter_label(self, key: str) -> str:
+        """A person's name, or an object's name for ``obj:`` filter keys."""
+        return key[len(TOKEN):] if key.startswith(TOKEN) else self.people.label(key)
+
     def _people_badge(self, key: str) -> tuple[int, bool]:
         """(named persons in the photo or its closed stack, all of them only suggested?)"""
         persons = self._persons_of(key)
@@ -3774,7 +3817,7 @@ class MainWindow(QMainWindow):
         if flt is not None:
             self._last_person_filter = flt
             joiner = " and " if flt.mode is FilterMode.ALL else " or "
-            names = joiner.join(self.people.label(k) for k in sorted(flt.ids, key=self.people.label))
+            names = joiner.join(self.filter_label(k) for k in sorted(flt.ids, key=self.filter_label))
             self.notify(f"Photos with {names} · {self.proxy.rowCount()} shown", 2500)
 
     def toggle_person_filter(self) -> None:
@@ -3939,28 +3982,41 @@ class MainWindow(QMainWindow):
         if dialog is not None:
             getattr(dialog, name)()
 
+    def object_choices(self) -> dict[str, str]:
+        """Named objects in the folder as find choices: ``obj:dog`` → "dog — 12 photos" (feature 007)."""
+        counts: dict[str, int] = {}
+        for it in self.model.items:
+            if self.model.is_hidden_frame(it.base_key):
+                continue
+            for token in self._present_of(it.base_key):
+                if token.startswith(TOKEN):
+                    counts[token] = counts.get(token, 0) + 1
+        return {t: f"{t[len(TOKEN):]} — {n} photo{'s' if n != 1 else ''}"
+                for t, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))}
+
     def find_person(self) -> None:
-        """Mod+F: type part of a name (FR-005)."""
+        """Mod+F: type part of a name or an object (FR-005; feature 007 FR-012)."""
         choices = {k: self.people.label(k) for keys in self.people.item_persons.values() for k in keys}
         choices.update({pid: p.name for pid, p in self.people.persons.items()})
-        if not choices:
-            self.notify("No people found in this folder yet", 2500)
+        objects = self.object_choices()
+        if not choices and not objects:
+            self.notify("No people or objects found in this folder yet", 2500)
             return
         override = getattr(self, "_find_override", None)
         if override is not None:
-            from laica.ui.person_find import match
+            from laica.ui.person_find import match_first
 
             text, mode = override
-            key = match(text, choices)
+            key = match_first(text, choices, objects)
         else:
             from laica.ui.person_find import PersonFindDialog
 
-            dialog = PersonFindDialog(self, choices)
+            dialog = PersonFindDialog(self, choices, objects)
             if dialog.exec() != PersonFindDialog.DialogCode.Accepted:
                 return
             key, mode = dialog.result_key, dialog.mode
         if key is None:
-            self.notify("No person with that name", 2000)
+            self.notify("No person or object with that name", 2000)
             return
         self.filter_by_person(key, mode)
 
@@ -4002,7 +4058,24 @@ class MainWindow(QMainWindow):
         """Shift+F in the large view (US5)."""
         self.loupe.show_faces = not self.loupe.show_faces
         self.loupe.update()
-        self.notify("Face frames shown" if self.loupe.show_faces else "Face frames hidden", 1500)
+        self.notify("Frames shown" if self.loupe.show_faces else "Frames hidden", 1500)
+
+    def toggle_subjects_enabled(self) -> None:
+        """Subject and object recognition on / off (feature 007, FR-014)."""
+        self.set_subjects_enabled(not self.subjects.enabled)
+
+    def set_subjects_enabled(self, on: bool) -> None:
+        if on == self.subjects.enabled:
+            return
+        self.store.set_setting("subjects.enabled", "true" if on else "false")
+        self.subjects.reload_settings()
+        self.rejects.recompute()
+        self.request_regroup()
+        self.update_sidebar_subjects()
+        self.loupe.update()
+        if on:
+            self.subjects.start()
+        self.notify("Subject and object recognition " + ("on" if on else "off"), 2000)
 
     def open_person_library(self) -> None:
         """Mod+Shift+P: the People window on "All folders" (the person library)."""
@@ -4082,12 +4155,18 @@ class MainWindow(QMainWindow):
         if self._shut_down:
             return
         self.rejects.recompute()
+        if not self.subjects.busy:
+            self.request_regroup()  # rule 4b: once a day's subjects are complete
+        if self.proxy.person_filter is not None:
+            self._apply_filter(self.proxy.refilter)  # filters by object follow new results
         self.update_sidebar_subjects()
         if self.stack.currentIndex() == LOUPE_PAGE:
             self.loupe.update()
 
     def update_sidebar_subjects(self) -> None:
-        """Hook for the sidebar's "In this photo" line (US3)."""
+        """The sidebar's subjects line (Type section) for the shown photo (FR-011)."""
+        it = self.shown_item()
+        self.sidebar.set_subjects(self.subjects.describe(it.base_key) if it is not None else None)
 
     def on_section_changed(self) -> None:
         """The section's members changed (RejectsController.recompute)."""

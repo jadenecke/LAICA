@@ -16,6 +16,10 @@ analysis (no photo is decoded), and prints:
 * every wrong join and the splits, with file names, time gaps, similarity scores and the rule
   that decided, so the thresholds in ``laica.core.grouping`` can be tuned.
 
+``--subjects`` (feature 007, SC-002 / FR-009) also uses the cached subjects and objects (rule 4b)
+and compares the corrections needed with and without them; with ``--sweep`` it sweeps the rule 4b
+thresholds instead.
+
 ``--sweep`` recomputes the shoots with many candidate thresholds and lists the settings that
 need the fewest corrections while (almost) never joining two series, plus the time gaps and
 similarities at your series boundaries compared with inside your series.
@@ -41,6 +45,7 @@ from laica.core.grouping import DEFAULT_THRESHOLDS, Grouping, Thresholds, sugges
 from laica.core.models import FileRole, Group, GroupOrigin, ImageFile, Item
 from laica.core.session_store import SessionStore
 from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor, similarity
+from laica.core.subjects import SUBJECTS_VERSION, SubjectSign, subject_sign, unpack
 
 MAX_LISTED = 25
 
@@ -51,6 +56,7 @@ class Catalog:
     truth: list[Group]
     descriptors: dict[str, Descriptor | None]
     unanalysed: int
+    signs: dict[str, SubjectSign | None] | None = None  # feature 007: cached subjects (None: none read)
 
 
 def _parse_dt(value: str | None) -> datetime | None:
@@ -142,10 +148,19 @@ def read_catalog(db: Path, folder: Path) -> Catalog:
                 continue  # the photo changed since it was analysed
             descriptors[r["base_key"]] = Descriptor(Descriptor.unsigned(r["phash"]), bytes(r["grid"]),
                                                     bytes(r["hist"]), r["version"])
+        signs: dict[str, SubjectSign | None] = {}
+        try:
+            for r in conn.execute("SELECT * FROM item_subjects WHERE folder_path=?", (fkey,)):
+                it = by_key.get(r["base_key"])
+                if it is None or r["version"] != SUBJECTS_VERSION or r["signature"] != it.signature:
+                    continue
+                signs[r["base_key"]] = subject_sign(unpack(bytes(r["data"])))
+        except sqlite3.OperationalError:  # a catalog from before feature 007
+            signs = {}
     finally:
         conn.close()
     unanalysed = sum(1 for it in items if it.base_key not in descriptors)
-    return Catalog(items, truth, descriptors, unanalysed)
+    return Catalog(items, truth, descriptors, unanalysed, signs)
 
 
 # --------------------------------------------------------------------------------------------
@@ -288,12 +303,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("folders", type=Path, nargs="+", help="the shoot(s) you corrected in LAICA")
     ap.add_argument("--db", type=Path, default=None, help="catalog (default: LAICA's per-user catalog)")
     ap.add_argument("--sweep", action="store_true", help="compare candidate thresholds on these shoots")
+    ap.add_argument("--subjects", action="store_true", help="feature 007: compare with / without subjects")
     a = ap.parse_args(argv)
     db = a.db or default_db()
     if not db.exists():
         print(f"No LAICA catalog at {db}", file=sys.stderr)
         return 2
-    return main_multi(a.folders, db, a.sweep)
+    return main_multi(a.folders, db, a.sweep, a.subjects)
 
 
 
@@ -328,12 +344,13 @@ class Score:
         return self.splits_needed + self.merges_needed
 
 
-def score(cat: Catalog, t: Thresholds) -> Score:
+def score(cat: Catalog, t: Thresholds, with_subjects: bool = False) -> Score:
     truth = Grouping(cat.truth, cat.items)
     series_of = {k: g.id for g in truth.groups for k in g.members}
     for it in cat.items:
         series_of.setdefault(it.base_key, f"single:{it.base_key}")
-    suggested = suggest(cat.items, cat.descriptors, keep=None, thresholds=t)
+    suggested = suggest(cat.items, cat.descriptors, keep=None, thresholds=t,
+                        subjects=cat.signs if with_subjects else None)
     index = {g.id: i for i, g in enumerate(suggested.groups)}
     sc = Score(groups=len(suggested.groups), series=len(set(series_of.values())))
     pieces: dict[str, list[int]] = {}
@@ -432,14 +449,48 @@ def sweep(cats: list[Catalog], out: list[str], top: int = 15) -> list[tuple[Thre
     return rows
 
 
-def main_multi(folders: Sequence[Path], db: Path, do_sweep: bool) -> int:
+SUBJECT_SWEEP = [
+    Thresholds(change_max=cm, s_change_look=scl, s_same=ss)
+    for cm in (0.0, 0.10, 0.15, 0.25)
+    for scl in (0.60, 0.70, 0.80)
+    for ss in (0.50, 0.60, 0.75)
+]
+
+
+def subjects_report(cats: list[Catalog], out: list[str], do_sweep: bool) -> None:
+    """Rule 4b: corrections needed with and without subjects (SC-002, FR-009)."""
+    analysed = sum(len(c.signs or {}) for c in cats)
+    total = sum(len(c.items) for c in cats)
+    out += ["", f"SUBJECTS (rule 4b): {analysed} of {total} photos have cached subjects"]
+    for name, use in (("without subjects", False), ("with subjects", True)):
+        sc = Score()
+        for cat in cats:
+            sc.add(score(cat, DEFAULT_THRESHOLDS, use))
+        out.append(f"  {name:17s} wrong {sc.wrong_pct:5.1f} %  kept/rep {sc.ok_pct:5.1f} %  "
+                   f"merges {sc.merges_needed}  splits {sc.splits_needed}  (edits {sc.edits}, wrong joins {sc.wrong})")
+    if do_sweep:
+        out.append("  change_max s_change_look s_same | wrong  merges splits (edits)")
+        rows = []
+        for t in SUBJECT_SWEEP:
+            sc = Score()
+            for cat in cats:
+                sc.add(score(cat, t, True))
+            rows.append((t, sc))
+        for t, sc in sorted(rows, key=lambda r: (r[1].wrong, r[1].edits))[:15]:
+            out.append(f"  {t.change_max:10.2f} {t.s_change_look:13.2f} {t.s_same:6.2f} | {sc.wrong_pct:5.1f} % "
+                       f"{sc.merges_needed:6d} {sc.splits_needed:6d} ({sc.edits})")
+
+
+def main_multi(folders: Sequence[Path], db: Path, do_sweep: bool, with_subjects: bool = False) -> int:
     cats = [read_catalog(db, f) for f in folders]
     lines: list[str] = [f"catalog: {db}", ""]
     for folder, cat in zip(folders, cats, strict=True):
         lines.append(f"=== {folder.name} ===")
         report(cat, lines)
         lines.append("")
-    if do_sweep:
+    if with_subjects:
+        subjects_report(cats, lines, do_sweep)
+    elif do_sweep:
         boundary_stats(cats, lines)
         sweep(cats, lines)
     print("\n".join(lines))

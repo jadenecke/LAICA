@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
+from laica.core import grouping as grouping_module
 from laica.core.grouping import (
     BURST_GAP,
     HARD_GAP,
@@ -16,6 +17,7 @@ from laica.core.grouping import (
 )
 from laica.core.models import FileRole, Group, GroupOrigin, ImageFile, Item
 from laica.core.similarity import compute_descriptor, similarity
+from laica.core.subjects import SubjectSign
 from tests.helpers import scenes
 
 T0 = datetime(2026, 6, 1, 9, 0, 0)
@@ -323,3 +325,81 @@ def test_merge_many() -> None:
     assert merged.members == tuple(f"i{n:03d}" for n in range(6))
     assert len(change.before) == 3 and change.label == "Merge groups"
     assert merge_many(named, [named.groups[1], named.groups[1]]) is None
+
+
+# -- rule 4b: subjects (feature 007, T025) -------------------------------------------------------
+
+
+def _signs(kinds: dict[str, str | None]) -> dict[str, SubjectSign | None]:
+    return {k: (SubjectSign({v: 1.0}) if v else SubjectSign({})) for k, v in kinds.items()}
+
+
+def _look(monkeypatch: pytest.MonkeyPatch, pairs: dict[tuple[str, str], float], default: float = 0.9) -> dict:
+    """Descriptors are the keys themselves; the look similarity comes from ``pairs``."""
+    def fake(a: object, b: object) -> float:
+        return pairs.get((str(a), str(b)), pairs.get((str(b), str(a)), default))
+
+    monkeypatch.setattr(grouping_module, "similarity", fake)
+    return {}
+
+
+def _descs(its: Sequence[Item]) -> dict:
+    return {it.base_key: it.base_key for it in its}  # type: ignore[misc]
+
+
+def test_clear_change_within_burst_splits_only_when_the_look_differs(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, 3, 6])
+    _look(monkeypatch, {("i000", "i001"): 0.60, ("i001", "i002"): 0.85})
+    signs = _signs({"i000": "dog", "i001": "car", "i002": "bicycle"})
+    g = suggest(its, _descs(its), folder=FOLDER, subjects=signs)
+    # dog → car looks somewhat different (0.60 < 0.70): split; car → bicycle looks alike: stays
+    assert members(g) == [("i000",), ("i001", "i002")]
+    assert members(suggest(its, _descs(its), folder=FOLDER)) == [("i000", "i001", "i002")]  # without subjects
+
+
+def test_clear_change_above_burst_always_splits(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, BURST_GAP + 5])
+    _look(monkeypatch, {}, default=0.95)
+    g = suggest(its, _descs(its), folder=FOLDER, subjects=_signs({"i000": "person", "i001": "dog"}))
+    assert members(g) == [("i000",), ("i001",)]
+    assert members(suggest(its, _descs(its), folder=FOLDER)) == [("i000", "i001")]
+
+
+def test_same_subject_joins_with_a_lower_look_bar(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, BURST_GAP + 20])
+    _look(monkeypatch, {}, default=0.65)  # below S_NEAR (0.75), above S_SAME (0.60)
+    assert members(suggest(its, _descs(its), folder=FOLDER)) == [("i000",), ("i001",)]
+    g = suggest(its, _descs(its), folder=FOLDER, subjects=_signs({"i000": "dog", "i001": "dog"}))
+    assert members(g) == [("i000", "i001")]
+
+
+def test_subject_leaving_a_burst_keeps_it_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, 1, 2])
+    _look(monkeypatch, {}, default=0.9)
+    signs = _signs({"i000": "dog", "i001": None, "i002": "dog"})  # middle frame: nothing known
+    assert members(suggest(its, _descs(its), folder=FOLDER, subjects=signs)) == [("i000", "i001", "i002")]
+
+
+def test_anchor_and_hard_gap_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, HARD_GAP + 1])
+    _look(monkeypatch, {}, default=0.99)
+    g = suggest(its, _descs(its), folder=FOLDER, subjects=_signs({"i000": "dog", "i001": "dog"}))
+    assert members(g) == [("i000",), ("i001",)]
+
+
+def test_day_without_all_subjects_uses_todays_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, BURST_GAP + 5])
+    _look(monkeypatch, {}, default=0.95)
+    g = suggest(its, _descs(its), folder=FOLDER, subjects=_signs({"i000": "person"}))  # i001 not analysed
+    assert members(g) == [("i000", "i001")]
+
+
+def test_user_groups_are_kept_with_subjects(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, 3, 6])
+    _look(monkeypatch, {}, default=0.5)
+    user = Group("u1", FOLDER, "Mine", GroupOrigin.USER, ("i000", "i001"), None)
+    keep = Grouping([user, Group("s1", FOLDER, None, GroupOrigin.SUGGESTED, ("i002",), None)], its)
+    signs = _signs({"i000": "dog", "i001": "car", "i002": "bus"})
+    g = suggest(its, _descs(its), keep=keep, folder=FOLDER, subjects=signs)
+    assert ("i000", "i001") in members(g)
+    assert g.by_id("u1") is not None

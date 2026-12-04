@@ -480,6 +480,51 @@ def test_006_p12_quality(tmp_path: Path) -> None:
     assert mask <= 0.5
 
 
+# -- feature 007 (specs/007-object-recognition/plan.md, P13) -----------------------------------
+
+
+def test_007_p13_subjects(tmp_path: Path) -> None:
+    """007-P13: subjects and objects of 1,000 photos ≤ 5 min with two analysis jobs (SC-004),
+    extrapolated from 12 camera-sized photos in one process; subject focus of one photo ≤ 1 s;
+    grouping signs and filtering of 1,000 photos ≤ 50 ms."""
+    from datetime import datetime
+
+    from laica.core import subjects as S
+    from laica.core.faces import PersonFilter
+    from laica.core.scanner import scan_folder
+    from laica.imaging.decode_pool import subject_batch_task, subject_focus_task
+    from tests.helpers import scenes
+    from tests.helpers.makernotes import fuji, fuji_series
+
+    img = scenes.scene("forest", 3, size=(6000, 4000))
+    folder = fuji_series(tmp_path / "big", [(f"IMG{i:03d}", datetime(2026, 12, 1, 9, 0, i), fuji(), None)
+                                            for i in range(12)], image=img)
+    items = scan_folder(folder)
+    subject_batch_task(items[:1], folder)  # load the models once (as a warm worker)
+    t0 = time.perf_counter()
+    rows = subject_batch_task(items, folder)
+    per_photo = (time.perf_counter() - t0) / len(items)
+    assert all(blob is not None for _k, _s, blob in rows)
+    infos = [S.unpack(blob) for _k, _s, blob in rows if blob is not None]
+    t0 = time.perf_counter()
+    assert subject_focus_task(items[0], folder, (0.3, 0.3, 0.4, 0.4), None) is not None
+    focus = time.perf_counter() - t0
+    many = (infos * 100)[:1000]
+    flt = PersonFilter(frozenset({"obj:dog"}))
+    t0 = time.perf_counter()
+    signs = [S.subject_sign(i) for i in many]
+    _ = [S.subject_similarity(a, b) for a, b in zip(signs, signs[1:], strict=False)]
+    _ = [flt.matches(set(i.tokens())) for i in many]
+    derive = time.perf_counter() - t0
+    total = per_photo * 1000 / 2  # two jobs (research R3)
+    RESULTS["007-P13 subjects per photo (1 job)"] = f"{per_photo * 1000:.0f} ms → 1,000 photos ≈ {total:.0f} s (2 jobs)"
+    RESULTS["007-P13 subject focus"] = f"{focus * 1000:.0f} ms"
+    RESULTS["007-P13 signs + filter, 1,000"] = f"{derive * 1000:.1f} ms"
+    assert total <= 300
+    assert focus <= 1.0
+    assert derive <= 0.05
+
+
 def test_zz_report() -> None:
     """Print the measured values (run last)."""
     for name, value in RESULTS.items():

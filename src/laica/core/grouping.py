@@ -19,14 +19,20 @@ from datetime import date, datetime
 
 from laica.core.models import Group, GroupingChange, GroupOrigin, Item, Stack, validate_group_name
 from laica.core.similarity import Descriptor, similarity
+from laica.core.subjects import SubjectSign, subject_similarity
 
-GROUPING_VERSION = 3  # 2: thresholds calibrated on two real shoots; 3: stacks are units (feature 004)
+GROUPING_VERSION = 4  # 2: calibrated on two real shoots; 3: stacks are units (004); 4: subjects (007, rule 4b)
 
 BURST_GAP = 10.0  # s: photos this close may join with the lower similarity bar
 HARD_GAP = 120.0  # s: a larger gap always starts a new group
 S_BURST = 0.50  # similarity to the previous photo needed within BURST_GAP
 S_NEAR = 0.75  # similarity to the previous photo needed above BURST_GAP
 S_ANCHOR = 0.30  # similarity to the group's first photo needed always
+# Rule 4b (feature 007, specs/007-object-recognition/contracts/subject-rules.md §4)
+CHANGE_MAX = 0.15  # subject similarity at or below this: a clear change of subject
+SAME_MIN = 0.60  # … at or above this: the same subject
+S_CHANGE_LOOK = 0.70  # within BURST_GAP a clear change splits only when the look similarity is below this
+S_SAME = 0.60  # above BURST_GAP the same subject joins with this look similarity instead of S_NEAR
 
 
 @dataclass(frozen=True)
@@ -39,6 +45,10 @@ class Thresholds:
     s_burst: float = S_BURST
     s_near: float = S_NEAR
     s_anchor: float = S_ANCHOR
+    change_max: float = CHANGE_MAX
+    same_min: float = SAME_MIN
+    s_change_look: float = S_CHANGE_LOOK
+    s_same: float = S_SAME
 
 
 DEFAULT_THRESHOLDS = Thresholds()
@@ -210,6 +220,7 @@ class _StackIndex:
 def _segment(
     run: Sequence[Item], descriptors: Mapping[str, Descriptor | None], refined: bool,
     t: Thresholds = DEFAULT_THRESHOLDS, stacks: _StackIndex | None = None,
+    signs: Mapping[str, SubjectSign | None] | None = None,
 ) -> list[list[Item]]:
     """Split a run of photos (one day, capture order, no user groups) into groups."""
     stacks = stacks or _StackIndex()
@@ -231,11 +242,18 @@ def _segment(
                            descriptors.get(stacks.rep(anchor.base_key)))
             if a is not None and b is not None and first is not None:  # rule 4
                 s = similarity(a, b)
+                c = (subject_similarity(signs.get(stacks.rep(prev.base_key)), signs.get(stacks.rep(it.base_key)))
+                     if signs is not None else None)
+                near = t.s_near
+                if c is not None and c >= t.same_min and dt > t.burst_gap:
+                    near = min(near, t.s_same)  # rule 4b: the same subject in other poses / angles
                 joins = (
                     dt <= t.hard_gap
                     and similarity(b, first) >= t.s_anchor
-                    and ((dt <= t.burst_gap and s >= t.s_burst) or s >= t.s_near)
+                    and ((dt <= t.burst_gap and s >= t.s_burst) or s >= near)
                 )
+                if joins and c is not None and c <= t.change_max:  # rule 4b: a clear change of subject
+                    joins = dt <= t.burst_gap and s >= t.s_change_look
         if joins:
             current.append(it)
         else:
@@ -254,6 +272,7 @@ def suggest(
     new_id: Callable[[], str] = _new_id,
     thresholds: Thresholds = DEFAULT_THRESHOLDS,
     stacks: Sequence[Stack] = (),
+    subjects: Mapping[str, SubjectSign | None] | None = None,
 ) -> Grouping:
     """Suggest a grouping of ``items``.
 
@@ -262,7 +281,9 @@ def suggest(
     otherwise it is grouped by time (rule 3), or keeps ``keep``'s suggestion if that covers all
     of them. ``keep``'s user groups stay as they are (rule 5); suggested groups whose members
     are unchanged keep their ids (rule 6). A stack (feature 004) is one unit: no group boundary
-    falls inside it, and its cover stands for it when photos are compared.
+    falls inside it, and its cover stands for it when photos are compared. ``subjects`` (feature
+    007) maps analysed photos to their subject sign (None: nothing known); a refined day uses the
+    subject signal (rule 4b) only when all its photos outside user groups are in it.
     """
     index = _StackIndex(stacks)
     by_key = {it.base_key: it for it in items}
@@ -298,14 +319,15 @@ def suggest(
             if stored is not None:
                 segments.extend(stored)
                 continue
+        signs = subjects if subjects is not None and all(it.base_key in subjects for it in free) else None
         run: list[Item] = []
         for it in day_items:
             if it.base_key in in_user:  # a user group is a hard boundary
-                segments.extend(_segment(run, descriptors, refined, thresholds, index))
+                segments.extend(_segment(run, descriptors, refined, thresholds, index, signs))
                 run = []
             else:
                 run.append(it)
-        segments.extend(_segment(run, descriptors, refined, thresholds, index))
+        segments.extend(_segment(run, descriptors, refined, thresholds, index, signs))
     segments = _unite_stacks(segments, index)
 
     groups: list[Group] = list(user_groups)
@@ -466,10 +488,11 @@ def rename(grouping: Grouping, group: Group, name: str | None) -> tuple[Grouping
     return _apply(grouping, (group,), (renamed,), "Rename group")
 
 
-def regroup_all(grouping: Grouping, descriptors: Mapping[str, Descriptor | None]
+def regroup_all(grouping: Grouping, descriptors: Mapping[str, Descriptor | None],
+                stacks: Sequence[Stack] = (), subjects: Mapping[str, SubjectSign | None] | None = None,
                 ) -> tuple[Grouping, GroupingChange]:
     """Discard every manual change and name and suggest anew (the user confirmed)."""
     folder = grouping.groups[0].folder if grouping.groups else ""
-    fresh = suggest(grouping.items, descriptors, keep=None, folder=folder)
+    fresh = suggest(grouping.items, descriptors, keep=None, folder=folder, stacks=stacks, subjects=subjects)
     change = GroupingChange(tuple(grouping.groups), tuple(fresh.groups), "Regroup")
     return fresh, change

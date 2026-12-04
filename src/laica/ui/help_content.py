@@ -56,6 +56,13 @@ MODELS = {
 }
 
 
+def object_list() -> str:
+    """The named objects LAICA recognises (feature 007, FR-002), for the help."""
+    from laica.core.subjects import OBJECT_NAMES
+
+    return ", ".join(sorted(OBJECT_NAMES))
+
+
 def licence_texts() -> dict[str, str]:
     """The licence files shipped in laica/licenses (name → text), README.txt first."""
     from importlib import resources
@@ -148,7 +155,7 @@ person or clear all people data — that cannot be undone, and your photos are n
 
 <h3>9. Suggestions to remove</h3>
 <p>LAICA looks at every photo on this computer and collects the obvious failures — black or white
-frames, blurred photos, a soft face while something else is sharp, badly exposed or accidental
+frames, blurred photos, a soft face or main subject while something else is sharp, badly exposed or accidental
 shots — under “Suggested to remove” after the last group, each with its reason. Nothing is rejected
 until you say so: {key:rejects.reject_all} rejects all of them (they stay in that section),
 {key:cull.reject} one. {key:rejects.dismiss} (“Not a reject”), {key:cull.keep} or {key:cull.clear}
@@ -158,6 +165,17 @@ puts a photo back into its group — a single stays a single — and it is not s
 areas of any photo in the large view and the comparison. For bursts, {key:rejects.group_duplicates}
 marks the weaker near-duplicates of a group in place; {key:rejects.group_reject_marked} rejects them.
 How eager LAICA is, and which reasons it uses, is in the settings.</p>
+
+<h3>9a. Subjects and objects</h3>
+<p>LAICA also finds, on this computer, what each photo is about: the <b>main subject</b> (whatever
+stands out — a flower, a dog, a building) and everyday <b>objects</b> it can name (see the list
+in About LAICA). Without a face, “Subject out of focus” checks the main subject itself, and a sharp
+subject keeps a photo out of “Blurred”. Group suggestions follow the subject: a clear change of
+subject starts a new group when the photos also look different or were taken further apart.
+{key:people.frames} in the large view shows the subject's outline and the objects' frames
+next to the face frames; the sidebar's Type section lists them. {key:people.find} finds objects
+as well as persons (“dog”). The settings or the View menu switch it off — then everything
+works as before.</p>
 
 <h3>10. Finish</h3>
 <p>{key:file.export} moves the kept photos into one folder per group (singles together in
@@ -226,4 +244,5 @@ def about_html() -> str:
         f"<p>{html.escape(LOCAL_ONLY)}</p>"
         "<p><b>Bundled components</b></p>"
         f"<table cellspacing='2'>{rows}</table>"
+        f"<p><b>Objects LAICA can name</b> (feature 007)<br>{html.escape(object_list())}</p>"
     )

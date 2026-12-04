@@ -276,7 +276,12 @@ class Sidebar(QScrollArea):
         self.type_evidence = QLabel("")
         self.type_evidence.setObjectName("dim")
         self.type_evidence.setWordWrap(True)
-        for w in (self.type_title, self.type_origin, self.type_evidence):
+        # Feature 007 (FR-011): what is in the photo — main subject and named objects
+        self.subjects_line = QLabel("")
+        self.subjects_line.setObjectName("subjects")
+        self.subjects_line.setWordWrap(True)
+        self.subjects_line.setVisible(False)
+        for w in (self.type_title, self.type_origin, self.type_evidence, self.subjects_line):
             lay.addWidget(w)
 
         # Histogram of the current photo (feature 006 change request)
@@ -406,6 +411,11 @@ class Sidebar(QScrollArea):
         self.type_origin.setVisible(bool(origin))
         self.type_evidence.setText("\n".join(evidence))
         self.type_evidence.setVisible(bool(evidence))
+
+    def set_subjects(self, text: str | None) -> None:
+        """Feature 007: "Subject: dog · Objects: dog, 2 × person" (None: hidden)."""
+        self.subjects_line.setText(text or "")
+        self.subjects_line.setVisible(bool(text))
 
     def set_view(self, text: str, gallery: bool) -> None:
         self.view_label.setText(text)

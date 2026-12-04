@@ -30,7 +30,8 @@ class SettingsDialog(QDialog):
                  faces_enabled: Callable[[], bool] | None = None,
                  on_toggle_faces: Callable[[], None] | None = None,
                  on_clear_people: Callable[[], None] | None = None,
-                 on_suggestions: Callable[[], None] | None = None) -> None:
+                 on_suggestions: Callable[[], None] | None = None,
+                 on_subjects: Callable[[bool], None] | None = None) -> None:
         super().__init__(parent)
         self.store = store
         self.setWindowTitle("Settings")
@@ -91,6 +92,18 @@ class SettingsDialog(QDialog):
             self.clear_people_button.clicked.connect(on_clear_people)
         people_row.addWidget(self.clear_people_button)
         lay.addLayout(people_row)
+
+        # Feature 007: subjects and objects (FR-014)
+        self.subjects = QCheckBox("Recognise subjects and objects (only on this computer)")
+        self.subjects.setChecked(store.get_bool("subjects.enabled"))
+        if on_subjects is not None:
+            self.subjects.toggled.connect(on_subjects)
+        lay.addWidget(self.subjects)
+        hint5 = QLabel("Used for “Subject out of focus”, for grouping, for the frames and to find photos by object.")
+        hint5.setObjectName("dim")
+        hint5.setWordWrap(True)
+        hint5.setContentsMargins(28, 0, 0, 10)
+        lay.addWidget(hint5)
 
         # Feature 006: suggested rejects — level, reasons, near-duplicates, sharpness mask colour
         from laica.core.rejects import LABELS, Reason

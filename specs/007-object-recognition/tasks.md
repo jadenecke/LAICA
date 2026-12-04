@@ -122,31 +122,31 @@ US1.
 
 **Independent Test**: spec.md US2. Synthetic runs with known times, look similarities and subject signs give the expected boundaries; with subjects off, the result is identical to today.
 
-- [ ] T023 [P] [US2] Write tests in tests/unit/test_subjects.py for `subject_sign` and `subject_similarity` (contracts/subject-rules.md §4):
+- [X] T023 [P] [US2] Write tests in tests/unit/test_subjects.py for `subject_sign` and `subject_similarity` (contracts/subject-rules.md §4):
   - weights are √area summed per kind, plus 1.0 for the subject name;
   - faces count as persons when given;
   - the weighted Jaccard;
   - the mask IoU for two unnamed subjects;
   - `None` when either unit has nothing known.
-- [ ] T024 [US2] Implement `subject_sign(info, persons)` and `subject_similarity(a, b)` in src/laica/core/subjects.py.
-- [ ] T025 [P] [US2] Write tests in tests/unit/test_grouping.py for rule 4b:
+- [X] T024 [US2] Implement `subject_sign(info, persons)` and `subject_similarity(a, b)` in src/laica/core/subjects.py.
+- [X] T025 [P] [US2] Write tests in tests/unit/test_grouping.py for rule 4b:
   - within `burst_gap`, a clear change with look similarity < `s_change_look` splits, and with ≥ it joins (a burst where the subject leaves);
   - above `burst_gap`, a clear change always splits, and the same subject joins at `s_same`;
   - the anchor rule, the hard gap and stacks are unchanged;
   - user groups are unchanged;
   - a day with a unit without subject results uses today's rules;
   - `subjects=None` gives exactly today's groups.
-- [ ] T026 [US2] Implement rule 4b in src/laica/core/grouping.py:
+- [X] T026 [US2] Implement rule 4b in src/laica/core/grouping.py:
   - add the `Thresholds` fields `change_max`, `same_min`, `s_change_look`, `s_same`;
   - add the `subjects` parameter to `suggest` / `_segment` / `regroup_all`, using each stack's cover sign;
   - bump `GROUPING_VERSION = 4` (data-model.md "Grouping additions").
-- [ ] T027 [US2] Feed subject signs into grouping in src/laica/ui/main_window.py:
+- [X] T027 [US2] Feed subject signs into grouping in src/laica/ui/main_window.py:
   - build signs from `SubjectsController` plus person counts from `PeopleController`;
   - pass them wherever `suggest` / `regroup_all` is called;
   - re-suggest when a day's subjects become complete;
   - keep the current photo and selection (FR-008), reusing the existing regroup path.
-- [ ] T028 [P] [US2] Extend tests/tools/grouping_report.py with `--subjects`: it reads cached subjects (or analyses with `subject_batch_task`) and prints merges, splits and wrong joins with and without rule 4b, plus a `--sweep` over `change_max`, `s_change_look`, `s_same`. Only `testdata/` folders are allowed.
-- [ ] T029 [P] [US2] Write a UI test in tests/ui/test_subjects.py: storing subject results for a folder with two series re-suggests the groups; a user-merged group stays.
+- [X] T028 [P] [US2] Extend tests/tools/grouping_report.py with `--subjects`: it reads cached subjects (or analyses with `subject_batch_task`) and prints merges, splits and wrong joins with and without rule 4b, plus a `--sweep` over `change_max`, `s_change_look`, `s_same`. Only `testdata/` folders are allowed.
+- [X] T029 [P] [US2] Write a UI test in tests/ui/test_subjects.py: storing subject results for a folder with two series re-suggests the groups; a user-merged group stays.
 
 **Checkpoint**: US2 works on its own; grouping uses subjects and can be compared with and without them.
 
@@ -158,19 +158,19 @@ US1.
 
 **Independent Test**: spec.md US3. With stored synthetic results, the frames appear aligned at fit and at 100 %; the sidebar line matches; an empty result shows "Nothing recognised".
 
-- [ ] T030 [P] [US3] Write a UI test in tests/ui/test_subjects.py:
+- [X] T030 [P] [US3] Write a UI test in tests/ui/test_subjects.py:
   - Shift+F draws faces, the subject outline and object frames with labels; the positions map correctly at fit and at 100 % zoom, and after a pan;
   - "Nothing recognised" shows for an empty result;
   - the sidebar line reads "Subject: dog · Objects: dog, 2 × person, bicycle", and "Subject: (outlined)" for an unnamed subject.
-- [ ] T031 [US3] Extend the frames layer in src/laica/ui/loupe_view.py, next to `faces_for`:
+- [X] T031 [US3] Extend the frames layer in src/laica/ui/loupe_view.py, next to `faces_for`:
   - a `subjects_for(key)` callback;
   - object frames as thin rectangles with small labels;
   - the subject as a dashed contour of the upscaled mask (cached per key and size);
   - the "Nothing recognised" note;
   - all in image coordinates, so zoom and pan keep them aligned (FR-010).
-- [ ] T032 [US3] Rename the action `people.frames` to "Frames on / off (faces, subjects, objects)" in src/laica/ui/main_window.py, and connect `subjects_for` (contracts/keyboard-shortcuts.md).
-- [ ] T033 [US3] Rename the sidebar People section to "In this photo" in src/laica/ui/sidebar.py and add the subject / objects line with counts (FR-011, research R9). It updates on selection changes and on `SubjectsController.on_changed`.
-- [ ] T034 [P] [US3] In src/laica/ui/help_content.py, add the list of the 80 object kinds and explain the frames and the subject outline in the Quick Start and help.
+- [X] T032 [US3] Rename the action `people.frames` to "Frames on / off (faces, subjects, objects)" in src/laica/ui/main_window.py, and connect `subjects_for` (contracts/keyboard-shortcuts.md).
+- [X] T033 [US3] Add the subject / objects line with counts to the sidebar in src/laica/ui/sidebar.py (FR-011, research R9). It updates on selection changes and on `SubjectsController.on_changed`. *Done in the Type section; the People section keeps its name because it lists the whole folder.*
+- [X] T034 [P] [US3] In src/laica/ui/help_content.py, add the list of the 80 object kinds and explain the frames and the subject outline in the Quick Start and help.
 
 **Checkpoint**: US3 works on its own.
 
@@ -182,11 +182,11 @@ US1.
 
 **Independent Test**: spec.md US4. In a folder with stored results, "dog" filters exactly the right photos; "dog" together with a person narrows; "either" widens; a closed stack shows once.
 
-- [ ] T035 [P] [US4] Write tests in tests/unit/test_faces.py: `PersonFilter` with mixed person ids and `obj:` tokens in ALL and ANY modes.
-- [ ] T036 [US4] Make the gallery presence the union of person ids and `SubjectInfo.tokens()` in src/laica/ui/gallery_model.py (contracts/subject-rules.md §5). For a closed stack, use the union over its frames.
-- [ ] T037 [US4] Extend src/laica/ui/person_find.py: objects present in the folder are listed after the matching persons as "dog — 12 photos". Enter, Shift+Enter and Alt+Enter work as for persons, and the label becomes "Find person or object…".
-- [ ] T038 [US4] Rename the actions `people.find` and `people.filter_toggle` in src/laica/ui/main_window.py (contracts/keyboard-shortcuts.md), and make the filter chip text name objects ("dog + Anna").
-- [ ] T039 [P] [US4] Write a UI test in tests/ui/test_subjects.py:
+- [X] T035 [P] [US4] Write tests in tests/unit/test_faces.py: `PersonFilter` with mixed person ids and `obj:` tokens in ALL and ANY modes.
+- [X] T036 [US4] Make the gallery presence the union of person ids and `SubjectInfo.tokens()` in src/laica/ui/gallery_model.py (contracts/subject-rules.md §5). For a closed stack, use the union over its frames.
+- [X] T037 [US4] Extend src/laica/ui/person_find.py: objects present in the folder are listed after the matching persons as "dog — 12 photos". Enter, Shift+Enter and Alt+Enter work as for persons, and the label becomes "Find person or object…".
+- [X] T038 [US4] Rename the actions `people.find` and `people.filter_toggle` in src/laica/ui/main_window.py (contracts/keyboard-shortcuts.md), and make the filter chip text name objects ("dog + Anna").
+- [X] T039 [P] [US4] Write a UI test in tests/ui/test_subjects.py:
   - typing "do" offers "dog — n photos";
   - Enter filters exactly those photos;
   - Shift+Enter with a person narrows, and Alt+Enter widens;
@@ -200,14 +200,14 @@ US1.
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T040 Add the switch "Recognise subjects and objects" to src/laica/ui/settings_dialog.py, and register the new action `view.subjects_enabled` (no default key, View menu) in src/laica/ui/main_window.py. Switching it off stops scheduling, ignores the cache, and rejects and grouping fall back. Switching it on reloads at once (FR-014, research R10).
-- [ ] T041 [P] Add the contract rows of contracts/keyboard-shortcuts.md (three relabels and `view.subjects_enabled`) to tests/ui/test_shortcut_contract.py.
-- [ ] T042 [P] Write a UI test in tests/ui/test_subjects.py for the switch: with it off, no `subject_batch_task` is scheduled, and groups and suggestions match the subjects-free result (quickstart V8).
-- [ ] T043 [P] Add perf budget P13 to tests/perf/test_budgets.py: 1,000 synthetic photos are analysed within 5 min (SC-004), and the browsing budgets P1–P4 hold while the analysis runs.
-- [ ] T044 [P] Create tests/tools/subject_report.py, modelled on reject_report.py. It analyses `testdata/subjects/` headless and compares with `expected.json` (`"soft"` / `"sharp"` / `"none"`, optional `"objects"`). It prints SC-001 and SC-003 and sweeps `subject_soft`, `SALIENCY_SIZE` and `SHOW_CONFIDENCE`. It writes nothing and refuses folders outside `testdata/`.
+- [X] T040 Add the switch "Recognise subjects and objects" to src/laica/ui/settings_dialog.py, and register the new action `view.subjects_enabled` (no default key, View menu) in src/laica/ui/main_window.py. Switching it off stops scheduling, ignores the cache, and rejects and grouping fall back. Switching it on reloads at once (FR-014, research R10).
+- [X] T041 [P] Add the contract rows of contracts/keyboard-shortcuts.md (three relabels and `view.subjects_enabled`) to tests/ui/test_shortcut_contract.py.
+- [X] T042 [P] Write a UI test in tests/ui/test_subjects.py for the switch: with it off, no `subject_batch_task` is scheduled, and groups and suggestions match the subjects-free result (quickstart V8).
+- [X] T043 [P] Add perf budget P13 to tests/perf/test_budgets.py: 1,000 synthetic photos are analysed within 5 min (SC-004), and the browsing budgets P1–P4 hold while the analysis runs.
+- [X] T044 [P] Create tests/tools/subject_report.py, modelled on reject_report.py. It analyses `testdata/subjects/` headless and compares with `expected.json` (`"soft"` / `"sharp"` / `"none"`, optional `"objects"`). It prints SC-001 and SC-003 and sweeps `subject_soft`, `SALIENCY_SIZE` and `SHOW_CONFIDENCE`. It writes nothing and refuses folders outside `testdata/`.
 - [ ] T045 Calibration. This is **blocked until the user adds `testdata/subjects/` and a mixed-subject event series**. Run subject_report.py and `grouping_report.py --subjects`, then set the limits in contracts/subject-rules.md, src/laica/core/subjects.py, src/laica/core/rejects.py and src/laica/core/grouping.py. Apply the FR-009 guard: if any reference shoot gets more wrong joins, ship the neutral values. Record the results in specs/007-object-recognition/checklists/validation.md.
-- [ ] T046 Mark T059 of specs/006-reject-suggestions/tasks.md as done by feature 007 rule 6b, and update the memory follow-up note.
-- [ ] T047 [P] Update CLAUDE.md: a feature 007 line in Project, plus an Architecture entry covering `core/subjects.py`, `imaging/subject_models.py`, the tasks, `ui/subjects.py`, schema v5, rule 4b and rule 6b.
+- [X] T046 Mark T059 of specs/006-reject-suggestions/tasks.md as done by feature 007 rule 6b, and update the memory follow-up note.
+- [X] T047 [P] Update CLAUDE.md: a feature 007 line in Project, plus an Architecture entry covering `core/subjects.py`, `imaging/subject_models.py`, the tasks, `ui/subjects.py`, schema v5, rule 4b and rule 6b.
 - [ ] T048 Final checks: `ruff check .`, `mypy src/laica/core`, `pytest`. Then do the quickstart V1–V8 walkthrough with the user, on `testdata/` only.
 
 ---

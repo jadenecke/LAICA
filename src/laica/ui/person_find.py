@@ -1,5 +1,6 @@
-"""Find person… (Mod+F, feature 005 FR-005): type part of a name, Enter filters by that person,
-Shift+Enter adds the person "together", Alt+Enter adds them "either".
+"""Find person or object… (Mod+F, feature 005 FR-005, feature 007 FR-012): type part of a name or
+an object ("dog"), Enter filters by it, Shift+Enter adds it "together", Alt+Enter adds it "either".
+Persons are matched first, objects after them.
 
 The keys are handled by the dialog itself (a text field has focus, so the shortcut registry
 stays out of the way).
@@ -29,17 +30,24 @@ def match(text: str, choices: dict[str, str]) -> str | None:
     return None
 
 
+def match_first(text: str, persons: dict[str, str], objects: dict[str, str]) -> str | None:
+    """A matching person, else a matching object."""
+    return match(text, persons) or match(text, objects)
+
+
 class PersonFindDialog(QDialog):
-    def __init__(self, parent: QWidget | None, choices: dict[str, str]) -> None:
+    def __init__(self, parent: QWidget | None, choices: dict[str, str],
+                 objects: dict[str, str] | None = None) -> None:
         super().__init__(parent)
         self.choices = choices  # key → label ("Anna", "Unnamed person 2")
+        self.objects = objects or {}  # "obj:dog" → "dog — 12 photos"
         self.result_key: str | None = None
         self.mode: FilterMode | None = None
-        self.setWindowTitle("Find person")
+        self.setWindowTitle("Find person or object" if self.objects else "Find person")
         lay = QVBoxLayout(self)
         self.edit = QLineEdit()
-        self.edit.setPlaceholderText("Name …")
-        completer = QCompleter(sorted(choices.values(), key=str.casefold))
+        self.edit.setPlaceholderText("Name or object …" if self.objects else "Name …")
+        completer = QCompleter(sorted(choices.values(), key=str.casefold) + list(self.objects.values()))
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completer.setFilterMode(Qt.MatchFlag.MatchContains)
         self.edit.setCompleter(completer)
@@ -56,7 +64,7 @@ class PersonFindDialog(QDialog):
             mods = event.modifiers()
             self.mode = (FilterMode.ALL if mods & Qt.KeyboardModifier.ShiftModifier
                          else FilterMode.ANY if mods & Qt.KeyboardModifier.AltModifier else None)
-            self.result_key = match(self.edit.text(), self.choices)
+            self.result_key = match_first(self.edit.text(), self.choices, self.objects)
             if self.result_key is not None:
                 self.accept()
             return

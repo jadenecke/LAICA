@@ -10,8 +10,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 `specs/002-help-zoom-qol/`), 003 (photo groups, comparison grid, grouped export;
 `specs/003-photo-groups/`) and 004 (image types and stacks: HDR, composites, brackets, panoramas;
 `specs/004-image-type-recognition/`), 005 (face recognition and person search;
-`specs/005-face-recognition/`) and 006 (suggested rejects and the sharpness mask;
-`specs/006-reject-suggestions/`) are implemented.
+`specs/005-face-recognition/`), 006 (suggested rejects and the sharpness mask;
+`specs/006-reject-suggestions/`) and 007 (subjects and objects; `specs/007-object-recognition/`) are
+implemented.
 
 ## Environment and commands
 
@@ -96,6 +97,19 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   in its group again. Answers are `SuggestionChange`s (marks + states, one undo step); `set_mark`
   routes through `RejectsController.mark_change`. UI tests run with `rejects.level = off` unless a
   test stores measurements (`tests/ui/test_rejects.py`).
+- Feature 007: `imaging/subject_models.py` (YOLOX-tiny objects + U²-Net-p saliency through OpenCV
+  DNN, bundled in `src/laica/models/`, SHA-256 checked, 2 DNN threads), `core/subjects.py` (pure:
+  object limits, main-subject choice from the saliency map, pack / unpack, presence tokens
+  `obj:<name>`, grouping sign / similarity), `decode_pool.subject_batch_task` / `subject_focus_task`,
+  `ui/subjects.py` (`SubjectsController`: analysis after the quality pass, scheduler kind
+  `"subjects"` limited to 2; `subjects.enabled` off = everything as before). Catalog schema v5 adds
+  `item_subjects`, `subject_focus`. Rule 6b in `core/rejects.py` (no face seen → the main subject,
+  confirmed by `quality.subject_focus`; a sharp subject vetoes "Blurred"); rule 4b in
+  `core/grouping.py` (`suggest(..., subjects=)`, only for days whose photos all have results).
+  Objects join the person filter (`MainWindow._present_of`) and the find dialog; the frames key
+  draws subject outline and object frames. UI tests run with `subjects.enabled = false` unless a
+  test stores results (`tests/ui/test_subjects.py`); `tests/tools/subject_report.py` calibrates
+  (testdata only).
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.

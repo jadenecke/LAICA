@@ -220,8 +220,10 @@ key and one chip.
   - the main subject's outline, the contour of the upscaled mask, dashed, in theme colour
     `SUBJECT`.
 - When frames are on and nothing is recognised, the note reads "Nothing recognised".
-- The sidebar People section is renamed **"In this photo"**. It adds one line:
+- The sidebar gets one line in its **Type** section ("what the photo is"):
   `Subject: dog · Objects: dog, 2 × person, bicycle`. An unnamed subject reads "Subject: (outlined)".
+  (Implementation: the People section keeps its name, because it lists the whole folder's persons,
+  not only this photo's.)
 - "Show why" for 6b outlines the judged subject and states its focus.
 
 ## R10 — Switching off (FR-014)

@@ -194,10 +194,13 @@ licence-gated "Eyes closed" reason comes after the stories.
 
 ## Later (user decision 2026-12-04)
 
-- [ ] T059 Revisit "Subject out of focus" once LAICA recognises subjects other than persons (animals,
+- [X] T059 Revisit "Subject out of focus" once LAICA recognises subjects other than persons (animals,
   objects, the main subject of a photo): today the subject is only a found face, so photos without
   faces are judged only as "Blurred". Until then the reason stays as it is (cautious, confirmed on
   the faces themselves).
+  **Done by feature 007** (rule 6b, specs/007-object-recognition/contracts/subject-rules.md §3):
+  without a face the main subject is judged, confirmed on the subject itself at 2,400 px; a sharp
+  subject keeps a photo out of "Blurred". Its limits are calibrated with feature 007's T045.
 
 ## Dependencies & Execution Order
 

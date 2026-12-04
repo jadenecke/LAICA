@@ -289,3 +289,15 @@ def test_split_examples_follow_the_moved_faces() -> None:
     keep, move = fz.split_examples(examples, moved, remaining)
     assert {e.vector for e in move} == {moved[0], orphan_b.vector}
     assert {e.vector for e in keep} == {remaining[0], orphan_a.vector}
+
+
+def test_person_filter_combines_persons_and_objects() -> None:
+    """Feature 007 (T035): object tokens ("obj:dog") combine with person ids unchanged."""
+    from laica.core.faces import FilterMode, PersonFilter
+
+    dog_and_anna = PersonFilter(frozenset({"obj:dog", "p1"}), FilterMode.ALL)
+    assert dog_and_anna.matches({"p1", "obj:dog", "obj:person"})
+    assert not dog_and_anna.matches({"obj:dog"})
+    either = PersonFilter(frozenset({"obj:dog", "p1"}), FilterMode.ANY)
+    assert either.matches({"obj:dog"}) and either.matches({"p1"}) and not either.matches({"obj:cat"})
+    assert PersonFilter(frozenset({"obj:dog"})).with_person("obj:cat", FilterMode.ANY).matches({"obj:cat"})
