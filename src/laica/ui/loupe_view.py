@@ -25,11 +25,13 @@ from PySide6.QtGui import (
     QPainterPath,
     QPaintEvent,
     QPen,
+    QTransform,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QWidget
 
 from laica.core.models import DevelopState, Item, Mark, ViewerState
+from laica.core.subjects import SubjectInfo, mask_grid
 from laica.core.zoom import (
     carry_over,
     centred_on,
@@ -107,6 +109,10 @@ class LoupeView(QWidget):
         self.show_mask = False
         self.mask_for: Callable[[str], QImage | None] = lambda _key: None
         self.mask_note: Callable[[str], str | None] = lambda _key: None
+        # Feature 007: subjects and objects (frames layer, "Show why" for rule 6b)
+        self.subjects_for: Callable[[str], SubjectInfo | None] = lambda _key: None
+        self.subject_detail_for: Callable[[str], str | None] = lambda _key: None
+        self._subject_paths: dict[str, QPainterPath] = {}
 
     # -- content -------------------------------------------------------------------------
 
@@ -358,6 +364,7 @@ class LoupeView(QWidget):
             self._note(p, QPointF(self.width() / 2, self.height() / 2),
                        self.message or "Loading…", theme.TEXT_DIM, center=True)
         self._paint_mask(p, rect)
+        self._paint_subjects(p, rect)
         self._paint_faces(p, rect)
         self._paint_details(p, rect)
         self._paint_overlays(p, rect)
@@ -377,6 +384,96 @@ class LoupeView(QWidget):
         src = QRectF((visible.x() - rect.x()) * sx, (visible.y() - rect.y()) * sy,
                      visible.width() * sx, visible.height() * sy)
         p.drawImage(visible, mask, src)
+
+    def subject_path(self, key: str, info: SubjectInfo) -> QPainterPath | None:
+        """The subject's outline in photo fractions (0–1), from its mask cells (cached per photo)."""
+        cached = self._subject_paths.get(key)
+        if cached is not None:
+            return cached
+        grid = mask_grid(info)
+        if grid is None:
+            return None
+        n = grid.shape[0]
+        path = QPainterPath()
+        for r in range(n):
+            c = 0
+            while c < n:  # one rectangle per run of cells: fewer shapes to unite
+                if not grid[r, c]:
+                    c += 1
+                    continue
+                start = c
+                while c < n and grid[r, c]:
+                    c += 1
+                path.addRect(QRectF(start / n, r / n, (c - start) / n, 1 / n))
+        path = path.simplified()
+        if len(self._subject_paths) > 64:
+            self._subject_paths.clear()
+        self._subject_paths[key] = path
+        return path
+
+    def _draw_subject(self, p: QPainter, rect: QRectF, key: str, info: SubjectInfo, colour: str,
+                      label: str | None) -> None:
+        path = self.subject_path(key, info)
+        if path is None:
+            return
+        t = QTransform(rect.width(), 0, 0, rect.height(), rect.x(), rect.y())
+        outline = t.map(path)
+        p.save()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(colour), 2, Qt.PenStyle.DashLine))
+        p.drawPath(outline)
+        if label:
+            self._tag(p, outline.boundingRect().bottomLeft() + QPointF(0, 3), label, colour)
+        p.restore()
+
+    def _tag(self, p: QPainter, at: QPointF, text: str, colour: str) -> QRectF:
+        p.save()
+        p.setFont(theme.resized_font(p.font(), -1))
+        fm = p.fontMetrics()
+        tag = QRectF(at.x(), at.y(), fm.horizontalAdvance(text) + 10, fm.height() + 4)
+        path = QPainterPath()
+        path.addRoundedRect(tag, 4, 4)
+        p.fillPath(path, QColor(0, 0, 0, 170))
+        p.setPen(QColor(colour))
+        p.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
+        p.restore()
+        return tag
+
+    def object_rects(self, rect: QRectF) -> list[tuple[QRectF, str]]:
+        """Named objects of the current photo as view rectangles with labels (frames on)."""
+        if self.item is None:
+            return []
+        info = self.subjects_for(self.item.base_key)
+        if info is None:
+            return []
+        out = []
+        for o in info.objects:
+            x, y, w, h = o.box
+            out.append((QRectF(rect.x() + x * rect.width(), rect.y() + y * rect.height(), w * rect.width(),
+                               h * rect.height()), o.name))
+        return out
+
+    def _paint_subjects(self, p: QPainter, rect: QRectF) -> None:
+        """Feature 007 (US3): with the frames on, the main subject's outline and the named objects."""
+        if not self.show_faces or self.item is None:
+            return
+        key = self.item.base_key
+        info = self.subjects_for(key)
+        if info is None:
+            return
+        p.save()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(theme.OBJECT), 1))
+        for r, name in self.object_rects(rect):
+            p.drawRect(r)
+            self._tag(p, QPointF(r.x(), r.y() + 2), name, theme.OBJECT)
+        p.restore()
+        if info.clear:
+            self._draw_subject(p, rect, key, info, theme.SUBJECT,
+                               f"subject: {info.subject_name}" if info.subject_name else "subject")
+        if not info.clear and not info.objects and not self.faces_for(key):
+            self._note(p, QPointF(self.width() / 2, self.height() - 60), "Nothing recognised", theme.TEXT_DIM,
+                       center=True)
 
     def _paint_details(self, p: QPainter, rect: QRectF) -> None:
         """Feature 006 (US3): the checked faces and the sharpest area of a suggested photo."""
@@ -411,11 +508,15 @@ class LoupeView(QWidget):
             p.setPen(QPen(QColor(theme.KEEP), 2, Qt.PenStyle.DashLine))
             p.drawRect(box(sharpest))
         p.restore()
+        subject_label = self.subject_detail_for(self.item.base_key)
+        info = self.subjects_for(self.item.base_key) if subject_label else None
+        if subject_label and info is not None:
+            self._draw_subject(p, rect, self.item.base_key, info, theme.SUGGEST, subject_label)
         y = 60.0
         for text in texts or ["No reason recorded"]:
             r = self._note(p, QPointF(self.width() / 2, y), text, theme.SUGGEST, center=True)
             y = r.bottom() + 6 + r.height() / 2
-        self._note(p, QPointF(self.width() / 2, y), "orange: the faces (the subject) and their focus · green: sharpest area",
+        self._note(p, QPointF(self.width() / 2, y), "orange: the faces or the subject and their focus · green: sharpest area",
                    theme.TEXT_DIM, center=True)
 
     def _paint_faces(self, p: QPainter, rect: QRectF) -> None:

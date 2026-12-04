@@ -37,14 +37,14 @@ def _store(tmp_path: Path) -> tuple[SessionStore, Path]:
 
 def test_v3_catalog_is_upgraded_in_place(tmp_path: Path) -> None:
     store, folder = _store(tmp_path)
-    assert SCHEMA_VERSION == 4 and not store.read_only
+    assert SCHEMA_VERSION >= 4 and not store.read_only
     assert store.stored_marks(folder) == {"a": (Mark.KEEP, 4), "b": (Mark.NONE, 0)}
     assert [g.members for g in store.load_groups(folder)] == [("a", "b")]
     assert store.dup_check_groups(folder) == set()  # default off
     assert store.load_qualities(folder) == {} and store.suggestion_states(folder) == {}
     store.close()
     conn = sqlite3.connect(tmp_path / "s.sqlite3")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     conn.close()
 
 

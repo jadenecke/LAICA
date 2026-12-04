@@ -93,6 +93,21 @@ class QualityMeasure:
         r = max(0, min(GRID_ROWS - 1, int((y + h / 2) * GRID_ROWS)))
         return self.tile(c, r)  # NaN: nothing to judge under the box
 
+    def outside_max(self, box: tuple[float, float, float, float]) -> float:
+        """The sharpest tile whose centre lies outside ``box`` (NaN: none with edges)."""
+        x, y, w, h = box
+        best = math.nan
+        for r in range(GRID_ROWS):
+            cy = (r + 0.5) / GRID_ROWS
+            for c in range(GRID_COLS):
+                cx = (c + 0.5) / GRID_COLS
+                if x <= cx <= x + w and y <= cy <= y + h:
+                    continue
+                v = self.tile(c, r)
+                if not math.isnan(v) and (math.isnan(best) or v > best):
+                    best = v
+        return best
+
     def sharpest_box(self) -> tuple[float, float, float, float]:
         """The sharpest tile as a box (for the "Show why" overlay)."""
         i = int(np.nanargmax(np.array(self.tiles))) if not all(math.isnan(t) for t in self.tiles) else 0
@@ -232,28 +247,49 @@ def unpack(data: bytes) -> QualityMeasure:
                           tuple(float(v) for v in tiles), version)
 
 
+def _region_focus(g: Grey, box: tuple[float, float, float, float],
+                  mask: NDArray[np.bool_] | None = None) -> float:
+    """Focus of one region: the 90th percentile of the edge acuity inside the box (10 % margin),
+    only where ``mask`` (full-image size) is set; NaN with too few edges."""
+    h, w = g.shape
+    x, y, bw, bh = box
+    x0, y0 = max(0, int((x - 0.1 * bw) * w)), max(0, int((y - 0.1 * bh) * h))
+    x1, y1 = min(w, int((x + 1.1 * bw) * w)), min(h, int((y + 1.1 * bh) * h))
+    crop = g[y0:y1, x0:x1]
+    if crop.shape[0] < 24 or crop.shape[1] < 24:
+        return math.nan
+    ratio, edges = _acuity(crop)
+    if mask is not None:
+        edges = edges & mask[y0:y1, x0:x1]
+    values = ratio[edges]
+    if values.size < FACE_EDGES:
+        return math.nan
+    return float((np.percentile(values, 90) - 1.0) / (R_SHARP - 1.0))
+
+
 def face_focus(grey: Grey, boxes: list[tuple[float, float, float, float]]) -> list[float]:
     """Focus of each face, measured on the face itself (a margin of 10 % around its box) at the
     higher ``FACE_EDGE`` resolution: the 90th percentile of its edge acuity, relative to a focused
     edge (≈ 1). NaN when the face has too few edges to judge. Used to confirm "Subject out of
     focus" — the coarse tiles mix a small face with its background."""
     g = np.asarray(grey, dtype=np.float32)
-    h, w = g.shape
-    out: list[float] = []
-    for x, y, bw, bh in boxes:
-        x0, y0 = max(0, int((x - 0.1 * bw) * w)), max(0, int((y - 0.1 * bh) * h))
-        x1, y1 = min(w, int((x + 1.1 * bw) * w)), min(h, int((y + 1.1 * bh) * h))
-        crop = g[y0:y1, x0:x1]
-        if crop.shape[0] < 24 or crop.shape[1] < 24:
-            out.append(math.nan)
-            continue
-        ratio, edges = _acuity(crop)
-        values = ratio[edges]
-        if values.size < FACE_EDGES:
-            out.append(math.nan)
-            continue
-        out.append(float((np.percentile(values, 90) - 1.0) / (R_SHARP - 1.0)))
-    return out
+    return [_region_focus(g, b) for b in boxes]
+
+
+def subject_focus(grey: Grey, box: tuple[float, float, float, float],
+                  mask: NDArray[np.bool_] | None) -> float:
+    """Focus of a main subject (feature 007, rule 6b), like ``face_focus`` but only on the
+    subject's own pixels: ``mask`` is a boolean grid over the whole photo (any resolution, e.g.
+    32 × 32), upscaled to the image. NaN when the subject has too few edges to judge."""
+    g = np.asarray(grey, dtype=np.float32)
+    full = None
+    if mask is not None:
+        h, w = g.shape
+        mh, mw = mask.shape
+        rows = np.minimum((np.arange(h) * mh) // max(h, 1), mh - 1)
+        cols = np.minimum((np.arange(w) * mw) // max(w, 1), mw - 1)
+        full = mask[rows[:, None], cols[None, :]]
+    return _region_focus(g, box, full)
 
 
 def sharpness_mask(grey: Grey) -> NDArray[np.uint8]:

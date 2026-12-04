@@ -66,6 +66,7 @@ from laica.core.models import (
 from laica.core.navigation import find_unmarked
 from laica.core.people_store import PeopleStore
 from laica.core.recent import RecentFolder
+from laica.core.rejects import FACE_SEEN
 from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
 from laica.core.session_store import SessionStore
 from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor
@@ -118,6 +119,7 @@ from laica.ui.shortcut_reference import ShortcutReference
 from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, E, G, L, P, R, chord
 from laica.ui.sidebar import InfoPanelContent, Sidebar
 from laica.ui.status_items import StatusPanel, TaskTracker
+from laica.ui.subjects import SubjectsController
 from laica.ui.toast import Toast
 
 EMPTY_PAGE, GALLERY_PAGE, LOUPE_PAGE, COMPARE_PAGE = 0, 1, 2, 3
@@ -195,7 +197,7 @@ class MainWindow(QMainWindow):
         self.bridge = GuiBridge()
         # Pure-Python EXIF parsing and off-screen thumbnails hold the GIL part of the time; capping
         # them keeps painting and input responsive (research R6, FR-030).
-        self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2, "quality": 1},
+        self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2, "quality": 1, "subjects": 2},
                                  background=(Priority.OFFSCREEN, 2))
         self.previews = PreviewScheduler(self.jobs, self._load_preview_job)
         # 512 px thumbnails: on disk (written by the decode processes) and in memory here.
@@ -213,6 +215,8 @@ class MainWindow(QMainWindow):
             "face": lambda key, result: self.people.on_result(key, result),
             "quality": lambda key, result: self.rejects.on_result(key, result),
             "focus": lambda key, result: self.rejects.on_focus(key, result),
+            "subjects": lambda key, result: self.subjects.on_result(key, result),
+            "subject_focus": lambda key, result: self.subjects.on_focus(key, result),
             "pano": self._on_pano_result,
             "mask": self._on_mask_result,
         }
@@ -331,6 +335,9 @@ class MainWindow(QMainWindow):
         # Feature 006: suggested rejects (measurements in the catalog, the section is a view)
         self.rejects = RejectsController(self)
         self.rejects.on_changed = self._refresh_rejects
+        # Feature 007: subjects and objects (results in the catalog; feed suggestions and groups)
+        self.subjects = SubjectsController(self)
+        self.subjects.on_changed = self.on_subjects_changed
         self.model.suggestion_of = self._suggestion_info
         self._mask_cache: OrderedDict[str, QImage] = OrderedDict()
         # Folder-wide information and background work in the status bar (change request)
@@ -343,6 +350,8 @@ class MainWindow(QMainWindow):
             "Finding faces": lambda: len(self.people._pending),  # noqa: SLF001
             "Checking sharpness and exposure": lambda: len(self.rejects._pending),  # noqa: SLF001
             "Checking faces for focus": lambda: len(self.rejects._focus_pending),  # noqa: SLF001
+            "Recognising subjects and objects": lambda: len(self.subjects._pending),  # noqa: SLF001
+            "Checking subjects for focus": lambda: len(self.subjects._focus_pending),  # noqa: SLF001
         })
         self._task_timer = QTimer(self)
         self._task_timer.setInterval(300)
@@ -359,6 +368,8 @@ class MainWindow(QMainWindow):
         # Feature 006: suggestion line, "Show why", sharpness mask
         self.loupe.suggestion_for = self._loupe_suggestion
         self.loupe.details_for = lambda key: self._suggestion_details(key)
+        self.loupe.subjects_for = lambda key: self.subjects.info(key)
+        self.loupe.subject_detail_for = self._subject_detail
         self.loupe.mask_for = self._mask_image
         self.loupe.mask_note = self._mask_note
         self.loupe.show_mask = self.compare.show_mask = self.store.get_bool("view.sharpness_mask")
@@ -1040,6 +1051,7 @@ class MainWindow(QMainWindow):
 
         people = self.people
         rejects = self.rejects
+        subjects = self.subjects
 
         def work() -> FolderSession:
             pending_saves.result()  # groups saved for the previous folder are in the catalog first
@@ -1054,6 +1066,7 @@ class MainWindow(QMainWindow):
             extra["pano_pairs"] = store.load_pano_pairs(folder)
             extra["people"] = people.load(SessionStore.key(folder), session.items)
             extra["rejects"] = rejects.load(folder)
+            extra["subjects"] = subjects.load(folder)
             if stored:
                 extra["grouping"] = suggest(session.items, descs, keep=extra["stored"],
                                             folder=SessionStore.key(folder), stacks=extra["stacks"])
@@ -1125,6 +1138,7 @@ class MainWindow(QMainWindow):
         self.proxy.person_filter = None
         self._last_person_filter = None
         self.people.folder_loaded(SessionStore.key(session.folder_path), extra.get("people"))
+        self.subjects.folder_loaded(SessionStore.key(session.folder_path), session.items, extra.get("subjects"))
         self.rejects.folder_loaded(SessionStore.key(session.folder_path), session.items, extra.get("rejects"))
         if self._pending_person_filter is not None:
             self.proxy.person_filter = PersonFilter(frozenset({self._pending_person_filter}))
@@ -1301,6 +1315,7 @@ class MainWindow(QMainWindow):
         self._desc_batches.clear()
         self._flush_descriptors()
         self.rejects.flush()
+        self.subjects.flush()
         self._grouping_epoch += 1
         self._grouping_again = False
 
@@ -1320,6 +1335,7 @@ class MainWindow(QMainWindow):
             self.queue_pano_pairs()
             self.people.start()  # feature 005: faces after the analysis
             self.rejects.start()  # feature 006: quality measurements
+            self.subjects.start()  # feature 007: subjects and objects
 
     def descriptors_missing(self) -> list[Item]:
         return [it for it in self.model.items
@@ -1367,6 +1383,7 @@ class MainWindow(QMainWindow):
             self.queue_pano_pairs()  # feature 004: patterns need the analysis first
             self.people.start()  # feature 005: faces after the descriptors
             self.rejects.start()  # feature 006: quality measurements after the descriptors
+            self.subjects.start()  # feature 007: subjects and objects (queued after the quality jobs)
 
     def _flush_descriptors(self) -> None:
         rows, self._desc_buffer = self._desc_buffer, []
@@ -4059,6 +4076,19 @@ class MainWindow(QMainWindow):
             self.loupe.update()
         self.update_key_hints()
 
+    def on_subjects_changed(self) -> None:
+        """New subjects / objects or subject focus (SubjectsController, debounced): re-derive the
+        suggestions, the groups (rule 4b), the sidebar and the frames."""
+        if self._shut_down:
+            return
+        self.rejects.recompute()
+        self.update_sidebar_subjects()
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.loupe.update()
+
+    def update_sidebar_subjects(self) -> None:
+        """Hook for the sidebar's "In this photo" line (US3)."""
+
     def on_section_changed(self) -> None:
         """The section's members changed (RejectsController.recompute)."""
         if self.proxy.suggested_only:
@@ -4197,6 +4227,18 @@ class MainWindow(QMainWindow):
                 label = f"face focus {f.focus:.2f} ({'soft' if f.focus <= 0.3 else 'sharp'})"
             faces.append((f.box, label))
         return texts, faces, (m.sharpest_box() if m is not None else None)
+
+    def _subject_detail(self, key: str) -> str | None:
+        """"Show why" outlines the main subject when rule 6b judged it (feature 007, FR-006)."""
+        e = self.rejects.entries.get(key)
+        if e is None or self.rejects.subject_of(key) is None or any(f.box[2] >= FACE_SEEN for f in self.rejects.faces_of(key)):
+            return None
+        if not any(h.reason.value in ("SUBJECT_SOFT", "BLURRED") for h in e.hits):
+            return None
+        info = self.subjects.info(key)
+        name = info.subject_name if info is not None else None
+        focus = self.subjects.focus_text(key)
+        return f"subject{': ' + name if name else ''}" + (f" — focus {focus}" if focus else "")
 
     def toggle_group_duplicates(self, group_id: str | None = None) -> None:
         """Mod+Shift+D / group right-click: weaker near-duplicates in this group on / off."""
@@ -4342,8 +4384,10 @@ class MainWindow(QMainWindow):
         self._exposure_timer.stop()
         self._regroup_timer.stop()
         self._task_timer.stop()
+        self.subjects.stop()
         self._flush_descriptors()
         self.rejects.flush()
+        self.subjects.flush()
         self._persist_queue.shutdown(wait=True)  # a suggestion still being saved finishes first
         self.gallery.flush_pending_save()
         self.flush_metadata(background=False)

@@ -38,6 +38,8 @@ def window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     # Feature 006: no suggested rejects unless a test asks (the synthetic photos are flat, so they
     # would all be suggested and move to the end of the gallery).
     store.set_setting("rejects.level", "off")
+    # Feature 007: no subject analysis unless a test asks (tests store synthetic results instead).
+    store.set_setting("subjects.enabled", "false")
     gc_guard.install(app)  # as in laica.app.create_app
     registry = ActionRegistry()
     w = MainWindow(store, registry)

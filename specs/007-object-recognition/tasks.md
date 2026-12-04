@@ -28,10 +28,10 @@ US1.
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-- [ ] T001 Confirm the baseline is green on branch `007-object-recognition` (`.venv/bin/ruff check .`, `.venv/bin/mypy src/laica/core`, `.venv/bin/pytest`) and record it in specs/007-object-recognition/checklists/validation.md
-- [ ] T002 Add the two model files to src/laica/models/: download into a fresh directory in the scratch folder, verify size and SHA-256 against specs/007-object-recognition/contracts/licenses.md, then copy them as `object_detection_yolox_tiny.onnx` and `salient_u2netp.onnx`; make sure `pyproject.toml` package data includes them (as for the face models)
-- [ ] T003 [P] Add the licence material: `src/laica/licenses/rembg-MIT.txt`, README.txt rows for YOLOX-tiny and U²-Net-p with copyright lines (contracts/licenses.md); extend tests/unit/test_licenses.py so every `.onnx` in src/laica/models/ needs a README row
-- [ ] T004 [P] Create tests/helpers/subject_infos.py: builders for `ObjectBox` / `SubjectInfo` (named subject, unnamed subject, no subject, busy scene), synthetic saliency maps (a disc, two blobs, a border-filling region, flat noise), and a synthetic photo helper (a textured disc on a smooth background; disc sharp / background soft and the reverse) at 1600 px
+- [X] T001 Confirm the baseline is green on branch `007-object-recognition` (`.venv/bin/ruff check .`, `.venv/bin/mypy src/laica/core`, `.venv/bin/pytest`) and record it in specs/007-object-recognition/checklists/validation.md
+- [X] T002 Add the two model files to src/laica/models/: download into a fresh directory in the scratch folder, verify size and SHA-256 against specs/007-object-recognition/contracts/licenses.md, then copy them as `object_detection_yolox_tiny.onnx` and `salient_u2netp.onnx`; make sure `pyproject.toml` package data includes them (as for the face models)
+- [X] T003 [P] Add the licence material: `src/laica/licenses/rembg-MIT.txt`, README.txt rows for YOLOX-tiny and U²-Net-p with copyright lines (contracts/licenses.md); extend tests/unit/test_licenses.py so every `.onnx` in src/laica/models/ needs a README row
+- [X] T004 [P] Create tests/helpers/subject_infos.py: builders for `ObjectBox` / `SubjectInfo` (named subject, unnamed subject, no subject, busy scene), synthetic saliency maps (a disc, two blobs, a border-filling region, flat noise), and a synthetic photo helper (a textured disc on a smooth background; disc sharp / background soft and the reverse) at 1600 px
 
 ---
 
@@ -39,44 +39,44 @@ US1.
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T005 [P] Write tests in tests/unit/test_subjects.py:
+- [X] T005 [P] Write tests in tests/unit/test_subjects.py:
   - `OBJECT_NAMES` has 80 entries;
   - `ObjectBox` keeps only boxes at or above `SHOW_CONFIDENCE` and `MIN_OBJECT_WIDTH` (data-model.md ObjectBox.confidence, ObjectBox.box), keeping at most `MAX_OBJECTS` by confidence (data-model.md SubjectInfo.objects);
   - `pack` / `unpack` round-trip within float16 precision, and the mask is 128 bytes (data-model.md SubjectInfo.mask);
   - another `SUBJECTS_VERSION` reads as stale (data-model.md SubjectInfo.version);
   - `choose_subject` per contracts/subject-rules.md §2: a disc gives a clear subject with its box and `area`; two blobs of similar size are kept together; tiny, too large, low-contrast or border-filling regions give "no clear subject" (data-model.md SubjectInfo.clear, SubjectInfo.area, SubjectInfo.contrast); naming by overlap (data-model.md SubjectInfo.name); the largest-object fallback (data-model.md SubjectInfo.from_object);
   - `tokens()` gives `obj:<name>` per kind.
-- [ ] T006 Implement src/laica/core/subjects.py (pure, mypy strict, NumPy only). It needs:
+- [X] T006 Implement src/laica/core/subjects.py (pure, mypy strict, NumPy only). It needs:
   - `SUBJECTS_VERSION`, `OBJECT_NAMES` (COCO order, readable English) and the constants of contracts/subject-rules.md §1–§2;
   - `ObjectBox`, `SubjectInfo`, `filter_objects(raw)`, `choose_subject(saliency, objects)`;
   - `pack` / `unpack` (research R7 layout);
   - `mask_array(info, shape)` to upscale the 32 × 32 mask;
   - `tokens()`.
-- [ ] T007 [P] Write tests in tests/unit/test_subject_models.py (marker `models`, skipped when a file is missing):
+- [X] T007 [P] Write tests in tests/unit/test_subject_models.py (marker `models`, skipped when a file is missing):
   - SHA-256 of both files;
   - `detect(rgb)` returns raw boxes in photo fractions for a 1600 × 1067 synthetic image (correct letterbox un-mapping, at most `MAX_OBJECTS`);
   - `saliency(rgb)` returns a float map in 0–1 of `SALIENCY_SIZE`²;
   - both run within 1 s on one thread.
-- [ ] T008 Implement src/laica/imaging/subject_models.py, modelled on face_models.py:
+- [X] T008 Implement src/laica/imaging/subject_models.py, modelled on face_models.py:
   - `MODEL_SHA256`, `model_ok`, lazy per-process `_Models` with `cv2.dnn.readNet`;
   - `detect(rgb)`: YOLOX letterbox at `DETECT_SIZE`, grid decode, `NMSBoxesBatched`;
   - `saliency(rgb)`: U²-Net-p at `SALIENCY_SIZE`, normalised;
   - `analyse(rgb) -> SubjectInfo` via `core.subjects.filter_objects` / `choose_subject`;
   - `cv2.setNumThreads(DNN_THREADS)` set and restored around the calls (research R1–R3).
-- [ ] T009 [P] Write tests in tests/unit/test_store_migration_v5.py: a v4 catalog migrates to v5 keeping all data; `item_subjects` and `subject_focus` round-trip; a different signature reads as missing (data-model.md SubjectFocus.signature); "forget folder" removes the rows.
-- [ ] T010 Implement schema v5 in src/laica/core/session_store.py:
+- [X] T009 [P] Write tests in tests/unit/test_store_migration_v5.py: a v4 catalog migrates to v5 keeping all data; `item_subjects` and `subject_focus` round-trip; a different signature reads as missing (data-model.md SubjectFocus.signature); "forget folder" removes the rows.
+- [X] T010 Implement schema v5 in src/laica/core/session_store.py:
   - `SCHEMA_VERSION = 5` and the two tables of data-model.md "Catalog schema v5", with an additive migration;
   - `load_subjects` / `save_subjects` / `load_subject_focus` / `save_subject_focus`;
   - removal of the new rows in the folder-forget path.
-- [ ] T011 Add `subject_batch_task(items, folder)` to src/laica/imaging/decode_pool.py. Per item: the upright 1,600 px preview (as `quality_batch_task`), `subject_models.analyse`, packed bytes with the item signature; `None` for unreadable photos; never raises for one item.
-- [ ] T012 Add the preference `subjects.enabled` (default true) to `SETTING_DEFAULTS` in src/laica/core/models.py (data-model.md Preferences).
-- [ ] T013 Create src/laica/ui/subjects.py with `SubjectsController`, like `RejectsController`:
+- [X] T011 Add `subject_batch_task(items, folder)` to src/laica/imaging/decode_pool.py. Per item: the upright 1,600 px preview (as `quality_batch_task`), `subject_models.analyse`, packed bytes with the item signature; `None` for unreadable photos; never raises for one item.
+- [X] T012 Add the preference `subjects.enabled` (default true) to `SETTING_DEFAULTS` in src/laica/core/models.py (data-model.md Preferences).
+- [X] T013 Create src/laica/ui/subjects.py with `SubjectsController`, like `RejectsController`:
   - it loads cached rows in the folder-open worker and exposes `info(key)`;
   - it schedules `subject_batch_task` after the descriptors and quality, at `Priority.ANALYSIS`, in batches of 4, with scheduler kind `"subjects"` limited to 2 (research R3), for units without a current result (data-model.md SubjectInfo.version);
   - for a closed stack it schedules each frame;
   - it stores results through `_persist_queue` and debounces `on_changed` (500 ms);
   - when `subjects.enabled` is off it does nothing and `info()` returns None (research R10).
-- [ ] T014 Wire `SubjectsController` in src/laica/ui/main_window.py: create it, start it after the quality pass, route results through `GuiBridge` ("subjects"), and add a "Subjects" task to the `TaskTracker` in src/laica/ui/status_items.py (FR-013).
+- [X] T014 Wire `SubjectsController` in src/laica/ui/main_window.py: create it, start it after the quality pass, route results through `GuiBridge` ("subjects"), and add a "Subjects" task to the `TaskTracker` in src/laica/ui/status_items.py (FR-013).
 
 **Checkpoint**: opening a folder stores subjects and objects in the catalog, and the status bar shows the progress; nothing else is visible yet.
 
@@ -88,9 +88,9 @@ US1.
 
 **Independent Test**: spec.md US1. In synthetic photos, a soft disc on a sharp background is suggested, the reverse is not, and "Show why" outlines the disc.
 
-- [ ] T015 [P] [US1] Write tests in tests/unit/test_quality.py for `subject_focus(grey, box, mask)`: a sharp textured disc scores high and a blurred disc low, even when the background is the opposite; only mask pixels count; too few edges give NaN (data-model.md SubjectFocus.focus).
-- [ ] T016 [US1] Implement `subject_focus` in src/laica/core/quality.py, sharing the crop and acuity code with `face_focus` (research R5).
-- [ ] T017 [P] [US1] Write tests in tests/unit/test_rejects.py for rule 6b (contracts/subject-rules.md §3):
+- [X] T015 [P] [US1] Write tests in tests/unit/test_quality.py for `subject_focus(grey, box, mask)`: a sharp textured disc scores high and a blurred disc low, even when the background is the opposite; only mask pixels count; too few edges give NaN (data-model.md SubjectFocus.focus).
+- [X] T016 [US1] Implement `subject_focus` in src/laica/core/quality.py, sharing the crop and acuity code with `face_focus` (research R5).
+- [X] T017 [P] [US1] Write tests in tests/unit/test_rejects.py for rule 6b (contracts/subject-rules.md §3):
   - faces at least `FACE_SEEN` wide take priority (a subject is ignored when one exists);
   - `subject_candidate` is true for a soft subject with sharp tiles outside it, false for "no clear subject" or a subject narrower than `subject_min_width`;
   - confirmed only with focus ≤ `subject_soft` (cautious and normal);
@@ -98,19 +98,19 @@ US1.
   - while the focus is `None`, neither "Blurred" nor 6b is reported for a photo with a clear subject;
   - focus brackets are exempt;
   - the detail text names the subject.
-- [ ] T018 [US1] Implement rule 6b in src/laica/core/rejects.py:
+- [X] T018 [US1] Implement rule 6b in src/laica/core/rejects.py:
   - add `SubjectBox` (data-model.md SubjectBox), and the `Limits` fields `subject_min_width`, `subject_soft`, `subject_sharp` for both levels;
   - `judge(..., subject=)` and `subject_candidate(..., subject=)`;
   - the waiting rule for "Blurred";
   - detail text per contracts/subject-rules.md §3.
-- [ ] T019 [US1] Add `subject_focus_task(key, folder, box, mask)` to src/laica/imaging/decode_pool.py: decode at `FACE_EDGE`, then `quality.subject_focus`.
-- [ ] T020 [US1] Extend src/laica/ui/rejects.py:
+- [X] T019 [US1] Add `subject_focus_task(key, folder, box, mask)` to src/laica/imaging/decode_pool.py: decode at `FACE_EDGE`, then `quality.subject_focus`.
+- [X] T020 [US1] Extend src/laica/ui/rejects.py:
   - pass each unit's `SubjectBox` from `SubjectsController` into `judge`;
   - request subject focus for 6b candidates **and** for "Blurred" photos with a clear subject (cached in `subject_focus`, persisted via `_persist_queue`);
   - recompute when subjects or focus arrive (existing debounce);
   - ignore subjects when `subjects.enabled` is off.
-- [ ] T021 [US1] Extend the "Show why" overlay in src/laica/ui/loupe_view.py: for a 6b hit, draw the judged subject's outline (the contour of `mask_array`) and its focus label. Add the colour token `SUBJECT` to src/laica/ui/theme.py.
-- [ ] T022 [P] [US1] Write a UI test in tests/ui/test_subjects.py (stored synthetic `SubjectInfo` and focus, `rejects.level` cautious): the photo appears under "Subject out of focus" with the subject text; with a sharp focus it does not appear; dismissed photos stay dismissed after new subjects arrive (spec US1 scenario 5).
+- [X] T021 [US1] Extend the "Show why" overlay in src/laica/ui/loupe_view.py: for a 6b hit, draw the judged subject's outline (the contour of `mask_array`) and its focus label. Add the colour token `SUBJECT` to src/laica/ui/theme.py.
+- [X] T022 [P] [US1] Write a UI test in tests/ui/test_subjects.py (stored synthetic `SubjectInfo` and focus, `rejects.level` cautious): the photo appears under "Subject out of focus" with the subject text; with a sharp focus it does not appear; dismissed photos stay dismissed after new subjects arrive (spec US1 scenario 5).
 
 **Checkpoint**: US1 works on its own; "Subject out of focus" covers non-person subjects.
 

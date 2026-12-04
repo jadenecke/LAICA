@@ -11,6 +11,7 @@ from laica.ui import help_content
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "specs/005-face-recognition/contracts/licenses.md"
+CONTRACT_007 = ROOT / "specs/007-object-recognition/contracts/licenses.md"
 
 
 def _dependencies() -> list[str]:
@@ -32,7 +33,7 @@ def test_every_dependency_is_in_the_about_dialog_and_the_contract() -> None:
 def test_every_bundled_model_is_listed() -> None:
     files = sorted(p.name for p in resources.files("laica.models").iterdir() if p.name.endswith(".onnx"))
     assert files == sorted(help_content.MODELS.values())
-    contract = CONTRACT.read_text()
+    contract = CONTRACT.read_text() + CONTRACT_007.read_text()
     names = {n for n, _lic in help_content.LICENCES}
     for component, file in help_content.MODELS.items():
         assert component in names and file in contract
@@ -49,5 +50,7 @@ def test_every_named_licence_text_is_shipped() -> None:
             if key in licence:
                 assert file_part in joined, f"no text for {licence}"
     readme = texts["README.txt"]
-    for component in ("OpenCV", "FFmpeg", "YuNet", "SFace", "Qt", "LibRaw"):
+    for component in ("OpenCV", "FFmpeg", "YuNet", "SFace", "Qt", "LibRaw", "YOLOX", "U2-Net", "rembg"):
         assert component in readme
+    for file in help_content.MODELS.values():
+        assert file in readme, f"{file} missing from licenses/README.txt"

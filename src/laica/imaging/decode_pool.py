@@ -250,6 +250,28 @@ def quality_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, 
     return out
 
 
+def subject_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, bytes | None]]:
+    """Named objects and main subject of several photos (feature 007, research R3): ``(item key,
+    signature, packed SubjectInfo)`` per item; ``None`` if the photo cannot be read. Never raises
+    for one item. Uses the same 1,600 px preview as the quality pass."""
+    from laica.core.quality import QUALITY_EDGE
+    from laica.core.subjects import pack
+    from laica.imaging import subject_models
+
+    out: list[tuple[str, str, bytes | None]] = []
+    for it in items:
+        try:
+            res = load_preview(it, folder, QUALITY_EDGE)
+            if isinstance(res, PreviewFailure):
+                out.append((it.base_key, it.signature, None))
+                continue
+            out.append((it.base_key, it.signature, pack(subject_models.analyse(res.image))))
+        except Exception:  # noqa: BLE001 - one bad photo must not fail the batch
+            log.debug("subject analysis failed for %s", it.base_key, exc_info=True)
+            out.append((it.base_key, it.signature, None))
+    return out
+
+
 def face_focus_task(item: Item, folder: Path, boxes: list[tuple[float, float, float, float]]
                     ) -> tuple[str, str, list[float]] | None:
     """Focus of each face of one photo, measured on the faces (feature 006, "Subject out of focus")."""
@@ -262,6 +284,22 @@ def face_focus_task(item: Item, folder: Path, boxes: list[tuple[float, float, fl
         return None
     grey = np.asarray(res.image.convert("L"), dtype=np.float32) / 255.0
     return item.base_key, item.signature, face_focus(grey, boxes)
+
+
+def subject_focus_task(item: Item, folder: Path, box: tuple[float, float, float, float],
+                       mask: bytes | None) -> tuple[str, str, float] | None:
+    """Focus of the main subject of one photo, measured on the subject (feature 007, rule 6b)."""
+    import numpy as np
+
+    from laica.core.quality import FACE_EDGE, subject_focus
+    from laica.core.subjects import SubjectInfo, mask_grid
+
+    res = load_preview(item, folder, FACE_EDGE)
+    if isinstance(res, PreviewFailure):
+        return None
+    grey = np.asarray(res.image.convert("L"), dtype=np.float32) / 255.0
+    grid = mask_grid(SubjectInfo(clear=True, box=box, mask=mask)) if mask else None
+    return item.base_key, item.signature, subject_focus(grey, box, grid)
 
 
 def sharpness_mask_task(item: Item, folder: Path, edge: int) -> tuple[str, str, int, int, bytes] | None:

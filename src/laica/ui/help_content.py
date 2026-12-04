@@ -32,6 +32,9 @@ LICENCES: list[tuple[str, str]] = [
     ("FFmpeg (in the OpenCV package)", "LGPL-2.1"),
     ("YuNet face detector (model)", "MIT"),
     ("SFace face recognition (model)", "Apache-2.0"),
+    # Feature 007 (specs/007-object-recognition/contracts/licenses.md)
+    ("YOLOX-tiny object detector (model)", "Apache-2.0"),
+    ("U²-Net-p main subject (model; ONNX export by rembg, MIT)", "Apache-2.0"),
 ]
 _DISTRIBUTIONS = {
     "Qt / PySide6": "PySide6",
@@ -48,6 +51,8 @@ _DISTRIBUTIONS = {
 MODELS = {
     "YuNet face detector (model)": "face_detection_yunet_2023mar.onnx",
     "SFace face recognition (model)": "face_recognition_sface_2021dec_int8.onnx",
+    "YOLOX-tiny object detector (model)": "object_detection_yolox_tiny.onnx",
+    "U²-Net-p main subject (model; ONNX export by rembg, MIT)": "salient_u2netp.onnx",
 }
 
 

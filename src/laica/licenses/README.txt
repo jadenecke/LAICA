@@ -22,6 +22,12 @@ YuNet face detector model         MIT, (c) 2020 Shiqi Yu           YuNet-MIT.txt
   (models/face_detection_yunet_2023mar.onnx, OpenCV model zoo)
 SFace face recognition model      Apache-2.0                       Apache-2.0.txt
   (models/face_recognition_sface_2021dec_int8.onnx, OpenCV model zoo, arXiv 2205.12010)
+YOLOX-tiny object detector model  Apache-2.0, (c) 2021-2022          Apache-2.0.txt
+  (models/object_detection_yolox_tiny.onnx,  Megvii Inc.
+  github.com/Megvii-BaseDetection/YOLOX, release 0.1.1rc0, arXiv 2107.08430)
+U2-Net-p salient object model     Apache-2.0, (c) Xuebin Qin et al.  Apache-2.0.txt
+  (models/salient_u2netp.onnx,      ONNX export: MIT,                rembg-MIT.txt
+  github.com/xuebinqin/U-2-Net)     (c) 2020 Daniel Gatis (rembg)
 
 The LGPL libraries (Qt, LibRaw, FFmpeg) are used unmodified as separate shared libraries, as
 installed with their Python packages; they can be replaced by the user.

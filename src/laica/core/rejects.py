@@ -45,6 +45,7 @@ LABELS = {
 SECTION_REASONS = tuple(r for r in Reason if r is not Reason.DUPLICATE)  # DUPLICATE stays in the group
 
 
+SUBJECT_CORE = 0.2  # rule 6b: the subject's tiles are judged inside its box shrunk by this share per side
 FACE_SEEN = 0.04  # faces at least this wide (share of the photo) count as "a sharp face keeps it"
 
 
@@ -87,6 +88,10 @@ class Limits:
     dup_sim: float
     dup_gap: float  # seconds
     dup_ratio: float
+    # Feature 007, rule 6b (specs/007-object-recognition/contracts/subject-rules.md §3)
+    subject_min_width: float = 0.10  # a main subject narrower than this is not judged
+    subject_soft: float = 0.30  # its own focus (measured on the subject) at or below this: soft
+    subject_sharp: float = 0.55  # at or above this: sharp — keeps the photo out of "Blurred" (FR-005)
 
 
 LIMITS = {
@@ -99,7 +104,8 @@ LIMITS = {
         black_p99=0.08, black_share=0.95, white_p01=0.92, white_share=0.95, blur_peak=0.45,
         subject_ratio=0.30, subject_peak_min=0.70, face_min_width=0.06, dark_p99=0.20, bright_share=0.45,
         bright_p01=0.25, structure_min=0.10, subject_max=0.30, face_soft=0.35, accidental_std=0.06,
-        accidental_detail=0.08, eyes_closed=0.80, dup_sim=0.90, dup_gap=3.0, dup_ratio=0.70),
+        accidental_detail=0.08, eyes_closed=0.80, dup_sim=0.90, dup_gap=3.0, dup_ratio=0.70,
+        subject_min_width=0.08, subject_soft=0.35),
 }
 
 
@@ -110,6 +116,17 @@ class FaceBox:
     box: tuple[float, float, float, float]
     eyes_closed: float | None = None
     focus: float | None = None  # measured on the face itself (quality.face_focus); NaN: cannot judge
+
+
+@dataclass(frozen=True)
+class SubjectBox:
+    """The photo's main subject (feature 007, data-model.md SubjectBox): box as fractions, its name
+    when an object matched it, and its focus measured on the subject (None: not measured yet; NaN:
+    cannot judge). Only a clear subject is passed."""
+
+    box: tuple[float, float, float, float]
+    name: str | None = None
+    focus: float | None = None
 
 
 @dataclass(frozen=True)
@@ -151,9 +168,15 @@ def _pct(v: float) -> str:
     return f"{round(v * 100)} %"
 
 
+def _subject_applies(faces: Sequence[FaceBox], subject: SubjectBox | None, role: Role) -> bool:
+    """Rule 6b judges the main subject only when no face is seen (faces keep priority, FR-004)."""
+    return subject is not None and role is not Role.FOCUS and not any(f.box[2] >= FACE_SEEN for f in faces)
+
+
 def judge(m: QualityMeasure, *, role: Role = Role.NONE, faces: Sequence[FaceBox] = (),
-          level: Level = Level.CAUTIOUS, off: Iterable[Reason] = ()) -> tuple[ReasonHit, ...]:
-    """The reasons that apply to one culling unit (rules 3–9); sorted in section order."""
+          level: Level = Level.CAUTIOUS, off: Iterable[Reason] = (),
+          subject: SubjectBox | None = None) -> tuple[ReasonHit, ...]:
+    """The reasons that apply to one culling unit (rules 3–9, 6b); sorted in section order."""
     if level is Level.OFF:
         return ()
     lim = LIMITS[level]
@@ -176,8 +199,15 @@ def judge(m: QualityMeasure, *, role: Role = Role.NONE, faces: Sequence[FaceBox]
         hits.append(ReasonHit(Reason.WHITE, _ramp(m.p01, lim.white_p01, 1.0),
                               f"Almost completely white ({_pct(m.white)} of the photo)"))
     sharpness_ok = role is not Role.FOCUS
+    subj = subject if _subject_applies(faces, subject, role) else None
+    subj_focus = subj.focus if subj is not None else None
+    subj_known = subj_focus is not None and not math.isnan(subj_focus)
+    if (subj is not None and subj.focus is None and not is_black and not is_white
+            and subject_focus_needed(m, faces, subj, level=level, role=role)):
+        return tuple(sorted((h for h in hits if h.reason not in skip), key=lambda h: ORDER[h.reason]))
+    subj_sharp = subj_known and subj_focus is not None and subj_focus >= lim.subject_sharp
     blurred = (sharpness_ok and not is_black and not is_white and m.white < 0.4 and m.peak <= lim.blur_peak
-               and all(s <= lim.blur_peak for s in face_sharp))
+               and all(s <= lim.blur_peak for s in face_sharp) and not subj_sharp)
     if blurred:
         accidental = (role is not Role.PANORAMA and m.std <= lim.accidental_std
                       and m.detail <= lim.accidental_detail)
@@ -198,6 +228,12 @@ def judge(m: QualityMeasure, *, role: Role = Role.NONE, faces: Sequence[FaceBox]
             hits.append(ReasonHit(Reason.SUBJECT_SOFT, _ramp(max(known), lim.face_soft, 0.0),
                                   f"{who} soft (sharpest face {_pct(max(known))} of a focused face, measured on "
                                   "the face); something else is in focus"))
+    elif (sharpness_ok and subj is not None and subj_known and subj_focus is not None and not is_black
+          and not is_white and subject_candidate(m, faces, level, subject=subj) and subj_focus <= lim.subject_soft):
+        what = f"The subject ({subj.name})" if subj.name else "The subject"
+        hits.append(ReasonHit(Reason.SUBJECT_SOFT, _ramp(subj_focus, lim.subject_soft, 0.0),
+                              f"{what} is soft (focus {_pct(max(0.0, subj_focus))} of a focused edge, measured "
+                              "on the subject); something else is in focus"))
     if exposure_ok and not is_black and not is_white:
         if m.p99 <= lim.dark_p99:
             hits.append(ReasonHit(Reason.EXPOSURE, _ramp(m.p99, lim.dark_p99, 0.0),
@@ -213,12 +249,23 @@ def judge(m: QualityMeasure, *, role: Role = Role.NONE, faces: Sequence[FaceBox]
     return tuple(sorted((h for h in hits if h.reason not in skip), key=lambda h: ORDER[h.reason]))
 
 
-def subject_candidate(m: QualityMeasure, faces: Sequence[FaceBox], level: Level = Level.CAUTIOUS) -> bool:
-    """The coarse tiles suggest "Subject out of focus" (rule 6): the faces must then be measured
-    themselves (``FaceBox.focus``) before it is suggested."""
+def subject_candidate(m: QualityMeasure, faces: Sequence[FaceBox], level: Level = Level.CAUTIOUS,
+                      subject: SubjectBox | None = None) -> bool:
+    """The coarse tiles suggest "Subject out of focus" (rule 6): the faces — or, without a face,
+    the main subject (rule 6b) — must then be measured themselves before it is suggested."""
     if level is Level.OFF:
         return False
     lim = LIMITS[level]
+    if subject is not None and _subject_applies(faces, subject, Role.NONE):
+        if subject.box[2] < lim.subject_min_width or m.peak < lim.subject_peak_min:
+            return False
+        x, y, w, h = subject.box  # the subject's core: its box's edge tiles mix in the background
+        inside = m.area_max((x + SUBJECT_CORE * w, y + SUBJECT_CORE * h, w * (1 - 2 * SUBJECT_CORE),
+                             h * (1 - 2 * SUBJECT_CORE)))
+        outside = m.outside_max(subject.box)
+        if math.isnan(inside) or math.isnan(outside) or outside < lim.subject_peak_min:
+            return False
+        return inside <= lim.subject_ratio * m.peak and inside <= lim.subject_max
     if not any(f.box[2] >= lim.face_min_width for f in faces):
         return False
     face_sharp = [v for f in faces if f.box[2] >= FACE_SEEN and not math.isnan(v := m.area_max(f.box))]
@@ -226,6 +273,17 @@ def subject_candidate(m: QualityMeasure, faces: Sequence[FaceBox], level: Level 
         return False
     best = max(face_sharp)
     return best <= lim.subject_ratio * m.peak and best <= lim.subject_max
+
+
+def subject_focus_needed(m: QualityMeasure, faces: Sequence[FaceBox], subject: SubjectBox | None,
+                         level: Level = Level.CAUTIOUS, role: Role = Role.NONE) -> bool:
+    """The main subject's own focus decides the outcome (rule 6b): it is a candidate for "Subject
+    out of focus", or the photo would be "Blurred" and a sharp subject could keep it (FR-005).
+    Suggestions for such a photo wait until the focus is measured."""
+    if level is Level.OFF or subject is None or not _subject_applies(faces, subject, role):
+        return False
+    lim = LIMITS[level]
+    return m.peak <= lim.blur_peak or subject_candidate(m, faces, level, subject=subject)
 
 
 def entry(key: str, hits: Sequence[ReasonHit], mark: Mark, state: SuggestionState | None,

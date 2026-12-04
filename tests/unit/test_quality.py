@@ -107,3 +107,28 @@ def test_bokeh_lights_are_not_sharp() -> None:
     m = Q.measure(img.astype(np.float32))
     assert m.peak < 0.35
     assert Q.sharpness_mask(img.astype(np.float32)).mean() < 2
+
+
+# --- feature 007: focus measured on a main subject (T015) -------------------------------------
+
+
+def test_subject_focus_on_the_subject_only() -> None:
+    import math
+
+    from laica.core.quality import subject_focus
+    from tests.helpers.subject_infos import disc_photo
+
+    sharp, box, inside = disc_photo(sharp_subject=True)
+    soft, box2, inside2 = disc_photo(sharp_subject=False)
+    f_sharp = subject_focus(sharp, box, inside)
+    f_soft = subject_focus(soft, box2, inside2)
+    assert f_sharp > 0.5
+    assert f_soft < 0.3
+    # Without the mask the soft disc's box also holds sharp background: higher than masked.
+    assert subject_focus(soft, box2, None) > f_soft
+    # A coarse 32 × 32 mask works too.
+    grid = inside[:: inside.shape[0] // 32 + 1, :: inside.shape[1] // 32 + 1]
+    assert subject_focus(soft, box2, grid) < 0.35
+    # Too few edges: no judgement.
+    flat = np.full_like(sharp, 0.5)
+    assert math.isnan(subject_focus(flat, box, inside))

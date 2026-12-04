@@ -21,7 +21,7 @@ fractions of the oriented photo, as for faces.
 | objects | `tuple[ObjectBox, ...]` | At most `MAX_OBJECTS` (40), by confidence |
 | clear | `bool` | False means "no clear subject" (R4) |
 | box | box or `None` | Set only when `clear` |
-| mask | `bytes` (128 = 32 × 32 bits) or `None` | Inside `box`'s photo frame; set only when `clear` |
+| mask | `bytes` (128 = 32 × 32 bits) or `None` | A grid over the whole photo, row by row; set only when `clear` |
 | area | `float` | Share of the photo covered by the mask, 0–1 |
 | contrast | `float` | Saliency inside minus outside, 0–1 |
 | name | `int \| None` | Kind of the matching object (R4.3) or `None` (unnamed subject) |
@@ -45,7 +45,7 @@ Methods and functions:
 
 ## SubjectBox (in `core/rejects.py`)
 
-`SubjectBox(box, mask, focus: float | None)` is passed to `judge()` / `subject_candidate()`
+`SubjectBox(box, name: str | None, focus: float | None)` is passed to `judge()` / `subject_candidate()`
 alongside `FaceBox`es. `focus` stays `None` until it has been measured. Rule 6b only applies when
 no face of at least `FACE_SEEN` exists (FR-004).
 

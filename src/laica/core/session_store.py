@@ -51,7 +51,7 @@ from laica.platform.paths import normalise_folder_path
 if TYPE_CHECKING:
     from laica.core.export import ExportPlan, ExportResult
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Version 1 (features 001, 002). Version 2 (feature 003) only adds tables (_SCHEMA_V2), so a
 # version-1 catalog is upgraded in place by creating them.
@@ -241,7 +241,30 @@ CREATE TABLE IF NOT EXISTS suggestion_state (
 );
 """
 
-_SCHEMA = SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4
+# Feature 007 (specs/007-object-recognition/data-model.md): subjects and objects per photo, and
+# the focus measured on the main subject. Only new tables, so v4 → v5 is additive.
+_SCHEMA_V5 = """
+CREATE TABLE IF NOT EXISTS item_subjects (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    signature    TEXT NOT NULL,
+    version      INTEGER NOT NULL,
+    data         BLOB NOT NULL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS subject_focus (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    signature    TEXT NOT NULL,
+    focus        REAL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+"""
+
+_SCHEMA = SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4 + _SCHEMA_V5
 
 
 def _migrate_v4(conn: sqlite3.Connection) -> None:
@@ -973,6 +996,47 @@ class SessionStore:
             known = {r["base_key"] for r in c.execute("SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
             c.executemany("INSERT OR REPLACE INTO face_focus(folder_path, base_key, signature, boxes, scores) "
                           "VALUES (?,?,?,?,?)", [(fkey, *r) for r in rows if r[0] in known])
+
+    # -- subjects and objects (feature 007, data-model.md) -----------------------------------------
+
+    def load_subjects(self, folder: Path) -> dict[str, tuple[str, int, bytes]]:
+        """``item key → (signature, version, packed SubjectInfo)``."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT base_key, signature, version, data FROM item_subjects WHERE folder_path=?", (fkey,)
+            ).fetchall()
+        return {r["base_key"]: (r["signature"], r["version"], bytes(r["data"])) for r in rows}
+
+    def save_subjects(self, folder: Path, rows: Sequence[tuple[str, str, int, bytes]]) -> None:
+        """Store ``(item key, signature, version, data)`` rows in one transaction."""
+        if not rows:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            known = {r["base_key"] for r in c.execute("SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            c.executemany(
+                "INSERT OR REPLACE INTO item_subjects(folder_path, base_key, signature, version, data) "
+                "VALUES (?,?,?,?,?)", [(fkey, k, sig, v, data) for k, sig, v, data in rows if k in known])
+
+    def load_subject_focus(self, folder: Path) -> dict[str, tuple[str, float]]:
+        """``item key → (signature, focus)``; NaN focus: too few edges to judge."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT base_key, signature, focus FROM subject_focus WHERE folder_path=?", (fkey,)).fetchall()
+        return {r["base_key"]: (r["signature"], float("nan") if r["focus"] is None else float(r["focus"]))
+                for r in rows}
+
+    def save_subject_focus(self, folder: Path, rows: Sequence[tuple[str, str, float]]) -> None:
+        if not rows:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            known = {r["base_key"] for r in c.execute("SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            c.executemany("INSERT OR REPLACE INTO subject_focus(folder_path, base_key, signature, focus) "
+                          "VALUES (?,?,?,?)",
+                          [(fkey, k, sig, None if f != f else f) for k, sig, f in rows if k in known])
 
     def suggestion_states(self, folder: Path) -> dict[str, SuggestionState]:
         """The user's answers to removal suggestions (data-model.md SuggestionState)."""

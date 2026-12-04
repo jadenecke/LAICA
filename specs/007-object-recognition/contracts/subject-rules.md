@@ -44,7 +44,9 @@ rule 6 of feature 006 is unchanged.
 - the subject is clear and its box width is at least `subject_min_width`;
 - the sharpest tile outside the subject's box reaches the photo's peak, which is at least
   `subject_peak_min`;
-- the subject's own tiles stay at or below `subject_ratio` × peak and at or below `subject_max`.
+- the subject's own tiles — its **core**, the box shrunk by `SUBJECT_CORE` 0.2 per side, because the
+  box's edge tiles mix in the background — stay at or below `subject_ratio` × peak and at or below
+  `subject_max`.
 
 **Confirmed** by `quality.subject_focus` on the subject's crop:
 - the crop is the box plus a 10 % margin, at 2,400 px, using only the pixels inside the mask;

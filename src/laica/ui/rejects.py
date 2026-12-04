@@ -31,11 +31,13 @@ from laica.core.rejects import (
     Level,
     Reason,
     Role,
+    SubjectBox,
     duplicate_marks,
     entry,
     judge,
     section_order,
     subject_candidate,
+    subject_focus_needed,
 )
 from laica.core.similarity import similarity
 from laica.imaging.decode_pool import quality_batch_task
@@ -218,6 +220,14 @@ class RejectsController:
             scores = cached[2]
         return [FaceBox(b, None, scores[i] if scores is not None else None) for i, b in enumerate(boxes)]
 
+    def subject_of(self, key: str) -> SubjectBox | None:
+        """The photo's clear main subject with its measured focus (feature 007; None: off, not
+        analysed or no clear subject)."""
+        info = self.w.subjects.info(key)
+        if info is None or not info.clear or info.box is None:
+            return None
+        return SubjectBox(info.box, info.subject_name, self.w.subjects.focus_of(key))
+
     def _request_focus(self, key: str, faces: Sequence[FaceBox]) -> None:
         """Measure the faces themselves (higher resolution) before "Subject out of focus" is shown."""
         w = self.w
@@ -277,7 +287,11 @@ class RejectsController:
         if (faces and any(f.focus is None for f in faces) and role is not Role.FOCUS
                 and Reason.SUBJECT_SOFT not in self.off and subject_candidate(best, faces, self.level)):
             self._request_focus(best_key, faces)  # shown once the faces themselves are measured
-        return judge(best, role=role, faces=faces, level=self.level, off=self.off)
+        subject = self.subject_of(best_key)
+        if subject is not None and subject.focus is None and subject_focus_needed(
+                best, faces, subject, level=self.level, role=role):
+            self.w.subjects.request_focus(best_key)  # rule 6b: shown once the subject is measured
+        return judge(best, role=role, faces=faces, level=self.level, off=self.off, subject=subject)
 
     def recompute(self) -> None:
         """Section entries and duplicate tabs from the stored numbers (≤ 50 ms / 1,000 photos)."""

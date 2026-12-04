@@ -15,11 +15,13 @@ from laica.core.rejects import (
     Level,
     Reason,
     Role,
+    SubjectBox,
     duplicate_marks,
     entry,
     judge,
     section_order,
     subject_candidate,
+    subject_focus_needed,
 )
 from tests.helpers import quality_images as q
 
@@ -127,6 +129,78 @@ def test_faces_too_small_or_absent_are_not_judged() -> None:
 def test_blurred_wins_over_subject_soft() -> None:
     hits = judge(Q.measure(q.blurred(SHARP, 8)), faces=[FaceBox(FACE_BOX)])
     assert [h.reason for h in hits] == [Reason.BLURRED]
+
+
+# -- subject out of focus without a face (rule 6b, feature 007 T017) ---------------------------
+
+SUBJECT = (0.35, 0.3, 0.3, 0.4)
+
+
+def test_soft_subject_with_sharp_background_is_suggested() -> None:
+    img = q.soft_area(SHARP, SUBJECT)
+    m = Q.measure(img)
+    subj = SubjectBox(SUBJECT, "dog")
+    assert subject_candidate(m, [], subject=subj)
+    assert subject_focus_needed(m, [], subj)
+    assert judge(m, subject=subj) == ()  # not before the subject itself is measured
+    hits = judge(m, subject=SubjectBox(SUBJECT, "dog", 0.12))
+    assert [h.reason for h in hits] == [Reason.SUBJECT_SOFT]
+    assert "subject (dog) is soft" in hits[0].detail and "measured on the subject" in hits[0].detail
+    unnamed = judge(m, subject=SubjectBox(SUBJECT, None, 0.12))
+    assert "The subject is soft" in unnamed[0].detail
+    assert judge(m, subject=SubjectBox(SUBJECT, "dog", 0.6)) == ()  # the subject itself is sharp
+
+
+def test_subject_soft_levels() -> None:
+    m = Q.measure(q.soft_area(SHARP, SUBJECT))
+    between = SubjectBox(SUBJECT, None, 0.33)  # above cautious (0.30), below normal (0.35)
+    assert judge(m, subject=between) == ()
+    assert [h.reason for h in judge(m, subject=between, level=Level.NORMAL)] == [Reason.SUBJECT_SOFT]
+
+
+def test_sharp_subject_on_soft_background_is_kept() -> None:
+    img = q.sharp_area(SHARP, SUBJECT)
+    m = Q.measure(img)
+    subj = SubjectBox(SUBJECT, "flower", 0.9)
+    assert not subject_candidate(m, [], subject=subj)
+    assert judge(m, subject=subj) == ()
+
+
+def test_sharp_subject_vetoes_blurred() -> None:
+    small = (0.45, 0.42, 0.08, 0.12)
+    img = q.sharp_area(SHARP, small, radius=10)
+    m = Q.measure(img)
+    assert Reason.BLURRED in [h.reason for h in judge(m)]  # without a subject: blurred
+    subj = SubjectBox(small, None)
+    assert subject_focus_needed(m, [], subj)
+    assert judge(m, subject=subj) == ()  # waits for the subject's focus
+    assert judge(m, subject=SubjectBox(small, None, 0.8)) == ()  # sharp subject (FR-005)
+    soft = [h.reason for h in judge(m, subject=SubjectBox(small, None, 0.1))]
+    assert soft == [Reason.BLURRED]
+    import math
+
+    assert [h.reason for h in judge(m, subject=SubjectBox(small, None, math.nan))] == [Reason.BLURRED]
+
+
+def test_faces_take_priority_over_the_subject() -> None:
+    img = q.soft_area(SHARP, SUBJECT)
+    m = Q.measure(img)
+    sharp_face = FaceBox((0.05, 0.05, 0.06, 0.08), None, 0.9)  # a sharp face elsewhere
+    soft_subject = SubjectBox(SUBJECT, "dog", 0.1)
+    assert not subject_candidate(m, [sharp_face], subject=soft_subject)
+    assert not subject_focus_needed(m, [sharp_face], soft_subject)
+    assert judge(m, faces=[sharp_face], subject=soft_subject) == ()
+
+
+def test_subject_too_small_or_focus_bracket() -> None:
+    img = q.soft_area(SHARP, (0.45, 0.4, 0.06, 0.1))
+    m = Q.measure(img)
+    tiny = SubjectBox((0.45, 0.4, 0.06, 0.1), None, 0.05)
+    assert not subject_candidate(m, [], subject=tiny)
+    assert judge(m, subject=tiny) == ()
+    m2 = Q.measure(q.soft_area(SHARP, SUBJECT))
+    assert judge(m2, role=Role.FOCUS, subject=SubjectBox(SUBJECT, None, 0.1)) == ()
+    assert not subject_focus_needed(m2, [], SubjectBox(SUBJECT, None), role=Role.FOCUS)
 
 
 # -- eyes closed (rule 9, T049) ------------------------------------------------------------------
