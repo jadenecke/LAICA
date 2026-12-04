@@ -29,3 +29,18 @@ suggestions' debounce; the sidebar histogram is drawn once per photo into a pixm
 next: profile P2 / P9 with the analysis on (CPU contention of the model threads with preview
 decoding vs. work on the GUI thread), consider pausing the analysis while the user navigates.
 `test_zoom_wheel_updates` fails on main before 007.
+
+### After the low-priority analysis process + GPU (2026-12-05, `LAICA_PERF_SUBJECTS=1`)
+
+| Budget (p95, ms) | subjects off | before (2 jobs) | now |
+|------------------|-------------|-----------------|-----|
+| P2 next item (fit) (≤ 100) | 78 | 127–273 | 136 |
+| P3 key → mark (≤ 50) | 40 | 43–91 | **40** ✓ |
+| P6 next at 100 % | 294 (fails without 007) | 462–608 | 457 |
+| 003-P9 split / merge / move (≤ 100) | 77 / 55 / 98 | 192–291 / 92–185 / 152–191 | **63 / 54 / 91** ✓ |
+| 003-P9 slide / remove (≤ 100) | 37 / 29 | 238–451 / 99–478 | 246 / 131 |
+| 004-P10 stack open / close / decide (≤ 100) | 101 / 72 / 79 | 158–536 / 110–374 / 135–488 | **76 / 49 / 69** ✓ |
+
+007-P13: 192 ms per photo in the one analysis process (GPU) → 1,000 photos ≈ 3.2 min (SC-004 met).
+Still open while the analysis runs: P2 (136 ms), P9 slide / remove, P6 (already over budget
+without 007), `test_zoom_wheel_updates` (fails on main before 007).
