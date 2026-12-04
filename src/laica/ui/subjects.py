@@ -126,7 +126,7 @@ class SubjectsController:
             self._pending.update(keys)
             self._batches[keys[0]] = keys
             w.jobs.submit(("subjects", keys[0]), Priority.ANALYSIS,
-                          lambda batch=batch: (gen, w.decode_pool.run(subject_batch_task, batch, folder_path, gpu)))
+                          lambda batch=batch: (gen, w.analysis_pool.run(subject_batch_task, batch, folder_path, gpu)))
 
     def on_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
@@ -191,7 +191,7 @@ class SubjectsController:
         box, mask = info.box, info.mask
         self._focus_pending.add(key)
         w.jobs.submit(("subject_focus", key), Priority.BACKGROUND,  # before queued analysis jobs
-                      lambda: (gen, w.decode_pool.run(subject_focus_task, it, folder, box, mask)))
+                      lambda: (gen, w.analysis_pool.run(subject_focus_task, it, folder, box, mask)))
 
     def on_focus(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)

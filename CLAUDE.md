@@ -101,8 +101,12 @@ implemented.
   DNN, bundled in `src/laica/models/`, SHA-256 checked, 2 DNN threads), `core/subjects.py` (pure:
   object limits, main-subject choice from the saliency map, pack / unpack, presence tokens
   `obj:<name>`, grouping sign / similarity), `decode_pool.subject_batch_task` / `subject_focus_task`,
-  `ui/subjects.py` (`SubjectsController`: analysis after the quality pass, scheduler kind
-  `"subjects"` limited to 2; `subjects.enabled` off = everything as before). Catalog schema v5 adds
+  `ui/subjects.py` (`SubjectsController`: analysis after the quality pass;
+  `subjects.enabled` off = everything as before). Faces, quality, subjects and their focus checks
+  run in **one low-priority analysis process** (`decode_pool.analysis_pool`, scheduler lane
+  `"analysis"`, one job at a time); the subject models use the **GPU via ONNX Runtime**
+  (`imaging/accelerator.py`: Core ML / DirectML / CUDA, preference `ai.accelerator`, CPU fallback;
+  `LAICA_NO_GPU=1` disables it). Catalog schema v5 adds
   `item_subjects`, `subject_focus`. Rule 6b in `core/rejects.py` (no face seen → the main subject,
   confirmed by `quality.subject_focus`; a sharp subject vetoes "Blurred"); rule 4b in
   `core/grouping.py` (`suggest(..., subjects=)`, only for days whose photos all have results).

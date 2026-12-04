@@ -169,7 +169,7 @@ class RejectsController:
             self._pending.update(keys)
             self._batches[keys[0]] = keys
             w.jobs.submit(("quality", keys[0]), Priority.ANALYSIS,
-                          lambda batch=batch: (gen, w.decode_pool.run(quality_batch_task, batch, folder_path)))
+                          lambda batch=batch: (gen, w.analysis_pool.run(quality_batch_task, batch, folder_path)))
 
     def on_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
@@ -240,7 +240,7 @@ class RejectsController:
         folder, gen = w.session.folder_path, w._generation  # noqa: SLF001
         self._focus_pending.add(key)
         w.jobs.submit(("focus", key), Priority.BACKGROUND,  # before queued analysis jobs
-                      lambda: (gen, boxes, w.decode_pool.run(face_focus_task, it, folder, boxes)))
+                      lambda: (gen, boxes, w.analysis_pool.run(face_focus_task, it, folder, boxes)))
 
     def on_focus(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)

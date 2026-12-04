@@ -33,6 +33,7 @@ LICENCES: list[tuple[str, str]] = [
     ("YuNet face detector (model)", "MIT"),
     ("SFace face recognition (model)", "Apache-2.0"),
     # Feature 007 (specs/007-object-recognition/contracts/licenses.md)
+    ("ONNX Runtime (AI models on the GPU)", "MIT"),
     ("YOLOX-tiny object detector (model)", "Apache-2.0"),
     ("U²-Net-p main subject (model; ONNX export by rembg, MIT)", "Apache-2.0"),
 ]
@@ -45,6 +46,7 @@ _DISTRIBUTIONS = {
     "Send2Trash": "Send2Trash",
     "platformdirs": "platformdirs",
     "OpenCV": "opencv-python-headless",
+    "ONNX Runtime": "onnxruntime",
 }
 
 # Model files bundled with LAICA (component name in LICENCES → file in laica/models)

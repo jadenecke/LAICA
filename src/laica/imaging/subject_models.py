@@ -2,9 +2,10 @@
 
 YOLOX-tiny (Apache-2.0, Megvii) names everyday objects (80 kinds) with boxes; U²-Net-p
 (Apache-2.0, Qin et al.; ONNX export by rembg, MIT) gives a saliency map — what stands out,
-whatever it is. Both run through OpenCV DNN, on the GPU when allowed and available (OpenCL,
-``imaging.accelerator``; checked against the CPU once per process, CPU fallback on any error),
-otherwise on the CPU; one instance per process (created lazily in the decode-pool workers). Everything decided from their output lives in
+whatever it is. They run on the GPU through ONNX Runtime when allowed and available
+(``imaging.accelerator``: Core ML, DirectML or CUDA; checked against the CPU once per process,
+CPU fallback on any error), otherwise through OpenCV DNN on the CPU; one instance per process
+(created lazily in the analysis worker). Everything decided from their output lives in
 ``laica.core.subjects``. Nothing leaves the machine.
 """
 
@@ -36,8 +37,9 @@ MODEL_SHA256 = {
 DETECT_SIZE = 416
 DETECT_MIN_SCORE = 0.25  # raw candidates before NMS; core.subjects applies SHOW_CONFIDENCE
 NMS_IOU = 0.45
-SALIENCY_SIZE = 256
-DNN_THREADS = 2
+SALIENCY_SIZE = 256  # CPU (OpenCV accepts any size; 256 is faster than the trained 320)
+GPU_SALIENCY_SIZE = 320  # GPU (ONNX Runtime needs the model's own input size)
+DNN_THREADS = 1  # CPU threads per model call: the analysis must not compete with browsing
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
@@ -62,6 +64,9 @@ def _grid(size: int) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
 
 
 class _Models:
+    """The two models of one process: OpenCV DNN on the CPU, and — when wanted and available —
+    ONNX Runtime sessions on the GPU (``imaging.accelerator``)."""
+
     def __init__(self) -> None:
         import cv2
 
@@ -71,48 +76,108 @@ class _Models:
         self.detector = cv2.dnn.readNet(str(model_path(DETECTOR_FILE)))
         self.saliency = cv2.dnn.readNet(str(model_path(SALIENCY_FILE)))
         self.grid, self.strides = _grid(DETECT_SIZE)
-        self.lock = threading.Lock()  # one net call at a time per process (threads share the nets)
+        self.lock = threading.Lock()  # one model call at a time per process (threads share them)
+        self.gpu: tuple[Any, Any] | None = None  # (detector, saliency) sessions on the GPU
         self.on_gpu = False
-        self.gpu_checked = False  # the GPU was compared with the CPU once (or found unusable)
+        self.gpu_checked = False  # the GPU was tried once (and compared with the CPU)
+
+    # -- device --------------------------------------------------------------------------------
 
     def set_device(self, want_gpu: bool) -> None:
         """Use the GPU if wanted, available and giving the CPU's results; else the CPU."""
-        cv2 = self.cv2
         if want_gpu and not self.gpu_checked:
             self.gpu_checked = True
-            self.on_gpu = accelerator.available(cv2) and self._gpu_matches()
+            provider = accelerator.gpu_provider()
+            if provider is not None:
+                try:
+                    self.gpu = (accelerator.session(model_path(DETECTOR_FILE), provider),
+                                accelerator.session(model_path(SALIENCY_FILE), provider))
+                except Exception:  # noqa: BLE001 - no usable GPU
+                    self.gpu = None
+            self.on_gpu = self.gpu is not None and self._gpu_matches()
+            if not self.on_gpu:
+                self.gpu = None
         elif not want_gpu:
             self.on_gpu = False
-        for net in (self.detector, self.saliency):
-            (accelerator.use_gpu if self.on_gpu else accelerator.use_cpu)(net, cv2)
+        elif self.gpu is not None:
+            self.on_gpu = True
 
     def _gpu_matches(self) -> bool:
-        cv2 = self.cv2
-        x = np.random.default_rng(7).random((1, 3, DETECT_SIZE, DETECT_SIZE), dtype=np.float32) * 255
+        """The GPU finds what the CPU finds on a fixed test image (half precision allowed)."""
+        img = _check_image()
         try:
-            outs = []
-            for use in (accelerator.use_cpu, accelerator.use_gpu):
-                use(self.detector, cv2)
-                self.detector.setInput(x)
-                outs.append(np.asarray(self.detector.forward()).copy())
-        except Exception:  # noqa: BLE001 - no usable GPU
-            return False
-        scale = float(np.abs(outs[0]).max()) or 1.0
-        return bool(np.isfinite(outs[1]).all()) and float(np.abs(outs[0] - outs[1]).max()) <= 1e-3 * scale
-
-    def forward(self, net: Any, blob: Any) -> Any:
-        """Run ``net``; a failure on the GPU switches this process to the CPU and retries."""
-        try:
-            net.setInput(blob)
-            return net.forward()
-        except Exception:
-            if not self.on_gpu:
-                raise
             self.on_gpu = False
-            for n in (self.detector, self.saliency):
-                accelerator.use_cpu(n, self.cv2)
-            net.setInput(blob)
-            return net.forward()
+            cpu = (self.run_detector(_detector_blob(img, self.cv2)[0]), self.run_saliency(img))
+            self.on_gpu = True
+            gpu = (self.run_detector(_detector_blob(img, self.cv2)[0]), self.run_saliency(img))
+        except Exception:  # noqa: BLE001
+            self.on_gpu = False
+            return False
+        det_scale = float(np.abs(cpu[0]).max()) or 1.0
+        det_ok = bool(np.isfinite(gpu[0]).all()) and float(np.abs(cpu[0] - gpu[0]).max()) <= 0.1 * det_scale
+        sal_cpu = self.cv2.resize(cpu[1], (64, 64), interpolation=self.cv2.INTER_AREA)
+        sal_gpu = self.cv2.resize(gpu[1], (64, 64), interpolation=self.cv2.INTER_AREA)
+        sal_ok = bool(np.isfinite(sal_gpu).all()) and float(np.abs(sal_cpu - sal_gpu).mean()) <= 0.08
+        return det_ok and sal_ok
+
+    def _to_cpu(self) -> None:
+        self.on_gpu = False
+        self.gpu = None
+
+    # -- running -------------------------------------------------------------------------------
+
+    def run_detector(self, blob: NDArray[np.float32]) -> NDArray[np.float32]:
+        """Raw YOLOX output (3549 × 85) of a letterboxed 416² BGR blob."""
+        if self.on_gpu and self.gpu is not None:
+            try:
+                sess = self.gpu[0]
+                return np.asarray(sess.run(None, {sess.get_inputs()[0].name: blob})[0])[0]
+            except Exception:  # noqa: BLE001 - a GPU failure: this process stays on the CPU
+                self._to_cpu()
+        with _threads(self.cv2):
+            self.detector.setInput(blob)
+            return np.asarray(self.detector.forward())[0]
+
+    def run_saliency(self, rgb: NDArray[np.uint8]) -> NDArray[np.float32]:
+        """The raw saliency map: on the GPU at the model's own 320², on the CPU at SALIENCY_SIZE."""
+        if self.on_gpu and self.gpu is not None:
+            try:
+                sess = self.gpu[1]
+                out = sess.run(None, {sess.get_inputs()[0].name: _saliency_blob(rgb, GPU_SALIENCY_SIZE, self.cv2)})[0]
+                out = np.asarray(out)
+                return out.reshape(out.shape[-2], out.shape[-1]).astype(np.float32)
+            except Exception:  # noqa: BLE001
+                self._to_cpu()
+        with _threads(self.cv2):
+            self.saliency.setInput(_saliency_blob(rgb, SALIENCY_SIZE, self.cv2))
+            out = np.asarray(self.saliency.forward())
+        return out.reshape(out.shape[-2], out.shape[-1]).astype(np.float32)
+
+
+def _check_image() -> NDArray[np.uint8]:
+    """A fixed test image: a textured disc on a smooth background."""
+    yy, xx = np.mgrid[0:400, 0:600]
+    rng = np.random.default_rng(3)
+    base = np.dstack([90 + 0.1 * xx, 120 + 0.05 * yy, np.full_like(xx, 140, dtype=np.float64)])
+    disc = (xx - 300) ** 2 + (yy - 200) ** 2 <= 110 ** 2
+    base[disc] = rng.uniform(20, 235, (int(disc.sum()), 3))
+    return np.clip(base, 0, 255).astype(np.uint8)
+
+
+def _detector_blob(rgb: NDArray[np.uint8], cv2: Any) -> tuple[NDArray[np.float32], float]:
+    """Letterboxed BGR 0–255 NCHW blob at DETECT_SIZE and the scale used."""
+    h, w = rgb.shape[:2]
+    r = min(DETECT_SIZE / h, DETECT_SIZE / w)
+    nw, nh = max(1, int(round(w * r))), max(1, int(round(h * r)))
+    pad = np.full((DETECT_SIZE, DETECT_SIZE, 3), 114, dtype=np.uint8)
+    pad[:nh, :nw] = cv2.resize(np.ascontiguousarray(rgb[:, :, ::-1]), (nw, nh), interpolation=cv2.INTER_LINEAR)
+    return np.asarray(cv2.dnn.blobFromImage(pad), dtype=np.float32), r
+
+
+def _saliency_blob(rgb: NDArray[np.uint8], size: int, cv2: Any) -> NDArray[np.float32]:
+    x = cv2.resize(rgb, (size, size), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+    x = (x - _MEAN) / _STD
+    return np.ascontiguousarray(x.transpose(2, 0, 1)[None]).astype(np.float32)
 
 
 _models: _Models | None = None
@@ -150,13 +215,9 @@ def detect(rgb: NDArray[np.uint8]) -> list[tuple[int, S.Box, float]]:
     m = _get()
     cv2 = m.cv2
     h, w = rgb.shape[:2]
-    r = min(DETECT_SIZE / h, DETECT_SIZE / w)
-    nw, nh = max(1, int(round(w * r))), max(1, int(round(h * r)))
-    pad = np.full((DETECT_SIZE, DETECT_SIZE, 3), 114, dtype=np.uint8)
-    pad[:nh, :nw] = cv2.resize(np.ascontiguousarray(rgb[:, :, ::-1]), (nw, nh), interpolation=cv2.INTER_LINEAR)
-    blob = cv2.dnn.blobFromImage(pad)  # BGR, 0–255, NCHW
-    with m.lock, _threads(cv2):
-        out = np.asarray(m.forward(m.detector, blob))[0]
+    blob, r = _detector_blob(rgb, cv2)
+    with m.lock:
+        out = m.run_detector(blob)
     xy = (out[:, :2] + m.grid) * m.strides
     wh = np.exp(np.clip(out[:, 2:4], -10, 10)) * m.strides
     scores = out[:, 4:5] * out[:, 5:]
@@ -174,15 +235,10 @@ def detect(rgb: NDArray[np.uint8]) -> list[tuple[int, S.Box, float]]:
 
 
 def saliency(rgb: NDArray[np.uint8]) -> NDArray[np.float32]:
-    """The saliency map (``SALIENCY_SIZE``², 0–1) of an RGB array: what stands out."""
+    """The saliency map (0–1; ``SALIENCY_SIZE``² on the CPU, 320² on the GPU): what stands out."""
     m = _get()
-    cv2 = m.cv2
-    x = cv2.resize(rgb, (SALIENCY_SIZE, SALIENCY_SIZE), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
-    x = (x - _MEAN) / _STD
-    blob = np.ascontiguousarray(x.transpose(2, 0, 1)[None])
-    with m.lock, _threads(cv2):
-        out = np.asarray(m.forward(m.saliency, blob))
-    sal = out.reshape(out.shape[-2], out.shape[-1]).astype(np.float32)
+    with m.lock:
+        sal = m.run_saliency(rgb)
     lo, hi = float(sal.min()), float(sal.max())
     return (sal - lo) / (hi - lo) if hi - lo > 1e-6 else np.zeros_like(sal)
 

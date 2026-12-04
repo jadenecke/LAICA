@@ -114,7 +114,7 @@ class PeopleController:
             self._pending.update(keys)
             self._batches[keys[0]] = keys
             self.w.jobs.submit(("face", keys[0]), Priority.ANALYSIS,
-                               lambda batch=batch: (gen, self.w.decode_pool.run(face_batch_task, batch,
+                               lambda batch=batch: (gen, self.w.analysis_pool.run(face_batch_task, batch,
                                                                                  folder_path)))
 
     def _ask_then_start(self) -> None:

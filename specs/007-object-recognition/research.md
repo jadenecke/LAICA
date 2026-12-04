@@ -96,6 +96,22 @@ background may lose salience.
 - One job: about 6 min for 1,000 photos, over budget.
 - A thread pool in the GUI process: this breaks perf P4 (GIL).
 
+### R3 update (2026-12-05): browsing first, GPU
+
+Measured with the analysis running, browsing missed its budgets (validation.md). Changes:
+
+- **One analysis process** (`decode_pool.analysis_pool`) for faces, quality, subjects and their
+  focus checks, below normal OS priority (nice 15 / BELOW_NORMAL) with one thread per library;
+  the scheduler's shared `"analysis"` lane runs one job at a time, focus checks first. The shared
+  decode pool is left to previews, thumbnails, descriptors and panorama shifts.
+- **GPU through ONNX Runtime** (`imaging/accelerator.py`, preference `ai.accelerator`):
+  Core ML on macOS (dependency `onnxruntime`), DirectML / CUDA via optional extras. On an M2 the
+  CPU time per photo drops from ~420 ms to ~95 ms (detector 91 → 8 ms, U²-Net-p 326 → 85 ms);
+  results checked against the CPU once per process, CPU fallback on any error. U²-Net-p runs at
+  its trained 320² on the GPU (ONNX Runtime needs it), at 256² on the CPU.
+- OpenCV's OpenCL target was tried first: on Apple silicon it runs these layers on the CPU
+  (CPU time = wall time), so it was dropped.
+
 ## R4 — Choosing the main subject
 
 **Decision** (pure, `core/subjects.py`; full limits in

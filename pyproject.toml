@@ -18,6 +18,7 @@ dependencies = [
     "platformdirs>=4",
     "numpy>=2",
     "opencv-python-headless>=4.10",  # feature 005: face models (Apache-2.0; bundles FFmpeg LGPL-2.1)
+    "onnxruntime>=1.20; sys_platform == 'darwin'",  # AI models on the GPU / Neural Engine via Core ML (MIT)
 ]
 
 [project.optional-dependencies]
@@ -28,6 +29,11 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
 ]
+
+# AI models on the GPU on Windows (DirectML) / Linux (NVIDIA CUDA); LAICA detects them when installed.
+# Not installed by default: the DirectML redistributable's licence is still to be checked.
+gpu-windows = ["onnxruntime-directml>=1.20"]
+gpu-cuda = ["onnxruntime-gpu>=1.20"]
 
 [project.gui-scripts]
 laica = "laica.app:main"

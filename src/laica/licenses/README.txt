@@ -22,6 +22,10 @@ YuNet face detector model         MIT, (c) 2020 Shiqi Yu           YuNet-MIT.txt
   (models/face_detection_yunet_2023mar.onnx, OpenCV model zoo)
 SFace face recognition model      Apache-2.0                       Apache-2.0.txt
   (models/face_recognition_sface_2021dec_int8.onnx, OpenCV model zoo, arXiv 2205.12010)
+ONNX Runtime (macOS; AI models    MIT, (c) Microsoft Corporation     ONNXRuntime-MIT.txt,
+  on the GPU / Neural Engine via                                     ONNXRuntime-third-party.txt
+  Core ML; optional on Windows /
+  Linux for DirectML / CUDA)
 YOLOX-tiny object detector model  Apache-2.0, (c) 2021-2022          Apache-2.0.txt
   (models/object_detection_yolox_tiny.onnx,  Megvii Inc.
   github.com/Megvii-BaseDetection/YOLOX, release 0.1.1rc0, arXiv 2107.08430)

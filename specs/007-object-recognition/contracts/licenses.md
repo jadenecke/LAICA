@@ -27,11 +27,20 @@ The model licences grant use and redistribution of the weights; the training dat
 - Ultralytics YOLOv5 / v8 / v11 (AGPL-3.0);
 - YOLOv6, YOLOv7, YOLOv9 (GPL-3.0).
 
+## Library: ONNX Runtime (GPU for the subject models, added 2026-12-05)
+
+| Component | Version (dev env) | Licence | Notes |
+|-----------|------------------|---------|-------|
+| **onnxruntime** (macOS dependency) | 1.32.0 | **MIT**, © Microsoft Corporation | Includes the Core ML execution provider (GPU / Neural Engine). Bundled third-party parts listed in its ThirdPartyNotices.txt (shipped as `ONNXRuntime-third-party.txt`); no GPL parts |
+| onnxruntime-directml (optional extra `gpu-windows`) | — | MIT (ONNX Runtime) | **DirectML redistributable's own licence still to be checked** before it becomes a default dependency on Windows |
+| onnxruntime-gpu (optional extra `gpu-cuda`) | — | MIT (ONNX Runtime) | Needs the user's own CUDA installation (NVIDIA licence) |
+
 ## Licence texts shipped (`src/laica/licenses/`)
 
 - `Apache-2.0.txt` (exists) covers YOLOX and U²-Net. `README.txt` gets one row per model, with
   copyright lines.
 - `rembg-MIT.txt` is **new**: the MIT notice of the ONNX export.
+- `ONNXRuntime-MIT.txt` and `ONNXRuntime-third-party.txt` are **new**: ONNX Runtime and its bundled parts.
 
 `tests/unit/test_licenses.py` checks:
 - every file in `src/laica/models/` has a README row;

@@ -484,8 +484,8 @@ def test_006_p12_quality(tmp_path: Path) -> None:
 
 
 def test_007_p13_subjects(tmp_path: Path) -> None:
-    """007-P13: subjects and objects of 1,000 photos ≤ 5 min with two analysis jobs (SC-004),
-    extrapolated from 12 camera-sized photos in one process; subject focus of one photo ≤ 1 s;
+    """007-P13: subjects and objects of 1,000 photos ≤ 5 min in the one analysis process (SC-004;
+    GPU when available), extrapolated from 12 camera-sized photos; subject focus of one photo ≤ 1 s;
     grouping signs and filtering of 1,000 photos ≤ 50 ms."""
     from datetime import datetime
 
@@ -516,8 +516,8 @@ def test_007_p13_subjects(tmp_path: Path) -> None:
     _ = [S.subject_similarity(a, b) for a, b in zip(signs, signs[1:], strict=False)]
     _ = [flt.matches(set(i.tokens())) for i in many]
     derive = time.perf_counter() - t0
-    total = per_photo * 1000 / 2  # two jobs (research R3)
-    RESULTS["007-P13 subjects per photo (1 job)"] = f"{per_photo * 1000:.0f} ms → 1,000 photos ≈ {total:.0f} s (2 jobs)"
+    total = per_photo * 1000  # one analysis process (research R3, 2026-12-05)
+    RESULTS["007-P13 subjects per photo"] = f"{per_photo * 1000:.0f} ms → 1,000 photos ≈ {total:.0f} s"
     RESULTS["007-P13 subject focus"] = f"{focus * 1000:.0f} ms"
     RESULTS["007-P13 signs + filter, 1,000"] = f"{derive * 1000:.1f} ms"
     assert total <= 300

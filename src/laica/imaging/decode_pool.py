@@ -327,6 +327,20 @@ def _init_worker() -> None:
             os.nice(5)
 
 
+def _init_analysis_worker() -> None:
+    """The analysis process (faces, quality, subjects): lowest normal priority and one thread per
+    library, so previews, thumbnails and the window always win (feature 007 perf)."""
+    for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ.setdefault(var, "1")
+    from laica.imaging.accelerator import lower_priority
+
+    lower_priority()
+    with contextlib.suppress(Exception):
+        import cv2
+
+        cv2.setNumThreads(1)
+
+
 def _noop() -> None:
     return None
 
@@ -344,8 +358,9 @@ def default_processes() -> int:
 class DecodePool:
     """A lazily started spawn-based process pool with an in-thread fallback."""
 
-    def __init__(self, processes: int | None = None) -> None:
+    def __init__(self, processes: int | None = None, initializer: Callable[[], None] | None = None) -> None:
         self.processes = processes or int(os.environ.get("LAICA_DECODE_PROCESSES", "0")) or default_processes()
+        self.initializer = initializer or _init_worker
         self._lock = threading.Lock()
         self._executor: ProcessPoolExecutor | None = None
         self._disabled = os.environ.get("LAICA_NO_PROCESS_POOL") == "1"
@@ -363,7 +378,7 @@ class DecodePool:
                     self._executor = ProcessPoolExecutor(
                         max_workers=self.processes,
                         mp_context=mp.get_context("spawn"),
-                        initializer=_init_worker,
+                        initializer=self.initializer,
                     )
                 except (OSError, ValueError, NotImplementedError) as exc:
                     log.warning("Decode process pool unavailable, decoding in threads: %s", exc)
@@ -419,3 +434,17 @@ def shared_pool() -> DecodePool:
             _shared = DecodePool()
             atexit.register(_shared.shutdown)
         return _shared
+
+
+_analysis: DecodePool | None = None
+
+
+def analysis_pool() -> DecodePool:
+    """One low-priority process for the analyses (faces, quality, subjects and their focus checks);
+    the shared pool stays free for previews and thumbnails. Shut down at interpreter exit."""
+    global _analysis
+    with _shared_lock:
+        if _analysis is None:
+            _analysis = DecodePool(processes=1, initializer=_init_analysis_worker)
+            atexit.register(_analysis.shutdown)
+        return _analysis

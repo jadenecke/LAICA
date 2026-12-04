@@ -74,6 +74,7 @@ from laica.core.stacks import Frame, pano_pairs_needed, recognise
 from laica.core.subjects import TOKEN, SubjectSign, subject_sign
 from laica.imaging.decode_pool import (
     ThumbnailResult,
+    analysis_pool,
     descriptor_batch_task,
     descriptor_signature,
     exposure_task,
@@ -216,6 +217,8 @@ class MainWindow(QMainWindow):
         # scheduler's threads only wait for them, so the GUI thread keeps the interpreter.
         self.decode_pool = shared_pool()
         self.decode_pool.warm()
+        # Faces, quality and subjects: one low-priority process of their own (feature 007 perf)
+        self.analysis_pool = analysis_pool()
         self._result_handlers: dict[str, Callable[[Hashable, Any], None]] = {
             "preview": self._on_preview_result,
             "meta": self._on_metadata_result,
