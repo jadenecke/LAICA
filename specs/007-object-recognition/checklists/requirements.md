@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,7 +31,7 @@
 
 ## Notes
 
-- One [NEEDS CLARIFICATION] (User Story 2: how strongly a change of subject splits a series);
-  asked to the user.
+- The one [NEEDS CLARIFICATION] (User Story 2: how strongly a change of subject splits a series)
+  was answered 2026-12-04 (option C: weighs in with time and look) and folded into US2 and FR-007.
 - Assumptions mention "small models on the CPU" and licences only as scope / constitution
   boundaries (open-source publishing), not as a design.

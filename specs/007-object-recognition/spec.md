@@ -14,6 +14,14 @@ image-to-text embedding model (lets see if necessary). The object recognition sh
 two purposes, first for filtering whether a given subject is in/out of focus and second, for the
 grouping of the images into the groups."
 
+## Clarifications
+
+### Session 2026-12-04
+
+- Q: How strongly should a change of subject split a series? → A: It weighs in with time and look;
+  within a few seconds a subject change splits only if the photos also look somewhat different, with
+  larger gaps it splits on its own.
+
 ## Overview
 
 LAICA learns to see what a photo is about. For every photo it finds, on the user's own computer:
@@ -93,9 +101,9 @@ suggestions with and without subjects; groups the user edited are never changed.
 **Acceptance Scenarios**:
 
 1. **Given** neighbouring photos whose main subjects clearly differ (e.g. person vs. building
-   detail), **When** groups are suggested, **Then** a new group starts between them
-   [NEEDS CLARIFICATION: should a change of subject start a new group even when the photos were
-   taken only a few seconds apart, or only when time or look also suggest a break?].
+   detail), **When** groups are suggested, **Then** a new group starts between them if they were
+   taken more than a few seconds apart, or, within a few seconds, if the photos also look somewhat
+   different; a burst where the subject briefly leaves the frame stays together.
 2. **Given** photos of the same subject that look less alike (different angles, poses), **When**
    groups are suggested, **Then** they are more likely to stay in one group than without subjects.
 3. **Given** groups the user created, renamed, merged or split, **When** subjects become known,
@@ -200,7 +208,9 @@ persons) and the gallery shows only those photos; with a second object ("dog" to
 
 - **FR-007**: Group suggestions MUST take the main subject and the named objects into account: a
   clear change of subject between neighbouring photos favours a new group, the same subject favours
-  staying together.
+  staying together. A subject change weighs in together with time and look: within a few
+  seconds it splits a series only when the photos also look somewhat different; with a larger time
+  gap it can split a series on its own.
 - **FR-008**: Groups the user edited MUST NOT be changed; only suggested groups are refined, and
   refinement MUST keep the user's current photo and selection in place.
 - **FR-009**: With subjects, grouping quality on labelled test shoots MUST NOT get worse than
