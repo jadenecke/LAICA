@@ -11,8 +11,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 `specs/003-photo-groups/`) and 004 (image types and stacks: HDR, composites, brackets, panoramas;
 `specs/004-image-type-recognition/`), 005 (face recognition and person search;
 `specs/005-face-recognition/`), 006 (suggested rejects and the sharpness mask;
-`specs/006-reject-suggestions/`) and 007 (subjects and objects; `specs/007-object-recognition/`) are
-implemented.
+`specs/006-reject-suggestions/`), 007 (subjects and objects; `specs/007-object-recognition/`) and
+008 (cleanup and polish; `specs/008-cleanup-polish/`) are implemented.
 
 ## Environment and commands
 
@@ -20,7 +20,8 @@ implemented.
   `.venv/bin/pip`, `.venv/bin/pytest`, `.venv/bin/ruff`, `.venv/bin/mypy`.
 - Install: `.venv/bin/pip install -e ".[dev]"`
 - Run: `.venv/bin/python -m laica [folder]`
-- Checks: `ruff check .`, `mypy src/laica/core`, `pytest` (runs with sockets disabled).
+- Checks: `ruff check .`, `mypy` (strict, the whole `laica` package), `pytest` (runs with sockets
+  disabled).
 - Performance budgets: `pytest tests/perf -m perf` (slow, opt-in).
 - `.idea/` holds PyCharm settings. Don't edit it by hand.
 
@@ -36,14 +37,38 @@ implemented.
 - `platform/`: per-user paths and the trash backend.
 - `ui/`: main window, gallery model/delegate/view, loupe (large view), finalize dialog, restore
   banner, settings, and the context-routed shortcut registry (`shortcuts.py`).
+- **The main window is split into mixins** (feature 008). `ui/main_window.py` (`MainWindow`) keeps
+  `__init__`, layout, actions, contexts, settings and events. Each area is a mixin in `ui/window/`:
+  - `folder.py`: opening, metadata pass, restore, recent folders, rescans, previews;
+  - `groups.py`: groups, correcting, group gallery, right-click menu, comparison, export, sorting;
+  - `stacks.py`;
+  - `viewer.py`: large view, zoom, full RAW, sharpness mask;
+  - `decisions.py`: decisions, filters, finalize;
+  - `sidebar.py`;
+  - `people.py`;
+  - `analysis.py`: suggestions, subjects, background work.
+
+  Shared constants are in `ui/window/common.py`. Methods keep their names (`window.open_loupe()`
+  etc.). The mixins inherit `ui/window/base.py` (`WindowBase`), a typing-only base **generated**
+  by `python -m tests.tools.window_base`. Re-run it after adding window attributes or methods;
+  `tests/unit/test_window_base.py` fails when it is stale.
+- Background jobs return `(generation, result)` via `prefetch.tagged(gen, fn, *args)`. Do not use
+  default-argument lambdas: mypy cannot type them.
 - `core/zoom.py`: the large view's zoom is a float (`ViewerState.scale`, `None` = fit, max 200 %);
   keys step through `ZOOM_STOPS`. `core/navigation.py` (next unmarked), `core/recent.py`.
 - `platform/reveal.py`: show a file in Finder / Explorer / the freedesktop file manager.
-- `ui/status_items.py`: folder-wide information in the status bar's right side — folder, culling
-  progress (symbols + numbers), background work (`TaskTracker` polls the pending counts; hidden when
-  done) — each with a detail box (click or Mod+Shift+L / I / J).
-- `ui/sidebar.py`: the information sidebar (filter chips, group, people, type,
-  photo info, histogram (`ui/histogram.py`, from the image in memory), view, thumbnail size). Each section is a `_SectionArea` with a draggable `_Grip`
+- `ui/status_items.py`: folder-wide information in the status bar's right side. Each item has a
+  detail box (click or key):
+  - view and thumbnail size (with the size slider; `Mod+Shift+V`);
+  - filters (with the filter chips; `Mod+Shift+K`);
+  - background work (`TaskTracker`: running, waiting and done steps; `Mod+Shift+J`);
+  - folder (`Mod+Shift+L`);
+  - culling progress, as symbols and numbers (`Mod+Shift+I`).
+
+  The view and filter boxes are built once; the others when opened.
+- `ui/sidebar.py`: the information sidebar, **photo-only**: group, people, type with subjects,
+  histogram (`ui/histogram.py`, from the image in memory, sampled before converting), photo info.
+  Each section is a `_SectionArea` with a draggable `_Grip`
   below it (dragged heights in the preference `view.sidebar_layout`, JSON; double-click = natural). Group names are edited in the gallery (`ui/group_name_edit.py`, opened by
   `GalleryList.start_rename` over the band title or header). The status bar carries short `notify()` messages on the left and `StatusPanel` on the right.
 - Feature 003: `core/similarity.py` (CPU descriptors: pHash, Lab grid, HSV histogram),
@@ -136,6 +161,9 @@ implemented.
 - Garbage collection runs on the GUI thread only (`ui/gc_guard.py`, installed in `create_app`);
   collecting on worker threads crashed PySide now and then.
 - User feedback goes through `MainWindow.notify()` (status bar, or a toast while it is hidden).
+- Finalize with nothing rejected offers **Finish culling** (`FinalizeDialog.finished_without_removal`).
+  It touches no file and never calls `apply_finalize_result`; the window then offers the export.
+- The active context counts only modal dialogs owned by this window (`MainWindow._owns`).
 - Similarity descriptors are computed only after `metadata_settled`, in `decode_pool`
   (`descriptor_batch_task`, `Priority.ANALYSIS`), and cached in the catalog by file signature.
 - Exposure data for the sidebar is read on demand (`decode_pool.exposure_task`), never during

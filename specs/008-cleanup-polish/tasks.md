@@ -143,9 +143,9 @@ then moved.
   `MainWindow` in src/laica/ui/main_window.py inherits them; no method is renamed.
 - [X] T022 [US3] Check SC-004 (`wc -l src/laica/ui/main_window.py src/laica/ui/window/*.py`, each ≤ ~1,500 lines), and that the full suite and the shortcut contract pass without changed expectations (SC-006).
 - [X] T023 [US3] Switch the type checks to the whole program (`packages = ["laica"]` in pyproject.toml). Fix all findings across src/laica (research R2). A `# type: ignore[code]` is allowed only with a reason, for PySide stub gaps.
-- [ ] T024 [P] [US3] Remove dead code: unused functions, attributes and imports across src/laica, found with ruff, mypy and a reference search. Mark `EXAMPLES_STORE_ALL` in src/laica/core/faces.py as temporary until finalization (FR-010).
-- [ ] T025 [US3] Delete local branches merged into `main` (`git branch --merged main`, except `main` and `008-cleanup-polish`). Push nothing.
-- [ ] T026 [US3] Rewrite CLAUDE.md's Architecture section for the new `ui/window/` structure, the status bar items, finishing culling and whole-program type checks. Keep "Rules that are easy to break" accurate.
+- [X] T024 [P] [US3] Remove dead code: unused functions, attributes and imports across src/laica, found with ruff, mypy and a reference search. Mark `EXAMPLES_STORE_ALL` in src/laica/core/faces.py as temporary until finalization (FR-010).
+- [X] T025 [US3] Delete local branches merged into `main` (`git branch --merged main`, except `main` and `008-cleanup-polish`). Push nothing.
+- [X] T026 [US3] Rewrite CLAUDE.md's Architecture section for the new `ui/window/` structure, the status bar items, finishing culling and whole-program type checks. Keep "Rules that are easy to break" accurate.
 
 **Checkpoint**: maintainability goals met; behaviour unchanged.
 
