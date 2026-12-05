@@ -26,3 +26,12 @@
   analysis off — all pass; P6 (next at 100 %) p95 80 / 58 / 71 ms (before: 294–563 ms).
   Causes fixed: the grouping analysis now waits for the large view's photos (≤ 3 s), and the
   sidebar histogram samples a 24 MP preview before converting it (40 → 15 ms on the GUI thread).
+
+## Window split (T020–T022)
+
+- `ui/main_window.py` 4,538 → 1,154 lines; `ui/window/`: groups 1,044, folder 617, people 479,
+  viewer 433, decisions 350, analysis 283, stacks 255, sidebar 232, common 79 (SC-004 met).
+- Mixin methods carry `self: MainWindow` annotations instead of a `WindowBase` attribute list
+  (research R1 simplified): the type checker sees the window's attributes directly.
+- `tests/ui` 555 passed, unit + integration 578 passed. One test changed only where it patches
+  `suggest` (now called from `ui/window/groups.py`); no expectation changed (SC-006).

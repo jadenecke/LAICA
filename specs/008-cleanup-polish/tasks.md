@@ -130,8 +130,8 @@ then moved.
 
 **Independent Test**: SC-003, SC-004, SC-006: the full suite passes unchanged after every step.
 
-- [ ] T020 [US3] Create src/laica/ui/window/__init__.py and src/laica/ui/window/base.py with `WindowBase` declaring the shared attributes for the type checker (research R1).
-- [ ] T021 [US3] Move the sections into mixins in this order, running `pytest tests/ui` after each and committing each:
+- [X] T020 [US3] Create src/laica/ui/window/__init__.py and src/laica/ui/window/base.py with `WindowBase` declaring the shared attributes for the type checker (research R1).
+- [X] T021 [US3] Move the sections into mixins in this order, running `pytest tests/ui` after each and committing each:
   1. src/laica/ui/window/people.py (people);
   2. src/laica/ui/window/analysis.py (suggestions, subjects, background work, job results, sharpness mask);
   3. src/laica/ui/window/stacks.py;
@@ -141,7 +141,7 @@ then moved.
   7. src/laica/ui/window/folder.py (opening, metadata pass, rescans, restore, recent folders, starting over);
   8. src/laica/ui/window/sidebar.py (sidebar updates).
   `MainWindow` in src/laica/ui/main_window.py inherits them; no method is renamed.
-- [ ] T022 [US3] Check SC-004 (`wc -l src/laica/ui/main_window.py src/laica/ui/window/*.py`, each ≤ ~1,500 lines), and that the full suite and the shortcut contract pass without changed expectations (SC-006).
+- [X] T022 [US3] Check SC-004 (`wc -l src/laica/ui/main_window.py src/laica/ui/window/*.py`, each ≤ ~1,500 lines), and that the full suite and the shortcut contract pass without changed expectations (SC-006).
 - [ ] T023 [US3] Switch the type checks to the whole program (`packages = ["laica"]` in pyproject.toml). Fix all findings across src/laica (research R2). A `# type: ignore[code]` is allowed only with a reason, for PySide stub gaps.
 - [ ] T024 [P] [US3] Remove dead code: unused functions, attributes and imports across src/laica, found with ruff, mypy and a reference search. Mark `EXAMPLES_STORE_ALL` in src/laica/core/faces.py as temporary until finalization (FR-010).
 - [ ] T025 [US3] Delete local branches merged into `main` (`git branch --merged main`, except `main` and `008-cleanup-polish`). Push nothing.

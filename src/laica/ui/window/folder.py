@@ -1,0 +1,617 @@
+"""Opening a folder, the metadata pass, restore, recent folders, rescans, previews — part of the main window (split from main_window.py, feature 008)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Hashable
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import (
+    QImage,
+)
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QMessageBox,
+)
+
+from laica.core import recent
+from laica.core.faces import PersonFilter
+from laica.core.grouping import Grouping, suggest
+from laica.core.history import DecisionHistory
+from laica.core.models import (
+    Fingerprint,
+    FolderSession,
+    Item,
+    ItemMetadata,
+    Mark,
+    PreviewState,
+    RestoreDecision,
+    SessionMatch,
+    SortOrder,
+)
+from laica.core.recent import RecentFolder
+from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
+from laica.core.session_store import SessionStore
+from laica.imaging.decode_pool import (
+    ThumbnailResult,
+    metadata_batch_task,
+    thumbnail_task,
+)
+from laica.imaging.prefetch import Priority
+from laica.imaging.previews import PreviewImage, load_preview
+from laica.imaging.thumbnail_cache import THUMB_EDGE, cache_key
+from laica.ui.qt_util import packed_to_qimage, pil_to_qimage, run_in_thread
+from laica.ui.restore_banner import RestoreBanner
+from laica.ui.window.common import (
+    EMPTY_PAGE,
+    FIRST_PAINT_GRACE_MS,
+    GALLERY_PAGE,
+    META_BATCH,
+    valid_descriptors,
+)
+
+if TYPE_CHECKING:
+    from laica.ui.main_window import MainWindow
+
+
+class FolderMixin:
+    # -- opening a folder ----------------------------------------------------------------
+
+    def choose_folder(self: MainWindow) -> None:
+        start = str(self.session.folder_path.parent) if self.session else str(Path.home())
+        folder = QFileDialog.getExistingDirectory(self, "Open folder", start)
+        if folder:
+            self.open_folder(Path(folder))
+
+    def open_folder(self: MainWindow, folder: Path) -> None:
+        self.flush_metadata(background=False)
+        self._save_view_state()
+        self._generation += 1
+        gen = self._generation
+        self.jobs.clear()
+        self.watcher.stop()
+        self._pending_meta.clear()
+        self._meta_batches.clear()
+        self.tasks.reset()
+        self._reset_grouping_work()
+        self.notify(f"Opening {folder} …", 0)
+        store = self.store
+        extra: dict[str, Any] = {}
+
+        pending_saves = self._persist_queue.submit(lambda: None)  # queued after any group save
+
+        people = self.people
+        rejects = self.rejects
+        subjects = self.subjects
+
+        def work() -> FolderSession:
+            pending_saves.result()  # groups saved for the previous folder are in the catalog first
+            session = store.open(folder, scan_folder(folder))
+            # Stored groups and descriptors (feature 003, SC-003): shown with the gallery.
+            descs = valid_descriptors(session.items, store.load_descriptors(folder))
+            stored = store.load_groups(folder)
+            extra["descriptors"] = descs
+            extra["stored"] = Grouping(stored, session.items) if stored else None
+            extra["stacks"] = store.load_stacks(folder)
+            extra["dismissed"] = store.dismissed_sets(folder)
+            extra["pano_pairs"] = store.load_pano_pairs(folder)
+            extra["people"] = people.load(SessionStore.key(folder), session.items)
+            extra["rejects"] = rejects.load(folder)
+            extra["subjects"] = subjects.load(folder)
+            if stored:
+                extra["grouping"] = suggest(session.items, descs, keep=extra["stored"],
+                                            folder=SessionStore.key(folder), stacks=extra["stacks"])
+            return session
+
+        run_in_thread(self.bridge, work, lambda res: self._on_session_loaded(gen, folder, res, extra))
+
+    def _on_session_loaded(self: MainWindow, gen: int, folder: Path, result: object,
+                           extra: dict[str, Any] | None = None) -> None:
+        if gen != self._generation:
+            return
+        self.statusBar().clearMessage()
+        if isinstance(result, FolderUnavailableError):
+            self.session = None
+            self.model.set_items([])
+            self.set_empty_message(f"The folder is not available:\n{folder}\n\n{result}")
+            self.stack.setCurrentIndex(EMPTY_PAGE)
+            return
+        if isinstance(result, Exception):
+            self.set_empty_message(f"Could not open the folder:\n{result}")
+            self.stack.setCurrentIndex(EMPTY_PAGE)
+            return
+        assert isinstance(result, FolderSession)
+        session = result
+        self.session = session
+        self.history = DecisionHistory(self.store, session)
+        self.history.on_change = self._on_history_change
+        self.history.on_grouping_change = self._on_grouping_change
+        folder_path = session.folder_path
+        self.history.write_groups = lambda groups, removed: self._persist_queue.submit(
+            self.store.save_groups, folder_path, groups, removed)
+        history = self.history
+        self.history.on_stack_change = self._on_stack_change
+        self.history.write_people = self.people.write
+        self.history.on_people_change = self.people.changed
+        self.history.write_suggestions = lambda states: self._persist_queue.submit(
+            self.store.save_suggestion_states, folder_path, states)
+        self.history.on_suggestion_change = self._on_suggestion_change
+        self.history.write_stacks = lambda st, removed, dismiss, undismiss: self._persist_queue.submit(
+            history._store_stacks, st, removed, dismiss, undismiss)  # noqa: SLF001
+        self.gallery.list.folder_key = SessionStore.key(session.folder_path)
+        self._close_restore_banner()
+        self.setWindowTitle(f"{session.folder_path.name} — LAICA")
+        self._remember_recent(session.folder_path)
+        self.model.thumbs.clear()
+        self.exposure_cache.clear()
+        self.screen_cache.clear()
+        self.full_cache.clear()
+        self._cancel_develop()
+        self.loupe.clear()
+        self.compare.stop()
+        self.proxy.clear_filters()
+        self.update_filter_label()
+        extra = extra or {}
+        self.descriptors = dict(extra.get("descriptors", {}))
+        self.grouping = extra.get("grouping")
+        self.model.grouping = self.grouping
+        self.stacks = list(extra.get("stacks", []))
+        self.dismissed = set(extra.get("dismissed", set()))
+        signatures = {it.base_key: it.signature for it in session.items}
+        self.pano_pairs = {k: p for k, p in extra.get("pano_pairs", {}).items()
+                           if signatures.get(p.a) == p.signature_a and signatures.get(p.b) == p.signature_b}
+        self._pano_pending.clear()
+        self._pano_batches.clear()
+        self._pano_buffer.clear()
+        self.model.open_stacks.clear()
+        self.model.set_items(session.items, self._initial_order(session))
+        self.model.set_stacks(self.stacks)
+        self.proxy.person_filter = None
+        self._last_person_filter = None
+        self.people.folder_loaded(SessionStore.key(session.folder_path), extra.get("people"))
+        self.subjects.folder_loaded(SessionStore.key(session.folder_path), session.items, extra.get("subjects"))
+        self.rejects.folder_loaded(SessionStore.key(session.folder_path), session.items, extra.get("rejects"))
+        if self._pending_person_filter is not None:
+            self.proxy.person_filter = PersonFilter(frozenset({self._pending_person_filter}))
+            self._last_person_filter = self.proxy.person_filter
+            self._pending_person_filter = None
+        self.proxy.refilter()
+        if self.grouping is not None:
+            self._persist_grouping(extra.get("stored"), self.grouping)
+        self.watcher.watch(session.folder_path)
+        if not session.items:
+            self.set_empty_message(
+                f"No supported images in\n{session.folder_path}\n\n"
+                "LAICA shows JPEG and camera RAW files (CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF, DNG …)."
+            )
+            self.stack.setCurrentIndex(EMPTY_PAGE)
+        else:
+            self.stack.setCurrentIndex(GALLERY_PAGE)
+            row = self.proxy.row_of(session.last_selected_key) if session.last_selected_key else None
+            self.gallery.list.select_row(row if row is not None else 0)
+            self.gallery.list.setFocus()
+        self.update_counts()
+        # The gallery's first layout and paint is the heaviest GUI moment of a load. Metadata and
+        # off-screen thumbnails start right after it, so they don't compete with it (FR-030);
+        # visible thumbnails are requested by the paint itself.
+        self.metadata_settled = False
+        gen = self._generation
+        QTimer.singleShot(FIRST_PAINT_GRACE_MS, lambda: self._start_background_work(gen, session))
+        self.after_session_loaded()
+
+    def _start_background_work(self: MainWindow, gen: int, session: FolderSession) -> None:
+        if gen != self._generation or self.session is not session or self._shut_down:
+            return
+        self._start_metadata_pass(session.items)
+        self._queue_offscreen_thumbnails()
+
+    def after_session_loaded(self: MainWindow) -> None:
+        """Hook for later stories (e.g. moved-folder restore)."""
+
+    @staticmethod
+    def _initial_order(session: FolderSession) -> SortOrder:
+        if session.sort_order is SortOrder.CAPTURE_TIME and all(
+            it.capture_time is not None for it in session.items
+        ):
+            return SortOrder.CAPTURE_TIME
+        return SortOrder.FILE_NAME  # capture-time order is applied once metadata is read
+
+    # -- metadata pass -------------------------------------------------------------------
+
+    def _start_metadata_pass(self: MainWindow, items: list[Item]) -> None:
+        assert self.session is not None
+        self.metadata_settled = False
+        folder = self.session.folder_path
+        gen = self._generation
+        todo = [it for it in items if not it.missing and not self.metadata_complete(it)]
+        # Batches: one process round trip and one GUI delivery per META_BATCH items keeps the
+        # GUI process's own share of the work small (research R6, FR-030).
+        for start in range(0, len(todo), META_BATCH):
+            batch = todo[start:start + META_BATCH]
+            self._pending_meta.update(it.base_key for it in batch)
+            self._meta_batches[batch[0].base_key] = [it.base_key for it in batch]
+            self.jobs.submit(("meta", batch[0].base_key), Priority.METADATA,
+                             lambda batch=batch: (gen, self.compute_metadata(batch, folder)))
+        if not self._pending_meta:
+            self._on_metadata_pass_done()
+
+    def metadata_complete(self: MainWindow, it: Item) -> bool:
+        # Feature 004: catalogs written before the maker-note reader lack the item's ShotInfo.
+        return it.capture_time is not None and it.fingerprint is not None and it.shot is not None
+
+    def compute_metadata(self: MainWindow, items: list[Item], folder: Path) -> object:
+        """Runs on a worker thread: metadata plus the photo fingerprint (FR-017a), per item."""
+        return self.decode_pool.run(metadata_batch_task, items, folder)
+
+    def apply_metadata(self: MainWindow, it: Item, result: object) -> None:
+        assert self.session is not None
+        assert isinstance(result, tuple)
+        meta, fp = result
+        assert isinstance(meta, ItemMetadata) and isinstance(fp, Fingerprint)
+        it.capture_time = meta.capture_time
+        it.capture_time_is_fallback = meta.is_fallback
+        it.orientation = meta.orientation
+        it.full_width, it.full_height = meta.full_width, meta.full_height
+        it.fingerprint, it.fingerprint_is_fallback = fp.value, fp.is_fallback
+        it.shot = meta.shot
+        self._meta_buffer.append((it.base_key, meta, fp, it.largest_image_size))
+        if not self._meta_flush.isActive():
+            self._meta_flush.start()
+
+    def _on_metadata_result(self: MainWindow, key: Hashable, result: Any) -> None:
+        if isinstance(result, Exception) or self.session is None:
+            # The whole batch failed; its items keep their fallback order.
+            assert isinstance(key, tuple)
+            self._pending_meta.difference_update(self._meta_batches.pop(key[1], [key[1]]))
+            if not self._pending_meta and self.session is not None:
+                self._on_metadata_pass_done()
+            return
+        gen, payload = result
+        if gen != self._generation:
+            return
+        assert isinstance(key, tuple)
+        self._meta_batches.pop(key[1], None)
+        refreshed = []
+        for item_key, item_result in payload:
+            it = self.model.item(item_key)
+            if it is not None:
+                self.apply_metadata(it, item_result)
+                refreshed.append(item_key)
+            self._pending_meta.discard(item_key)
+        self.model.refresh(refreshed)
+        shown = self.shown_item()
+        if shown is not None and shown.base_key in refreshed:
+            self.update_photo_info()
+        if not self._pending_meta:
+            self._on_metadata_pass_done()
+
+    def flush_metadata(self: MainWindow, then: Callable[[], None] | None = None, background: bool = True) -> None:
+        """Write buffered metadata in one transaction, off the GUI thread by default."""
+        self._meta_flush.stop()
+        rows, self._meta_buffer = self._meta_buffer, []
+        if not rows or self.session is None:
+            if then is not None:
+                then()
+            return
+        folder, store = self.session.folder_path, self.store
+        if not background:
+            store.save_metadata_many(folder, rows)
+            if then is not None:
+                then()
+            return
+        gen = self._generation
+
+        def done(_result: object) -> None:
+            if then is not None and gen == self._generation and not self._shut_down:
+                then()
+
+        run_in_thread(self.bridge, lambda: store.save_metadata_many(folder, rows), done)
+
+    def _on_metadata_pass_done(self: MainWindow) -> None:
+        self.flush_metadata(then=self._after_metadata_flushed)
+
+    def _after_metadata_flushed(self: MainWindow) -> None:
+        if self.session is not None and self.session.sort_order is SortOrder.CAPTURE_TIME:
+            self._resort(SortOrder.CAPTURE_TIME)
+        self.after_metadata_pass()
+        self.gallery.set_box_ratio(self.thumbnail_box_ratio())
+        self.metadata_settled = True
+        self.recognise_stacks()
+        self.update_photo_info()
+        self.start_grouping()
+
+    def thumbnail_box_ratio(self: MainWindow) -> float:
+        """Height / width of the thumbnail box: the landscape shape if (almost) every photo is
+        landscape (no empty band above the photos), else square."""
+        aspects = []
+        for it in self.model.items:
+            if not it.full_width or not it.full_height:
+                continue
+            w, h = it.full_width, it.full_height
+            if it.orientation in (5, 6, 7, 8):
+                w, h = h, w
+            aspects.append(h / w)
+        if not aspects:
+            return 1.0
+        landscape = [a for a in aspects if a <= 0.85]
+        if len(landscape) < 0.9 * len(aspects):
+            return 1.0
+        return max(landscape)
+
+    # -- moved-folder restore (FR-017b/c) -------------------------------------------------
+
+    def _maybe_offer_restore(self: MainWindow) -> None:
+        session = self.session
+        if session is None or self.restore_banner is not None or self.store.read_only:
+            return
+        if session.restore_decision is not RestoreDecision.NONE:
+            return
+        if any(it.mark is not Mark.NONE or it.rating for it in session.items):
+            return  # the user already culled here; never offer to overwrite
+        gen = self._generation
+        items = list(session.items)
+        folder = session.folder_path
+        store = self.store
+        run_in_thread(self.bridge, lambda: store.find_session_match(folder, items),
+                      lambda res: self._on_session_match(gen, res))
+
+    def _on_session_match(self: MainWindow, gen: int, result: object) -> None:
+        if gen != self._generation or self.session is None or not isinstance(result, SessionMatch):
+            return
+        banner = RestoreBanner(result, len([i for i in self.session.items if not i.missing]))
+        banner.restore_requested.connect(self.restore_earlier)
+        banner.fresh_requested.connect(self.restore_decline)
+        banner.dismissed.connect(self.restore_dismiss)
+        self.banner_slot.addWidget(banner)
+        banner.show()  # the layout would only show it on a later pass; Mod+R must work at once
+        self.restore_banner = banner
+
+    def _banner_shown(self: MainWindow) -> bool:
+        return self.restore_banner is not None and self.restore_banner.isVisible()
+
+    def _close_restore_banner(self: MainWindow) -> None:
+        if self.restore_banner is not None:
+            self.restore_banner.hide()
+            self.restore_banner.deleteLater()
+            self.restore_banner = None
+            self.focus_main_view()
+
+    def restore_earlier(self: MainWindow) -> None:
+        if self.restore_banner is None or self.session is None or self.history is None:
+            return
+        match = self.restore_banner.match
+        change = self.store.apply_restore(self.session.folder_path, match)
+        self.session.restored_from = match.source_folder
+        self.history.record(change)
+        self._close_restore_banner()
+        self.notify(f"Restored marks and ratings for {len(change.item_keys)} photos "
+                    f"(undo with {self.registry.action('edit.undo').shortcut_label()})", 6000)
+
+    def restore_decline(self: MainWindow) -> None:
+        if self.restore_banner is None or self.session is None:
+            return
+        self.store.set_restore_decision(self.session.folder_path, RestoreDecision.DECLINED)
+        self.session.restore_decision = RestoreDecision.DECLINED
+        self._close_restore_banner()
+
+    def restore_dismiss(self: MainWindow) -> None:
+        self._close_restore_banner()
+
+    # -- recent folders (US5) ------------------------------------------------------------
+
+    def recent_folders(self: MainWindow) -> list[RecentFolder]:
+        return recent.parse(self.store.get_setting("recent.folders"))
+
+    def _save_recent(self: MainWindow, entries: list[RecentFolder]) -> None:
+        self.store.set_setting("recent.folders", recent.serialise(entries))
+
+    def _remember_recent(self: MainWindow, folder: Path) -> None:
+        if not self.store.read_only:
+            self._save_recent(recent.add(self.recent_folders(), str(folder), datetime.now(), SessionStore.key))
+
+    def _build_recent_menu(self: MainWindow) -> None:
+        """Built when shown, from the stored list only: no disk access (slow drives)."""
+        menu = self.recent_menu
+        menu.clear()
+        entries = self.recent_folders()
+        names = [Path(e.path).name or e.path for e in entries]
+        for entry, name in zip(entries, names, strict=True):
+            text = name if names.count(name) == 1 else f"{name} — {Path(entry.path).parent}"
+            act = menu.addAction(text)
+            act.setToolTip(entry.path)
+            act.setStatusTip(entry.path)
+            act.triggered.connect(lambda _=False, p=entry.path: self.open_recent(p))
+        if not entries:
+            menu.addAction("No recent folders").setEnabled(False)
+        menu.addSeparator()
+        clear = menu.addAction("Clear list")
+        clear.setEnabled(bool(entries))
+        clear.triggered.connect(lambda: self._save_recent([]))
+
+    def popup_recent(self: MainWindow) -> None:
+        self._build_recent_menu()
+        self.recent_menu.popup(self.mapToGlobal(self.rect().center()))
+
+    def open_recent(self: MainWindow, path: str) -> None:
+        """Open a recent folder; if it is gone, offer to remove it from the list (FR-024)."""
+        folder = Path(path)
+
+        def done(available: object) -> None:
+            if self._shut_down:
+                return
+            if available is True:
+                self.open_folder(folder)
+            elif self.ask_remove_recent(path):
+                self._save_recent(recent.remove(self.recent_folders(), path, SessionStore.key))
+
+        run_in_thread(self.bridge, folder.is_dir, done)
+
+    def ask_remove_recent(self: MainWindow, path: str) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Warning, "Folder not available",
+                          f"The folder is not available:\n{path}\n\nIt may have been moved, renamed or "
+                          "be on a drive that is not connected.", parent=self)
+        remove_btn = box.addButton("Remove from list", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Keep", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is remove_btn
+
+    def reopen_last_folder(self: MainWindow) -> None:
+        """At start (setting "Reopen last folder at start"): open the most recent folder."""
+        entries = self.recent_folders()
+        if not entries:
+            return
+        folder = Path(entries[0].path)
+
+        def done(available: object) -> None:
+            if self._shut_down or self.session is not None:
+                return
+            if available is True:
+                self.open_folder(folder)
+            else:
+                self.set_empty_message(f"{self.welcome_text()}\n\nLast folder not available:\n{folder}")
+
+        run_in_thread(self.bridge, folder.is_dir, done)
+
+    # -- rescans -------------------------------------------------------------------------
+
+    def _rescan(self: MainWindow) -> None:
+        if self.session is None:
+            return
+        folder = self.session.folder_path
+        gen = self._generation
+        store = self.store
+
+        def work() -> FolderSession:
+            return store.open(folder, scan_folder(folder), prune_missing=False)
+
+        run_in_thread(self.bridge, work, lambda res: self._on_rescanned(gen, res))
+
+    def _on_rescanned(self: MainWindow, gen: int, result: object) -> None:
+        if gen != self._generation or self.session is None:
+            return
+        if isinstance(result, Exception):
+            self.watcher.mark_unavailable()
+            return
+        assert isinstance(result, FolderSession)
+        old_items = self.model.items
+        diff = diff_scan([i for i in old_items if not i.missing], [i for i in result.items if not i.missing])
+        missing_now = {i.base_key for i in result.items if i.missing}
+        missing_before = {i.base_key for i in old_items if i.missing}
+        if not diff and missing_now == missing_before:
+            return
+        old_map = {it.base_key: it for it in old_items}
+        changed = {it.base_key for it in diff.changed}
+        merged: list[Item] = []
+        for it in result.items:
+            prev = old_map.get(it.base_key)
+            if prev is not None and it.base_key not in changed and not it.missing:
+                it.preview_state = prev.preview_state
+                if it.capture_time is None:
+                    it.capture_time = prev.capture_time
+            merged.append(it)
+        current = self.gallery.list.current_key()
+        selected = set(self.gallery.list.selected_keys())
+        self.session.items = merged
+        self.model.set_items(merged, self.session.sort_order)
+        for key in changed | missing_now:
+            self.model.invalidate_thumbnail(key)
+        self._restore_selection(current, selected)
+        self.stack.setCurrentIndex(GALLERY_PAGE if merged else EMPTY_PAGE)
+        self._start_metadata_pass([it for it in merged if it.base_key in changed or it.base_key not in old_map])
+        self.update_counts()
+        self.after_items_changed()
+
+    def after_items_changed(self: MainWindow) -> None:
+        """Hook for later stories."""
+
+    def _on_availability_changed(self: MainWindow, available: bool) -> None:
+        if available:
+            if self._unavailable_banner is not None:
+                self._unavailable_banner.close_banner()
+                self._unavailable_banner = None
+            return
+        if self._unavailable_banner is None and self.session is not None:
+            self._unavailable_banner = self.show_banner(
+                f"The folder {self.session.folder_path} is not available right now. Your decisions are "
+                "saved; LAICA reconnects automatically when the folder is back.",
+                on_close=lambda: setattr(self, "_unavailable_banner", None),
+            )
+
+    # -- thumbnails / previews -----------------------------------------------------------
+
+    def _request_thumbnail(self: MainWindow, key: str) -> None:
+        self.previews.request(key, THUMB_EDGE, Priority.VISIBLE)
+
+    def _queue_offscreen_thumbnails(self: MainWindow) -> None:
+        for it in self.model.items:
+            if it.base_key not in self.model.thumbs:
+                self.previews.request(it.base_key, THUMB_EDGE, Priority.OFFSCREEN)
+
+    def _on_visible_changed(self: MainWindow) -> None:
+        self.previews.set_visible(self.gallery.list.visible_keys(), THUMB_EDGE)
+
+    def _thumb_display(self: MainWindow, img: QImage) -> QImage:
+        """Display-size copy of a thumbnail, scaled on the worker thread."""
+        box = self.gallery.thumb_size
+        return img.scaled(box, box, Qt.AspectRatioMode.KeepAspectRatio,
+                          Qt.TransformationMode.SmoothTransformation)
+
+    def _load_preview_job(self: MainWindow, key: str, max_edge: int | None) -> tuple[Any, ...]:
+        """Runs on a worker thread."""
+        gen = self._generation
+        session = self.session
+        it = self.model.item(key)
+        if session is None or it is None:
+            return gen, PreviewState.ERROR, None, None
+        folder = session.folder_path
+        if max_edge == THUMB_EDGE and not it.missing:
+            src = it.preview_source
+            ck = cache_key(folder / src.name, src.size_bytes, src.mtime_ns)
+            cached = self.thumb_memory.get(ck)
+            if cached is not None:
+                return gen, PreviewState.READY, cached, None, self._thumb_display(cached)
+            tr: ThumbnailResult = self.decode_pool.run(
+                thumbnail_task, it, folder, self.thumb_cache_dir, ck, self.gallery.thumb_size,
+            )
+            if tr.thumb is None or tr.display is None:
+                return gen, tr.state, None, tr.failure, None
+            qimg = packed_to_qimage(tr.thumb)
+            self.thumb_memory.put(ck, qimg)
+            return gen, PreviewState.READY, qimg, None, packed_to_qimage(tr.display)
+        res = load_preview(it, folder, max_edge)
+        if isinstance(res, PreviewImage):
+            return gen, PreviewState.READY, pil_to_qimage(res.image), res
+        return gen, res.state, None, res
+
+    def _on_preview_result(self: MainWindow, key: Hashable, result: Any) -> None:
+        assert isinstance(key, tuple)
+        _, item_key, max_edge = key
+        if isinstance(result, Exception):
+            self.model.set_thumbnail(item_key, None, PreviewState.ERROR)
+            return
+        gen, state, qimg, info = result[:4]
+        if gen != self._generation:
+            return
+        if max_edge == THUMB_EDGE:
+            display = result[4] if len(result) > 4 else None
+            if qimg is not None and display is not None:
+                self.gallery.delegate.seed(item_key, qimg, display)
+            self.model.set_thumbnail(item_key, qimg, state)
+        self.on_preview_loaded(item_key, max_edge, state, qimg, info)
+        shown = self.shown_item()
+        if shown is not None and shown.base_key == item_key and not self.sidebar.isHidden():
+            self._update_histogram(item_key)  # a better image of the shown photo arrived
+
+    # -- job results ---------------------------------------------------------------------
+
+    def _on_job_result_thread(self: MainWindow, key: Hashable, result: Any) -> None:
+        self.bridge.post(self._dispatch_result, (key, result))
+
+    def _dispatch_result(self: MainWindow, payload: tuple[Hashable, Any]) -> None:
+        key, result = payload
+        kind = key[0] if isinstance(key, tuple) else key
+        handler = self._result_handlers.get(str(kind))
+        if handler is not None:
+            handler(key, result)

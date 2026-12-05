@@ -1,0 +1,283 @@
+"""Suggested rejects (006), subjects (007) and the background work in the status bar — part of the main window (split from main_window.py, feature 008)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+from laica.core.models import (
+    Item,
+    SuggestionChange,
+)
+from laica.core.rejects import FACE_SEEN, Level
+from laica.ui.gallery_model import (
+    SuggestionInfo,
+)
+from laica.ui.window.common import (
+    LOUPE_PAGE,
+)
+
+if TYPE_CHECKING:
+    from laica.ui.main_window import MainWindow
+
+
+class AnalysisMixin:
+    # -- suggested rejects (feature 006) ---------------------------------------------------------
+
+    def _suggestion_info(self: MainWindow, key: str) -> SuggestionInfo | None:
+        e = self.rejects.entries.get(key)
+        if e is not None:
+            return SuggestionInfo(tuple(h.label for h in e.hits), e.confirmed)
+        ref = self.rejects.dup_of.get(key)
+        if ref is not None:
+            it = self.model.item(ref)
+            return SuggestionInfo((), False, it.display_name if it is not None else ref)
+        return None
+
+    def _refresh_rejects(self: MainWindow) -> None:
+        """After the section or the tabs changed: counts, the large view, the key hints."""
+        self.update_counts()
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.loupe.update()
+        self.update_key_hints()
+
+    # -- background work in the status bar ------------------------------------------------------
+
+    def _update_tasks(self: MainWindow) -> None:
+        if self._shut_down:
+            return
+        running = self.tasks.update()
+        self.status.set_tasks(running, self.tasks.stages())
+
+    def _analysis_open(self: MainWindow) -> bool:
+        return self.session is not None and not self._shut_down
+
+    def _unanalysed(self: MainWindow, done: Callable[[Item], bool]) -> bool:
+        return any(not it.missing and not done(it) for it in self.model.items)
+
+    def _faces_waiting(self: MainWindow) -> bool:
+        pc = self.people
+        if not self._analysis_open() or not pc.active or pc.folder in pc._cleared:  # noqa: SLF001
+            return False
+        return self._unanalysed(lambda it: pc.analysed.get(it.base_key) == it.signature
+                                or it.base_key in pc._pending)  # noqa: SLF001
+
+    def _quality_waiting(self: MainWindow) -> bool:
+        rc = self.rejects
+        if not self._analysis_open() or rc.level is Level.OFF:
+            return False
+        return self._unanalysed(lambda it: it.base_key in rc.measures or it.base_key in rc.unreadable
+                                or it.base_key in rc._pending)  # noqa: SLF001
+
+    def _subjects_waiting(self: MainWindow) -> bool:
+        sc = self.subjects
+        if not self._analysis_open() or not sc.enabled:
+            return False
+        return self._unanalysed(lambda it: sc.analysed(it.base_key) or it.base_key in sc._pending)  # noqa: SLF001
+
+    def on_subjects_changed(self: MainWindow) -> None:
+        """New subjects / objects or subject focus (SubjectsController, debounced): re-derive the
+        suggestions, the groups (rule 4b), the sidebar and the frames."""
+        if self._shut_down:
+            return
+        timer = self.rejects._result_timer  # noqa: SLF001 - share the suggestions' debounce
+        if not timer.isActive():
+            timer.start()
+        if not self.subjects.busy:
+            self.request_regroup()  # rule 4b: once a day's subjects are complete
+        if self.proxy.person_filter is not None:
+            self._apply_filter(self.proxy.refilter)  # filters by object follow new results
+        self.update_sidebar_subjects()
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.loupe.update()
+
+    def update_sidebar_subjects(self: MainWindow) -> None:
+        """The sidebar's subjects line (Type section) for the shown photo (FR-011)."""
+        it = self.shown_item()
+        self.sidebar.set_subjects(self.subjects.describe(it.base_key) if it is not None else None)
+
+    def on_section_changed(self: MainWindow) -> None:
+        """The section's members changed (RejectsController.recompute)."""
+        if self.proxy.suggested_only:
+            self.proxy.refilter()
+        lst = self.gallery.list
+        if lst.group_flow or lst.group_rows:
+            lst.doItemsLayout()
+        lst.viewport().update()
+
+    def _on_suggestion_change(self: MainWindow, change: SuggestionChange, undo: bool) -> None:
+        """History callback for answers to suggestions (marks and states together)."""
+        self.rejects.applied(change, undo)
+        self.model.refresh(change.item_keys)
+        self.update_counts()
+        if self.proxy.active:
+            self.update_filter_label()
+        if self.gallery.list.group_rows:
+            self.gallery.list.viewport().update()
+        self.update_photo_info()
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            self.loupe.update()
+
+    def _section_rows(self: MainWindow) -> list[int]:
+        return [r for r in range(self.proxy.rowCount())
+                if (k := self.proxy.key_at(r)) is not None and k in self.rejects.entries]
+
+    def _go_to_row(self: MainWindow, row: int) -> None:
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            key = self.proxy.key_at(row)
+            if key:
+                self._loupe_row = row
+                self.show_in_loupe(key)
+        else:
+            self.gallery.list.select_row(row)
+
+    def _next_in_section(self: MainWindow, base_row: int | None) -> None:
+        """After a photo left the section: the photo now in its place, if it is in the section."""
+        rows = self._section_rows()
+        if not rows:
+            if self.stack.currentIndex() == LOUPE_PAGE and base_row is not None:
+                self._go_to_row(min(base_row, max(0, self.proxy.rowCount() - 1)))
+            return
+        target = next((r for r in rows if base_row is not None and r >= base_row), rows[-1])
+        self._go_to_row(target)
+
+    def jump_to_suggestions(self: MainWindow) -> None:
+        """Shift+R: the first photo of "Suggested to remove"."""
+        rows = self._section_rows()
+        if not rows:
+            self.notify("No suggestions to remove" + (" yet — still analysing" if self.rejects.busy else ""), 2500)
+            return
+        self._go_to_row(rows[0])
+        if self.stack.currentIndex() != LOUPE_PAGE:
+            self.gallery.list.scrollTo(self.proxy.index(rows[0], 0),
+                                       self.gallery.list.ScrollHint.PositionAtTop)
+
+    def step_suggestion(self: MainWindow, step: int) -> None:
+        """B / Shift+B: next / previous open suggestion (wraps)."""
+        open_rows = [r for r in self._section_rows()
+                     if not self.rejects.entries[self.proxy.key_at(r) or ""].confirmed]
+        if not open_rows:
+            self.notify("No open suggestions", 2000)
+            return
+        in_loupe = self.stack.currentIndex() == LOUPE_PAGE
+        current = self.loupe.key if in_loupe else self.gallery.list.current_key()
+        row = self.proxy.row_of(current) if current else None
+        if row is None:
+            target = open_rows[0] if step > 0 else open_rows[-1]
+        elif step > 0:
+            target = next((r for r in open_rows if r > row), open_rows[0])
+        else:
+            target = next((r for r in reversed(open_rows) if r < row), open_rows[-1])
+        self._go_to_row(target)
+
+    def _apply_suggestion_change(self: MainWindow, change: SuggestionChange | None, message: str) -> bool:
+        if change is None or self.history is None:
+            return False
+        self.history.apply_suggestions(change)
+        undo = self.registry.action("edit.undo").shortcut_label()
+        self.notify(f"{message} ({undo} undoes)", 3000)
+        return True
+
+    def reject_all_suggested(self: MainWindow) -> None:
+        """Mod+Shift+B: every open suggestion that is shown (filters respected) → rejected."""
+        keys = [k for k in self.proxy.visible_keys() if k in self.rejects.entries]
+        change = self.rejects.reject_all_change(keys)
+        n = sum(1 for k in keys if not self.rejects.entries[k].confirmed)
+        if not self._apply_suggestion_change(change, f"{n} suggested photo{'s' if n != 1 else ''} rejected"):
+            self.notify("No open suggestions", 2000)
+
+    def dismiss_suggestions(self: MainWindow) -> None:
+        """D: "Not a reject" — the selected suggestions go back where they belong."""
+        in_loupe = self.stack.currentIndex() == LOUPE_PAGE
+        if in_loupe:
+            tiles = [self.loupe.key] if self.loupe.key else []
+        else:
+            tiles = self.gallery.list.selected_keys() or (
+                [k] if (k := self.gallery.list.current_key()) else [])
+        current = self.loupe.key if in_loupe else self.gallery.list.current_key()
+        base_row = self.proxy.row_of(current) if current else None
+        was_section = current is not None and self.model.in_section(current)
+        change = self.rejects.dismiss_change(tiles)
+        n = len([k for k in tiles if k in self.rejects.entries or k in self.rejects.dup_of])
+        if not self._apply_suggestion_change(change, f"Not a reject: {n} photo{'s' if n != 1 else ''} back"):
+            self.notify("This photo is not suggested", 2000)
+            return
+        if was_section and current is not None and not self.model.in_section(current):
+            self._next_in_section(base_row)
+
+    def toggle_suggestion_details(self: MainWindow) -> None:
+        """Shift+D in the large view: where LAICA looked and why."""
+        key = self.loupe.key
+        if key is None or (key not in self.rejects.entries and key not in self.rejects.dup_of):
+            self.notify("This photo is not suggested", 2000)
+            return
+        self.loupe.show_details = not self.loupe.show_details
+        self.loupe.update()
+
+    def _suggestion_details(self: MainWindow, key: str) -> tuple[list[str], list[tuple[tuple[float, float, float, float], str]],
+                                                       tuple[float, float, float, float] | None]:
+        """(detail texts, checked face boxes, sharpest area) for the large view."""
+        e = self.rejects.entries.get(key)
+        texts = [f"{h.label}: {h.detail}" for h in e.hits] if e is not None else []
+        ref = self.rejects.dup_of.get(key)
+        if ref is not None:
+            it = self.model.item(ref)
+            texts.append(f"Weaker near-duplicate: {it.display_name if it else ref} of the same moment is sharper")
+        m = self.rejects.measures.get(key)
+        faces = []
+        for f in self.rejects.faces_of(key):
+            if f.focus is None:
+                label = "face"
+            elif f.focus != f.focus:  # NaN
+                label = "face: cannot judge"
+            else:
+                label = f"face focus {f.focus:.2f} ({'soft' if f.focus <= 0.3 else 'sharp'})"
+            faces.append((f.box, label))
+        return texts, faces, (m.sharpest_box() if m is not None else None)
+
+    def _subject_detail(self: MainWindow, key: str) -> str | None:
+        """"Show why" outlines the main subject when rule 6b judged it (feature 007, FR-006)."""
+        e = self.rejects.entries.get(key)
+        if e is None or self.rejects.subject_of(key) is None or any(f.box[2] >= FACE_SEEN for f in self.rejects.faces_of(key)):
+            return None
+        if not any(h.reason.value in ("SUBJECT_SOFT", "BLURRED") for h in e.hits):
+            return None
+        info = self.subjects.info(key)
+        name = info.subject_name if info is not None else None
+        focus = self.subjects.focus_text(key)
+        return f"subject{': ' + name if name else ''}" + (f" — focus {focus}" if focus else "")
+
+    def toggle_group_duplicates(self: MainWindow, group_id: str | None = None) -> None:
+        """Mod+Shift+D / group right-click: weaker near-duplicates in this group on / off."""
+        if group_id is None:
+            g = self.current_group()
+            group_id = g.id if g is not None else None
+        if group_id is None or self.grouping is None or self.grouping.by_id(group_id) is None:
+            self.notify("This photo is not in a group", 2000)
+            return
+        g = self.grouping.by_id(group_id)
+        assert g is not None
+        on = group_id not in self.rejects.dup_groups
+        self.rejects.set_dup_group(group_id, on)
+        n = sum(1 for k in g.members if k in self.rejects.dup_of)
+        name = self.grouping.display_name(g)
+        self.notify(f"Weaker duplicates in “{name}”: {n} marked" if on else
+                    f"Weaker duplicates in “{name}” off", 3000)
+
+    def reject_group_duplicates(self: MainWindow, group_id: str | None = None) -> None:
+        """Alt+Shift+X: the marked duplicates of this group → rejected (they stay in the group)."""
+        if group_id is None:
+            g = self.current_group()
+            group_id = g.id if g is not None else None
+        change = self.rejects.group_reject_change(group_id) if group_id else None
+        n = len(change.item_keys) if change is not None else 0
+        if not self._apply_suggestion_change(change, f"{n} weaker duplicate{'s' if n != 1 else ''} rejected"):
+            self.notify("No marked duplicates in this group", 2000)
+
+    def _loupe_suggestion(self: MainWindow, key: str) -> tuple[tuple[str, ...], bool] | None:
+        e = self.rejects.entries.get(key)
+        if e is not None:
+            return tuple(h.label for h in e.hits), e.confirmed
+        if key in self.rejects.dup_of:
+            return ("Weaker near-duplicate",), False
+        return None

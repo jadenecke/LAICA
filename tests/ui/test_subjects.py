@@ -127,7 +127,7 @@ def test_objects_in_info(qtbot, window: MainWindow, tmp_path: Path) -> None:  # 
 
 
 def test_regrouping_uses_subject_signs(qtbot, window: MainWindow, tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
-    import laica.ui.main_window as mw
+    import laica.ui.window.groups as mw  # where the regrouping calls suggest (feature 008 split)
 
     folder = photos(tmp_path, 3, step=timedelta(seconds=20))
     keys = seed(window, folder, {0: dog(), 1: named_subject("car", SUBJECT_BOX), 2: dog()})
