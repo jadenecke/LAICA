@@ -274,13 +274,6 @@ class GalleryDelegate(QStyledItemDelegate):
         h = fm.height() + 2
         return QRectF(image_rect.right() - 4 - w, image_rect.top() + 4 + row * (h + 2), w, h)
 
-    def name_pill_rect(self, painter_font: QFont, image_rect: QRect, g: GroupInfo,
-                       prev: GroupInfo | None) -> QRectF | None:
-        text = self.pill_text(g, prev)
-        if not text:
-            return None
-        return self.pill_rect(painter_font, image_rect, text, 1 if self.day_text(g, prev) else 0)
-
     def _draw_pill(self, painter: QPainter, r: QRectF, text: str, fg: str) -> None:
         shown = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, int(r.width()) - 7)
         path = QPainterPath()

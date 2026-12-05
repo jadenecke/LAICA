@@ -555,9 +555,6 @@ class PeopleWindow(QDialog):
         return [self.grid.item(i).data(RowRole).key for i in range(self.grid.count())
                 if self.grid.item(i).isSelected()]
 
-    def selected_persons(self) -> list[str]:
-        return self.selected_keys()
-
     def select_key(self, key: str, keep_selection: bool = False) -> bool:
         from PySide6.QtCore import QItemSelectionModel
 

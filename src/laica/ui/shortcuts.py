@@ -331,9 +331,6 @@ class ActionRegistry(QObject):
         self.bindings_changed.emit()
         return skipped
 
-    def set_callback(self, id: str, callback: Callable[[], None]) -> None:
-        self._actions[id].callback = callback
-
     def action(self, id: str) -> Action:
         return self._actions[id]
 

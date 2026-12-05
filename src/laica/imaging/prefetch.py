@@ -157,14 +157,6 @@ class JobScheduler:
                 self._pending.pop(key).cancelled = True
             self._cv.notify_all()  # held work may start now
 
-    def pending_keys(self) -> list[Hashable]:
-        with self._cv:
-            return list(self._pending)
-
-    def is_pending(self, key: Hashable) -> bool:
-        with self._cv:
-            return key in self._pending or key in self._running
-
     def clear(self) -> None:
         self.cancel_where(lambda _k: True)
 

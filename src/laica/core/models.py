@@ -6,7 +6,7 @@ Plain Python, no Qt. Everything the UI shows or persists is defined here.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime
 from enum import StrEnum
@@ -376,9 +376,6 @@ class FolderSession:
             result[it.mark] += 1
         return result
 
-    def path_of(self, f: ImageFile) -> Path:
-        return self.folder_path / f.name
-
     def shot(self, key: str) -> ShotInfo | None:
         """The item's ShotInfo (feature 004), ``None`` until the metadata pass has read it."""
         for it in self.items:
@@ -663,12 +660,6 @@ class Face:
         if self.state in (FaceState.UNNAMED, FaceState.IGNORED) and self.person_id:
             raise ValueError(f"an {self.state.value.lower()} face has no person")
 
-    @property
-    def counts_for(self) -> str | None:
-        """The person this face counts for in filters and counts (named, confirmed, suggested)."""
-        return self.person_id if self.state is not FaceState.IGNORED else None
-
-
 @dataclass(frozen=True)
 class ExampleFace:
     """data-model.md ExampleFace: comparison data only, no image."""
@@ -842,8 +833,3 @@ class RemovalResult:
         return {p.name for p in self.removed}
 
 
-def mark_counts(items: Sequence[Item]) -> dict[Mark, int]:
-    result = {m: 0 for m in Mark}
-    for it in items:
-        result[it.mark] += 1
-    return result

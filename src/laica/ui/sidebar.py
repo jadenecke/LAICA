@@ -315,11 +315,6 @@ class Sidebar(QScrollArea):
             h = sizes.get(title)
             area.set_height(int(h) if isinstance(h, int | float) else None)
 
-    def reset_layout(self) -> None:
-        """Every section at its natural height again."""
-        self.restore_layout({})
-        self._changed()
-
     # -- content -------------------------------------------------------------------------
 
     def set_histogram(self, data: Histogram | None) -> None:

@@ -344,11 +344,6 @@ class PeopleStore:
                 [(f.state.value, f.person_id, f.similarity, f.id) for f in faces],
             )
 
-    def analysis_version(self, folder: str) -> int | None:
-        with self._lock:
-            r = self._conn.execute("SELECT version FROM folder_analysis WHERE folder=?", (folder,)).fetchone()
-        return r["version"] if r else None
-
     # -- rejections ------------------------------------------------------------------------
 
     def rejections(self, face_ids: Iterable[int] | None = None) -> set[tuple[int, str]]:

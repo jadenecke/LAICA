@@ -26,5 +26,3 @@ def role_for(name: str | PurePath) -> FileRole | None:
     return None
 
 
-def is_raw(name: str | PurePath) -> bool:
-    return role_for(name) is FileRole.RAW

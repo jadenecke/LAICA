@@ -21,7 +21,6 @@ from laica.core.models import (
     ExampleFace,
     Face,
     FaceState,
-    FolderSession,
     Item,
     PeopleChange,
     Person,
@@ -565,5 +564,3 @@ class PeopleController:
         return sorted((f for f in self.faces.values() if f.item == item), key=lambda f: f.box[0])
 
 
-def session_items(session: FolderSession | None) -> list[Item]:
-    return list(session.items) if session is not None else []

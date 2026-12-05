@@ -25,7 +25,6 @@ from PySide6.QtCore import (
     QEvent,
     QItemSelectionModel,
     QMimeData,
-    QModelIndex,
     QPoint,
     QRect,
     QSize,
@@ -235,17 +234,6 @@ class GalleryList(QListView):
         self.doItemsLayout()
         if current.isValid():
             self.scrollTo(current, QAbstractItemView.ScrollHint.PositionAtCenter)
-        self.viewport().update()
-        self._visible_timer.start()
-
-    def set_group_flow(self, on: bool) -> None:
-        """Gallery with bands: a gap at every group boundary and names over the bands."""
-        if on == self.group_flow:
-            return
-        self.group_flow = on
-        self.layout_grid()
-        self._apply_layout_mode()
-        self.doItemsLayout()
         self.viewport().update()
         self._visible_timer.start()
 
@@ -909,9 +897,6 @@ class GalleryView(QWidget):
         # Snap to the 32 px grid, then step.
         snapped = THUMBNAIL_MIN + round((base - THUMBNAIL_MIN) / THUMBNAIL_STEP) * THUMBNAIL_STEP
         self.set_thumb_size(snapped + direction * THUMBNAIL_STEP)
-
-    def current_index(self) -> QModelIndex:
-        return self.list.currentIndex()
 
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(1000, 700)

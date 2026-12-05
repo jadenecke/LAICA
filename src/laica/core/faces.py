@@ -41,7 +41,7 @@ EXAMPLES_MAX = _examples_max()
 # TEMPORARY for calibration (T050): every named / confirmed face is stored as an example, and
 # recognition uses only EXAMPLES_MAX of them (``matching_examples``). Set to False before the
 # release: then only EXAMPLES_MAX are stored, as data-model.md ExampleFace describes.
-EXAMPLES_STORE_ALL = True
+EXAMPLES_STORE_ALL = True  # TEMPORARY until the app's finalization (kept on purpose, feature 008 FR-010)
 
 Vec = NDArray[np.float32]
 
