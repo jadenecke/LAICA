@@ -73,6 +73,7 @@ class FinalizeDialog(QDialog):
         self.unticked: set[str] = set()
         self.plan: RemovalPlan = plan_removal(session)
         self.result: RemovalResult | None = None
+        self.finished_without_removal = False  # feature 008: "Finish culling" with nothing rejected
         self._executing = False
         self.setWindowTitle("Finalize")
         self.setModal(True)
@@ -128,7 +129,7 @@ class FinalizeDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        mod = "⌘" if IS_MAC else "Ctrl+"
+        mod = self._mod = "⌘" if IS_MAC else "Ctrl+"
         self.cancel_button = QPushButton("Cancel  Esc")
         self.cancel_button.clicked.connect(self.reject)
         self.confirm_button = QPushButton(f"Move to Trash  {mod}Enter")
@@ -223,8 +224,10 @@ class FinalizeDialog(QDialog):
         trash_word = "Recycle Bin" if self._is_windows() else "Trash"
         if not p.entries:
             self.summary.setText("<b>Nothing will be removed.</b> No photo is marked rejected.")
-            self.confirm_button.setEnabled(False)
+            self._set_confirm(f"Finish culling  {self._mod}Enter", danger=False)
+            self.confirm_button.setEnabled(not self._executing)
         else:
+            self._set_confirm(f"Move to Trash  {self._mod}Enter", danger=True)
             self.summary.setText(
                 f"<b>{p.item_count} photo{'s' if p.item_count != 1 else ''} · {p.file_count} "
                 f"file{'s' if p.file_count != 1 else ''} · {human_size(p.total_bytes)}</b> will be moved "
@@ -234,6 +237,16 @@ class FinalizeDialog(QDialog):
         self.unmarked.setText(
             f"{p.unmarked_count} unmarked photo{'s' if p.unmarked_count != 1 else ''} will stay in place."
         )
+
+    def _set_confirm(self, text: str, danger: bool) -> None:
+        """The confirm button: red "Move to Trash", or a plain "Finish culling" (feature 008)."""
+        name = "danger" if danger else ""
+        self.confirm_button.setText(text)
+        if self.confirm_button.objectName() != name:
+            self.confirm_button.setObjectName(name)
+            style = self.confirm_button.style()
+            style.unpolish(self.confirm_button)
+            style.polish(self.confirm_button)
 
     @staticmethod
     def _is_windows() -> bool:
@@ -316,7 +329,13 @@ class FinalizeDialog(QDialog):
     # -- confirm / execute ---------------------------------------------------------------
 
     def confirm(self) -> None:
-        if self._executing or not self.plan.entries:
+        if self._executing:
+            return
+        if not self.plan.entries:
+            # Feature 008: nothing to remove — finish without touching any file (constitution III).
+            self.finished_without_removal = True
+            self.history.on_change = self._prev_on_change
+            self.done(QDialog.DialogCode.Accepted)
             return
         plan = self.plan
         confirmation = RemovalConfirmation.from_user(plan)

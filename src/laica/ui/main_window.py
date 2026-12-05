@@ -133,6 +133,7 @@ EXPOSURE_CACHE_SIZE = 2000
 DEVELOP_DELAY_MS = 300  # full RAW processing starts this long after the last zoom change
 EXPOSURE_DELAY_MS = 150  # gallery: exposure data for the sidebar once navigation pauses
 DESC_BATCH = 32  # photos per similarity-descriptor job (feature 003, research G3)
+DESC_DEFER_MS = 3000  # feature 008: the analysis waits at most this long for the large view's photos
 PANO_BATCH = 32  # neighbour pairs per panorama-shift job (feature 004, research T6)
 REGROUP_DELAY_MS = 250  # new descriptors are applied to the grouping in bursts, not one by one
 
@@ -247,6 +248,7 @@ class MainWindow(QMainWindow):
         self._pano_batches: dict[str, list[tuple[str, str]]] = {}
         self._pano_buffer: list[PanoPair] = []
         self._desc_pending: set[str] = set()
+        self._desc_deferred = False  # feature 008: the analysis waits for the large view's photos
         self._desc_batches: dict[str, list[str]] = {}
         self._desc_buffer: list[tuple[str, str, Descriptor]] = []
         self._grouping_busy = False
@@ -420,6 +422,10 @@ class MainWindow(QMainWindow):
         self._meta_flush.setInterval(150)
         self._meta_flush.timeout.connect(self.flush_metadata)
 
+        self._desc_defer_timer = QTimer(self)
+        self._desc_defer_timer.setSingleShot(True)
+        self._desc_defer_timer.setInterval(DESC_DEFER_MS)
+        self._desc_defer_timer.timeout.connect(self._resume_analysis)
         self._regroup_timer = QTimer(self)
         self._regroup_timer.setSingleShot(True)
         self._regroup_timer.setInterval(REGROUP_DELAY_MS)
@@ -559,7 +565,7 @@ class MainWindow(QMainWindow):
                    fin("toggle_current"), group="Finalize")
         r.register("finalize.take_out", "Take photo out of removal set", ["U", "Delete", "Backspace"], ["F"],
                    fin("take_out_current"), group="Finalize")
-        r.register("finalize.confirm", "Confirm: move ticked files to Trash", ["Mod+Enter"], ["F"],
+        r.register("finalize.confirm", "Confirm: move ticked files to Trash / finish culling", ["Mod+Enter"], ["F"],
                    fin("confirm"), group="Finalize")
         r.register("finalize.review_suggestions", "Review open suggestions", ["R"], ["F"],
                    fin("review_suggestions"), group="Finalize")
@@ -1344,6 +1350,8 @@ class MainWindow(QMainWindow):
 
     def _reset_grouping_work(self) -> None:
         self._regroup_timer.stop()
+        self._desc_deferred = False
+        self._desc_defer_timer.stop()
         self._desc_pending.clear()
         self._desc_batches.clear()
         self._flush_descriptors()
@@ -1356,13 +1364,42 @@ class MainWindow(QMainWindow):
     def grouping_settled(self) -> bool:
         """Metadata read, every photo analysed and the latest suggestion applied."""
         return (self.session is not None and self.metadata_settled and not self._desc_pending
-                and not self._grouping_busy and not self._regroup_timer.isActive())
+                and not self._desc_deferred and not self._grouping_busy and not self._regroup_timer.isActive())
 
     def start_grouping(self) -> None:
         """After the metadata pass: group by time now, then refine as photos are analysed."""
         if self.session is None or self._shut_down:
             return
         self.request_regroup(immediate=True)
+        if self._viewer_waiting():
+            # Feature 008 (research R3): the large view is open and its photo or neighbours are not
+            # loaded yet — the analysis starts once they are (or after DESC_DEFER_MS at the latest).
+            self._desc_deferred = True
+            self._desc_defer_timer.start()
+            return
+        self._start_analysis()
+
+    def _viewer_waiting(self) -> bool:
+        """The large view shows a photo whose image or ±1 neighbours (at the needed size) are missing."""
+        if self.stack.currentIndex() != LOUPE_PAGE or self.loupe.key is None:
+            return False
+        zoomed = self.loupe.zoomed
+        for k in [self.loupe.key, *self._neighbour_keys(1)]:
+            it = self.model.item(k)
+            if it is None or it.missing:
+                continue
+            if self.screen_cache.get(k) is None or (zoomed and k not in self.full_cache):
+                return True
+        return False
+
+    def _resume_analysis(self) -> None:
+        if not self._desc_deferred or self.session is None or self._shut_down:
+            return
+        self._desc_deferred = False
+        self._desc_defer_timer.stop()
+        self._start_analysis()
+
+    def _start_analysis(self) -> None:
         self.queue_descriptors()
         if not self._desc_pending:
             self.queue_pano_pairs()
@@ -2558,10 +2595,14 @@ class MainWindow(QMainWindow):
             if key == self.loupe.key and self.loupe.zoomed:
                 self.loupe.offer_image(key, img, QUALITY_FULL, is_full)
                 self._maybe_develop()
+            if self._desc_deferred and not self._viewer_waiting():
+                self._resume_analysis()
             return
         self.screen_cache.put(key, (img, is_full))
         if key == self.loupe.key:
             self.loupe.offer_image(key, img, QUALITY_SCREEN)
+        if self._desc_deferred and not self._viewer_waiting():
+            self._resume_analysis()
 
     # -- comparison (US3) -------------------------------------------------------------------
 
@@ -3372,6 +3413,7 @@ class MainWindow(QMainWindow):
             self.store.apply_finalize_result(self.session.folder_path, dialog.result, dialog.plan)
             self.last_finalize_result = dialog.result
             self._rescan()
+        finished = accepted and dialog.finished_without_removal
         self.update_counts()
         self.model.refresh_all()
         if self.proxy.active:
@@ -3379,6 +3421,25 @@ class MainWindow(QMainWindow):
         self.focus_main_view()
         if dialog.review_requested:
             self.jump_to_suggestions()
+        if finished:  # feature 008: nothing was rejected; no file was touched
+            self.notify("Culling finished — nothing removed", 4000)
+            if self._offer_export("Export the kept photos now?"):
+                self.open_export()
+
+    def _offer_export(self, text: str) -> bool:
+        """Yes (Enter) / No (Esc) after finishing; tests answer with ``_export_offer_override``."""
+        override = getattr(self, "_export_offer_override", None)
+        if override is not None:
+            return bool(override(text))
+        from PySide6.QtWidgets import QMessageBox
+
+        box = QMessageBox(QMessageBox.Icon.Question, "Culling finished", text,
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setInformativeText("Nothing was removed. The export moves the kept photos into one folder per "
+                               "group, after its own overview.")
+        box.setDefaultButton(QMessageBox.StandardButton.Yes)
+        box.setEscapeButton(QMessageBox.StandardButton.No)
+        return box.exec() == QMessageBox.StandardButton.Yes
 
     # -- export (feature 003 US4) ------------------------------------------------------------
 
@@ -4526,6 +4587,7 @@ class MainWindow(QMainWindow):
         self._develop_timer.stop()
         self._exposure_timer.stop()
         self._regroup_timer.stop()
+        self._desc_defer_timer.stop()
         self._task_timer.stop()
         self.subjects.stop()
         self.rejects._result_timer.stop()  # noqa: SLF001

@@ -17,3 +17,12 @@
   modal dialog belonging to another window (an earlier test's) could set this window's context.
 - Fix: only a modal dialog owned by this window counts (`MainWindow._owns`); test
   `test_a_dialog_of_another_window_does_not_set_the_context`. `tests/ui`: 538 passed.
+
+## US1 (T004–T011)
+
+- Finish culling: dialog tests (3) and window flow tests (2) pass; no file touched, no catalog write.
+- Histogram: quarter lines drawn over the colour areas (pixel test).
+- Large view, "when prefetched" (the next photo delivered to the window): P2 / P6 3× with the
+  analysis off — all pass; P6 (next at 100 %) p95 80 / 58 / 71 ms (before: 294–563 ms).
+  Causes fixed: the grouping analysis now waits for the large view's photos (≤ 3 s), and the
+  sidebar histogram samples a 24 MP preview before converting it (40 → 15 ms on the GUI thread).

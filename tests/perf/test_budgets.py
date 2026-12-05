@@ -115,6 +115,19 @@ def _next_timings(qtbot, w: MainWindow, quality: int, n: int = 20) -> list[float
     for _ in range(n):
         w.jobs.wait_idle(30)  # prefetch warm
         QApplication.processEvents()
+
+        def next_loaded() -> bool:
+            """"When prefetched" (constitution IV, feature 008 research R3): the next photo's image is
+            delivered to the window, not only computed."""
+            row = w.proxy.row_of(w.loupe.key) if w.loupe.key else None
+            nxt = w.proxy.key_at(row + 1) if row is not None and row + 1 < w.proxy.rowCount() else None
+            if nxt is None:
+                return True
+            if quality >= QUALITY_FULL:
+                return nxt in w.full_cache
+            return w.screen_cache.get(nxt) is not None
+
+        _wait_until(next_loaded, timeout=30)
         t0 = time.perf_counter()
         _key(qtbot, w, Qt.Key.Key_Right)
         _wait_until(lambda: w.loupe.quality >= quality)

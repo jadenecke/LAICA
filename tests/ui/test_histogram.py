@@ -36,3 +36,28 @@ def test_sidebar_histogram_follows_the_photo(qtbot, window: MainWindow, tmp_path
     qtbot.waitUntil(lambda: window.sidebar.histogram.data is not None, timeout=5000)
     assert window.sidebar.histogram_note.text()
     window.sidebar.histogram.repaint()
+
+
+def test_quarter_lines_show_over_the_areas(qtbot) -> None:  # noqa: ANN001
+    """Feature 008 (T008): the grid lines are visible inside a filled colour area and in the empty part."""
+    from laica.ui.histogram import HistogramWidget
+
+    w = HistogramWidget()
+    qtbot.addWidget(w)
+    w.resize(401, 86)
+    rng = np.random.default_rng(1)
+    arr = np.ascontiguousarray(rng.integers(0, 255, (100, 200, 3), dtype=np.uint8))
+    img = QImage(arr.data, 200, 100, 600, QImage.Format.Format_RGB888).copy()
+    w.set_data(compute(img))
+    w.show()
+    shot = w.grab().toImage()
+    sx = shot.width() / w.width()
+    y_area = int(shot.height() * 0.9)  # near the bottom: inside the colour areas
+    x = int(round(1 + (w.width() - 2) * 0.5) * sx)
+
+    def differs(y: int) -> bool:
+        line = QColor(shot.pixel(x, y))
+        side = QColor(shot.pixel(x + int(3 * sx), y))
+        return abs(line.red() - side.red()) + abs(line.green() - side.green()) + abs(line.blue() - side.blue()) > 20
+
+    assert differs(y_area)

@@ -33,6 +33,12 @@ class Histogram:
 def compute(img: QImage) -> Histogram | None:
     if img.isNull() or img.width() == 0 or img.height() == 0:
         return None
+    if img.width() * img.height() > MAX_PIXELS:
+        # Sample first (nearest neighbour, cheap), then convert: converting a 24 MP preview of the
+        # large view cost ~40 ms per photo on the GUI thread (feature 008).
+        f = (MAX_PIXELS / (img.width() * img.height())) ** 0.5
+        img = img.scaled(max(1, int(img.width() * f)), max(1, int(img.height() * f)),
+                         Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
     rgb = img.convertToFormat(QImage.Format.Format_RGB888)
     w, h = rgb.width(), rgb.height()
     arr = np.frombuffer(rgb.constBits(), dtype=np.uint8, count=rgb.bytesPerLine() * h)
@@ -114,22 +120,27 @@ class HistogramWidget(QWidget):
         out = QImage(np.ascontiguousarray(rgba).data, w, h, 4 * w, QImage.Format.Format_RGBA8888)
         return out.copy()  # owns its pixels
 
+    @staticmethod
+    def _grid(p: QPainter, rect: QRectF, colour: QColor) -> None:
+        p.setPen(QPen(colour, 1))
+        for q in (0.25, 0.5, 0.75):
+            x = round(rect.left() + rect.width() * q) + 0.5
+            p.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+
     def _render(self, p: QPainter) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         p.fillRect(rect, QColor(theme.BG))
-        p.setPen(QPen(QColor(theme.BORDER), 1))
-        for q in (0.25, 0.5, 0.75):
-            x = rect.left() + rect.width() * q
-            p.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
         d = self.data
         if d is None:
+            self._grid(p, rect, QColor(theme.BORDER))
             p.setPen(QColor(theme.TEXT_DIM))
             p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "—")
             p.end()
             return
         p.drawImage(rect, self._areas(d, max(1, int(rect.width() * p.device().devicePixelRatioF())),
                                       max(1, int(rect.height() * p.device().devicePixelRatioF()))))
+        self._grid(p, rect, QColor(theme.BORDER))  # drawn over the areas, so they stay visible
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(230, 230, 230, 200), 1.2))

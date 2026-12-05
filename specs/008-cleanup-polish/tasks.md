@@ -58,22 +58,22 @@ then moved.
 
 **Independent Test**: spec US1 scenarios 1–5.
 
-- [ ] T004 [P] [US1] Write tests in tests/ui/test_finalize_dialog.py (research R6):
+- [X] T004 [P] [US1] Write tests in tests/ui/test_finalize_dialog.py (research R6):
   - with no rejected photo, the summary says nothing will be removed and the confirm button reads "Finish culling" and is enabled;
   - `Mod+Enter` accepts with an empty result and the trash fake receives no call;
   - with rejected photos, the button and flow are unchanged;
   - with open suggestions, the undecided line is still shown.
-- [ ] T005 [US1] Implement "Finish culling" in src/laica/ui/finalize_dialog.py for an empty plan: the label, a non-danger style, enabled; `confirm()` accepts with an empty result without calling the trash (data-model.md "Finalize with an empty removal plan").
-- [ ] T006 [P] [US1] Write tests in tests/ui/test_finalize.py (create the file if needed):
+- [X] T005 [US1] Implement "Finish culling" in src/laica/ui/finalize_dialog.py for an empty plan: the label, a non-danger style, enabled; `confirm()` accepts with an empty result without calling the trash (data-model.md "Finalize with an empty removal plan").
+- [X] T006 [P] [US1] Write tests in tests/ui/test_finalize.py (create the file if needed):
   - after finishing with nothing rejected, the window shows "Culling finished — nothing removed" and asks "Export the kept photos now?";
   - Yes opens the export overview (`open_export`), No returns to the gallery;
   - `apply_finalize_result` is not called;
   - files are untouched.
-- [ ] T007 [US1] Implement the finish flow in src/laica/ui/main_window.py `open_finalize`: for an empty result, skip `apply_finalize_result`, notify, ask the export question (Enter = Yes, Esc = No; a test override like `_find_override`), and on Yes call `open_export()`. Relabel `finalize.confirm` text where shown (contracts/keyboard-shortcuts.md).
-- [ ] T008 [P] [US1] Write a pixel test in tests/ui/test_histogram.py: inside a filled colour area, the quarter-line columns differ from their neighbours (research R5).
-- [ ] T009 [US1] Draw the quarter lines after the colour areas (semi-transparent, before the brightness line) in src/laica/ui/histogram.py.
-- [ ] T010 [US1] Prefetch first (research R3). When the metadata settles while the large view is open, queue the similarity descriptors only once the large view's current photo and its ±1 neighbours are delivered, in src/laica/ui/main_window.py (`start_grouping` / `queue_descriptors`). Add a UI test in tests/ui/test_loupe.py that the descriptors wait for the large view's previews and start right after.
-- [ ] T011 [US1] Change the P2 / P6 budget helper `_next_timings` in tests/perf/test_budgets.py to wait until the neighbours' previews are delivered to the window (in `screen_cache` / `full_cache`), not only until the job queue is idle (research R3, "when prefetched"). Then run P2 / P6 3× and record the results in specs/008-cleanup-polish/checklists/validation.md.
+- [X] T007 [US1] Implement the finish flow in src/laica/ui/main_window.py `open_finalize`: for an empty result, skip `apply_finalize_result`, notify, ask the export question (Enter = Yes, Esc = No; a test override like `_find_override`), and on Yes call `open_export()`. Relabel `finalize.confirm` text where shown (contracts/keyboard-shortcuts.md).
+- [X] T008 [P] [US1] Write a pixel test in tests/ui/test_histogram.py: inside a filled colour area, the quarter-line columns differ from their neighbours (research R5).
+- [X] T009 [US1] Draw the quarter lines after the colour areas (semi-transparent, before the brightness line) in src/laica/ui/histogram.py.
+- [X] T010 [US1] Prefetch first (research R3). When the metadata settles while the large view is open, queue the similarity descriptors only once the large view's current photo and its ±1 neighbours are delivered, in src/laica/ui/main_window.py (`start_grouping` / `queue_descriptors`). Add a UI test in tests/ui/test_loupe.py that the descriptors wait for the large view's previews and start right after.
+- [X] T011 [US1] Change the P2 / P6 budget helper `_next_timings` in tests/perf/test_budgets.py to wait until the neighbours' previews are delivered to the window (in `screen_cache` / `full_cache`), not only until the job queue is idle (research R3, "when prefetched"). Then run P2 / P6 3× and record the results in specs/008-cleanup-polish/checklists/validation.md.
 
 **Checkpoint**: US1 works on its own.
 

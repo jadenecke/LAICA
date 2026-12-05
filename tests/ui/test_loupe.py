@@ -157,3 +157,25 @@ def test_settings_dialog_toggles(qtbot, window: MainWindow) -> None:  # noqa: AN
     assert window.store.get_bool("auto_advance") is False
     d.close()
     QApplication.processEvents()
+
+
+def test_analysis_waits_for_the_large_views_photos(qtbot, window: MainWindow, sample_folder) -> None:  # noqa: ANN001
+    """Feature 008 (T010, research R3): with the large view open and its photos not loaded yet, the
+    grouping analysis waits; it starts once they are there."""
+    from tests.ui.conftest import open_and_wait
+
+    open_and_wait(qtbot, window, sample_folder)
+    window.gallery.list.select_row(0)
+    window.open_loupe()
+    qtbot.waitUntil(lambda: not window._viewer_waiting(), timeout=10000)  # noqa: SLF001
+    key = window.loupe.key
+    assert key is not None
+    window.screen_cache.discard(key)  # its photo is not loaded (yet)
+    window.descriptors.clear()  # pretend the analysis has not run yet
+    started: list[bool] = []
+    window.queue_descriptors = lambda: started.append(True)  # type: ignore[method-assign]
+    assert window._viewer_waiting()  # noqa: SLF001
+    window.start_grouping()
+    assert window._desc_deferred and started == [] and not window.grouping_settled  # noqa: SLF001
+    window._resume_analysis()  # noqa: SLF001 - what a delivered preview (or the timeout) does
+    assert started == [True] and not window._desc_deferred  # noqa: SLF001

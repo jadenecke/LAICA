@@ -161,3 +161,43 @@ def test_full_flow_from_main_window(qtbot, window: MainWindow, sample_folder: Pa
     QTimer.singleShot(200, drive)
     press(qtbot, window, Qt.Key.Key_Return, MOD)  # opens the modal overview; drive() confirms
     assert sorted(p.name for p in trash.trashed) == ["IMG_1005.DNG", "IMG_1005.JPG"]
+
+
+# -- feature 008 (T004): finishing when nothing is rejected -------------------------------------
+
+
+def test_nothing_rejected_offers_finish_culling(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
+    open_and_wait(qtbot, window, sample_folder)
+    before = hash_tree(sample_folder)
+    trash = RecordingTrash()
+    d = _dialog(window, trash)
+    assert "Nothing will be removed" in d.summary.text()
+    assert d.confirm_button.isEnabled() and d.confirm_button.text().startswith("Finish culling")
+    assert d.confirm_button.objectName() != "danger"
+    press(qtbot, d, Qt.Key.Key_Return, MOD)
+    qtbot.waitUntil(lambda: not d.isVisible())
+    assert d.finished_without_removal and d.result is None
+    assert trash.trashed == [] and trash.deleted == []
+    assert hash_tree(sample_folder) == before
+
+
+def test_rejected_photos_keep_the_trash_flow(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
+    open_and_wait(qtbot, window, sample_folder)
+    _reject(window, ["img_1000"])
+    d = _dialog(window, RecordingTrash())
+    assert d.confirm_button.text().startswith("Move to Trash") and d.confirm_button.objectName() == "danger"
+    assert not d.finished_without_removal
+    d.reject()
+
+
+def test_open_suggestions_line_stays_when_finishing(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
+    open_and_wait(qtbot, window, sample_folder)
+    assert window.session is not None and window.history is not None
+    d = FinalizeDialog(window, window.session, window.history, RecordingTrash,
+                       lambda k: window.model.thumbs.get(k), window.bridge, open_suggestions=3)
+    d.show()
+    QApplication.processEvents()
+    assert d.confirm_button.text().startswith("Finish culling")
+    texts = " ".join(lbl.text() for lbl in d.findChildren(type(d.summary)))
+    assert "3 suggestions" in texts
+    d.reject()
