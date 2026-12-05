@@ -18,6 +18,9 @@
   active filters — moves from the sidebar into the bottom status bar.
 - Q: Remove the temporary "store all faces as examples" setting now? → A: No; keep it until the
   app is finalized (the reminder stays).
+- Q: What should "Finish culling" do when no photo is rejected? → A: Close the overview with
+  "Culling finished — nothing removed", then offer "Export the kept photos now?" (Yes opens the
+  Export overview). No new "finished" state is stored.
 
 ## Overview
 
@@ -64,8 +67,9 @@ The photographer uses LAICA daily. Small annoyances found during features 005–
 
 1. **Given** a folder where no photo is rejected, **When** the user opens Finalize, **Then** it says
    that nothing will be removed and offers **Finish culling** (enabled, same key as the confirm
-   action). Confirming records the folder's culling as finished exactly as after a removal, with no
-   file touched; Cancel still just closes.
+   action). Confirming closes the overview with "Culling finished — nothing removed", touches no
+   file, and asks "Export the kept photos now?". Yes opens the Export overview; No returns to the
+   gallery. Cancel still just closes.
 2. **Given** rejected photos exist, **When** Finalize opens, **Then** it behaves as today (move to
    Trash after confirmation).
 3. **Given** a photo with a histogram, **When** it is shown in the sidebar, **Then** the quarter
@@ -207,8 +211,9 @@ passes, or is listed as a known, accepted exception with its reason.
 - **FR-003**: The automated test suite MUST give the same result on repeated runs; tests that
   sometimes fail MUST be made reliable (not removed).
 - **FR-004**: When no photo is rejected, Finalize MUST offer **Finish culling** (enabled, with the
-  confirm key). Confirming records the folder's culling as finished as after a removal, and no file
-  is touched. With rejected photos, Finalize behaves as today.
+  confirm key). Confirming touches no file, shows "Culling finished — nothing removed", and then
+  offers to export the kept photos (Yes opens the Export overview, with its own confirmation; No
+  returns). No "finished" state is stored. With rejected photos, Finalize behaves as today.
 - **FR-004a**: The bottom status bar MUST show the view (mode; zoom in the large view), the
   thumbnail size and the active filters as compact items. Each MUST have a detail box with its
   controls, opened by a click or a key. The sidebar's Filter and View sections MUST move there;
@@ -256,7 +261,7 @@ None new. Existing data (catalog, people data, preferences) is unchanged; no sch
 - **SC-006**: No user-visible behaviour changes except the listed fixes and the moved status-bar
   items. The shortcut contract and all other existing tests pass without changing what they expect.
 - **SC-007**: A folder with nothing rejected can be finished in one confirmation (two key presses
-  from the gallery).
+  from the gallery), and the export of its kept photos is one more answer away.
 
 ## Assumptions
 
