@@ -22,6 +22,8 @@ from typing import Any
 PREVIEW_EDGE_SCREEN = 2560  # long edge for fit-to-window previews
 
 
+
+
 class Priority(IntEnum):
     VIEWER_CURRENT = 0
     VIEWER_NEIGHBOUR = 1
@@ -39,6 +41,12 @@ class _Job:
     key: Hashable = field(compare=False)
     fn: Callable[[], Any] = field(compare=False)
     cancelled: bool = field(default=False, compare=False)
+
+
+def tagged[T](gen: int, fn: Callable[..., T], *args: Any) -> Callable[[], tuple[int, T]]:
+    """A job that runs ``fn(*args)`` and returns ``(gen, result)`` — the folder generation travels
+    with the result, so late results of an earlier folder are ignored."""
+    return lambda: (gen, fn(*args))
 
 
 def default_workers() -> int:

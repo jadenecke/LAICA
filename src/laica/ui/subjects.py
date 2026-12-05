@@ -19,7 +19,7 @@ from laica.core import subjects as S
 from laica.core.models import Item
 from laica.imaging import accelerator
 from laica.imaging.decode_pool import subject_batch_task
-from laica.imaging.prefetch import Priority
+from laica.imaging.prefetch import Priority, tagged
 
 if TYPE_CHECKING:
     from laica.ui.main_window import MainWindow
@@ -126,7 +126,7 @@ class SubjectsController:
             self._pending.update(keys)
             self._batches[keys[0]] = keys
             w.jobs.submit(("subjects", keys[0]), Priority.ANALYSIS,
-                          lambda batch=batch: (gen, w.analysis_pool.run(subject_batch_task, batch, folder_path, gpu)))
+                          tagged(gen, w.analysis_pool.run, subject_batch_task, batch, folder_path, gpu))
 
     def on_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)

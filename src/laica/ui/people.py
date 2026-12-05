@@ -28,7 +28,7 @@ from laica.core.models import (
 )
 from laica.core.people_store import PeopleStore
 from laica.imaging.decode_pool import face_batch_task
-from laica.imaging.prefetch import Priority
+from laica.imaging.prefetch import Priority, tagged
 
 if TYPE_CHECKING:
     from laica.ui.main_window import MainWindow
@@ -114,8 +114,7 @@ class PeopleController:
             self._pending.update(keys)
             self._batches[keys[0]] = keys
             self.w.jobs.submit(("face", keys[0]), Priority.ANALYSIS,
-                               lambda batch=batch: (gen, self.w.analysis_pool.run(face_batch_task, batch,
-                                                                                 folder_path)))
+                               tagged(gen, self.w.analysis_pool.run, face_batch_task, batch, folder_path))
 
     def _ask_then_start(self) -> None:
         if self.w._shut_down or self.store.consent != "unknown":  # noqa: SLF001

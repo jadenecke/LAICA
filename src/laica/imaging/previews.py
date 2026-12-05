@@ -13,6 +13,7 @@ import io
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 from laica.core.models import FileRole, Item, PreviewState
@@ -91,7 +92,7 @@ def _load_raw_preview(path: Path, max_edge: int | None, orientation: int) -> tup
                 im.draft("RGB", (max_edge, max_edge))
             img = _apply_orientation(im.convert("RGB"), o)
     else:  # bitmap preview (numpy array, already oriented by LibRaw)
-        img = Image.fromarray(thumb.data).convert("RGB")
+        img = Image.fromarray(np.asarray(thumb.data)).convert("RGB")
         natural = img.size
     if max_edge and max(img.size) > max_edge:
         img.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)

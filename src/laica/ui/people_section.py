@@ -194,7 +194,8 @@ class PeopleSection(QWidget):
 
     def current_row(self) -> PeopleRow | None:
         item = self.list.currentItem()
-        return item.data(RowRole) if item is not None else None
+        row: PeopleRow | None = item.data(RowRole) if item is not None else None
+        return row
 
     def selected_keys(self) -> list[str]:
         """The selected rows in list order."""

@@ -25,6 +25,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPaintEvent,
     QPen,
+    QResizeEvent,
     QTransform,
     QWheelEvent,
 )
@@ -293,7 +294,7 @@ class LoupeView(QWidget):
 
     # -- events --------------------------------------------------------------------------
 
-    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
         self.state = carry_over(self.state, self.fit())
         self._clamp_center()
@@ -507,8 +508,8 @@ class LoupeView(QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(theme.SUGGEST), 2, Qt.PenStyle.DashLine))
         for face in faces:
-            b, label = face if len(face) == 2 and isinstance(face[1], str) else (face, "")  # type: ignore[misc]
-            r = box(b)  # type: ignore[arg-type]
+            b, label = face if len(face) == 2 and isinstance(face[1], str) else (face, "")
+            r = box(b)
             p.drawRoundedRect(r, 4, 4)
             if label:
                 p.save()

@@ -123,9 +123,9 @@ class GalleryDelegate(QStyledItemDelegate):
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        cell = self.content_rect(option.rect)  # type: ignore[attr-defined]
-        selected = bool(option.state & QStyle.StateFlag.State_Selected)  # type: ignore[attr-defined]
-        current = bool(option.state & QStyle.StateFlag.State_HasFocus)  # type: ignore[attr-defined]
+        cell = self.content_rect(option.rect)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        current = bool(option.state & QStyle.StateFlag.State_HasFocus)
 
         group = index.data(GroupRole)
         prev_info, next_info = self._neighbour_info(index, -1), self._neighbour_info(index, +1)
@@ -167,8 +167,8 @@ class GalleryDelegate(QStyledItemDelegate):
         else:
             self._paint_placeholder(painter, box, it)
 
-        self.image_offsets[it.base_key] = image_rect.top() - option.rect.top()  # type: ignore[attr-defined]
-        self.image_lefts[it.base_key] = image_rect.left() - option.rect.left()  # type: ignore[attr-defined]
+        self.image_offsets[it.base_key] = image_rect.top() - option.rect.top()
+        self.image_lefts[it.base_key] = image_rect.left() - option.rect.left()
         self._paint_pair_badge(painter, image_rect, it)
         self.paint_type_badge(painter, image_rect, it.base_key, index.data(TypeRole))
         self.paint_stack(painter, option, image_rect, it.base_key, index.data(StackRole))
@@ -200,8 +200,8 @@ class GalleryDelegate(QStyledItemDelegate):
     @staticmethod
     def grid_rect(option: QStyleOptionViewItem) -> QRect:
         """The whole grid cell around the item (Qt centres the item in it), so bands join."""
-        rect = QRect(option.rect)  # type: ignore[attr-defined]
-        view = option.widget  # type: ignore[attr-defined]
+        rect = QRect(option.rect)
+        view = option.widget
         grid = view.gridSize() if view is not None and hasattr(view, "gridSize") else None
         if grid is None or not grid.isValid() or grid.width() <= rect.width():
             return rect

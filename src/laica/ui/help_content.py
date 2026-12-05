@@ -72,7 +72,7 @@ def licence_texts() -> dict[str, str]:
     root = resources.files("laica.licenses")
     names = sorted(p.name for p in root.iterdir() if p.name.endswith(".txt"))
     names.sort(key=lambda n: n != "README.txt")
-    return {n: root.joinpath(n).read_text(encoding="utf-8", errors="replace") for n in names}
+    return {n: root.joinpath(n).read_bytes().decode("utf-8", errors="replace") for n in names}
 
 QUICK_START_TEMPLATE = """
 <h2>Quick start</h2>

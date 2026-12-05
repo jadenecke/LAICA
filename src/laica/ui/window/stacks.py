@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Hashable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from laica.core import stacks as stack_edits
 from laica.core.imagetypes import stack_name
@@ -19,24 +19,22 @@ from laica.core.stacks import Frame, pano_pairs_needed, recognise
 from laica.imaging.decode_pool import (
     panorama_pair_task,
 )
-from laica.imaging.prefetch import Priority
+from laica.imaging.prefetch import Priority, tagged
 from laica.ui.gallery_model import (
     sort_items,
 )
+from laica.ui.window.base import WindowBase
 from laica.ui.window.common import (
     GALLERY_PAGE,
     LOUPE_PAGE,
     PANO_BATCH,
 )
 
-if TYPE_CHECKING:
-    from laica.ui.main_window import MainWindow
 
-
-class StacksMixin:
+class StacksMixin(WindowBase):
     # -- stacks (feature 004) ------------------------------------------------------------------
 
-    def recognise_stacks(self: MainWindow) -> None:
+    def recognise_stacks(self) -> None:
         """Form the folder's stacks from the camera markings (and, once analysed, the patterns)."""
         if self.session is None or self._shut_down:
             return
@@ -53,11 +51,11 @@ class StacksMixin:
         if self.grouping is not None:
             self.request_regroup(immediate=True)
 
-    def _stack_frames(self: MainWindow) -> list[Frame]:
+    def _stack_frames(self) -> list[Frame]:
         items = [it for it in sort_items(list(self.model.items), SortOrder.CAPTURE_TIME) if not it.missing]
         return [Frame(it.base_key, it.capture_time, it.display_name, it.shot) for it in items]
 
-    def queue_pano_pairs(self: MainWindow) -> None:
+    def queue_pano_pairs(self) -> None:
         """Measure the shifts the panorama rule needs (research T6), after the descriptors and at
         analysis priority; then recognise again with the patterns."""
         if self.session is None or self._shut_down:
@@ -77,10 +75,9 @@ class StacksMixin:
             self._pano_pending.update(batch)
             self._pano_batches[f"{batch[0][0]}|{batch[0][1]}"] = batch
             self.jobs.submit(("pano", f"{batch[0][0]}|{batch[0][1]}"), Priority.ANALYSIS,
-                             lambda pairs=pairs: (gen, self.decode_pool.run(panorama_pair_task, pairs, folder,
-                                                                            cache_dir)))
+                             tagged(gen, self.decode_pool.run, panorama_pair_task, pairs, folder, cache_dir))
 
-    def _on_pano_result(self: MainWindow, key: Hashable, result: Any) -> None:
+    def _on_pano_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
         batch = self._pano_batches.pop(str(key[1]), [])
         if isinstance(result, Exception):
@@ -103,7 +100,7 @@ class StacksMixin:
             self._persist_queue.submit(self.store.save_pano_pairs, self.session.folder_path, rows_to_save)
         self.recognise_stacks()
 
-    def _show_stacks(self: MainWindow, stacks: list[Stack]) -> None:
+    def _show_stacks(self, stacks: list[Stack]) -> None:
         in_gallery = self.stack.currentIndex() == GALLERY_PAGE
         current = self.gallery.list.current_key()
         order = {k: i for i, k in enumerate(self.model.keys())}
@@ -117,7 +114,7 @@ class StacksMixin:
         self.update_sidebar_view()
         self.update_photo_info()
 
-    def _select_key(self: MainWindow, key: str) -> None:
+    def _select_key(self, key: str) -> None:
         """Select ``key``, or its stack's cover when the frame is hidden in a closed stack."""
         if self.model.is_hidden_frame(key):
             st = self.model.stack_of(key)
@@ -126,7 +123,7 @@ class StacksMixin:
         if row is not None:
             self.gallery.list.select_row(row)
 
-    def _on_stack_change(self: MainWindow, change: StackChange, written: tuple[Stack, ...], removed: tuple[str, ...]) -> None:
+    def _on_stack_change(self, change: StackChange, written: tuple[Stack, ...], removed: tuple[str, ...]) -> None:
         """Every applied, undone or redone stack edit (history callback)."""
         by_id = {st.id: st for st in self.stacks}
         dismissed_sets = {frozenset(m) for m in change.dismissed}
@@ -141,25 +138,25 @@ class StacksMixin:
         if self.grouping is not None:
             self.request_regroup(immediate=True)
 
-    def current_stack(self: MainWindow) -> Stack | None:
+    def current_stack(self) -> Stack | None:
         key = self.loupe_key() if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
         return self.model.stack_of(key) if key else None
 
-    def _open_stack_here(self: MainWindow) -> Stack | None:
+    def _open_stack_here(self) -> Stack | None:
         st = self.current_stack() if self.stack.currentIndex() == GALLERY_PAGE else None
         return st if st is not None and st.id in self.model.open_stacks else None
 
-    def _stack_title(self: MainWindow, st: Stack) -> str:
+    def _stack_title(self, st: Stack) -> str:
         it = self.model.item(st.cover)
         return stack_name(st.kind, it.shot if it is not None else None)
 
-    def _stack_frame_label(self: MainWindow, key: str) -> str | None:
+    def _stack_frame_label(self, key: str) -> str | None:
         st = self.model.stack_of(key)
         if st is None:
             return None
         return f"{self._stack_title(st)} · frame {st.members.index(key) + 1} of {len(st.members)}"
 
-    def toggle_stack(self: MainWindow) -> None:
+    def toggle_stack(self) -> None:
         st = self.current_stack()
         if st is None:
             self.notify("This photo is not part of a stack", 2000)
@@ -168,7 +165,7 @@ class StacksMixin:
         else:
             self.open_stack(st)
 
-    def open_stack(self: MainWindow, st: Stack) -> None:
+    def open_stack(self, st: Stack) -> None:
         """Show the stack's frames in place (FR-009); the selection stays on the cover."""
         current = self.gallery.list.current_key() or st.cover
         self.model.open_stacks.add(st.id)
@@ -181,7 +178,7 @@ class StacksMixin:
         self.update_key_hints()
         self.update_sidebar_view()
 
-    def close_stack(self: MainWindow, st: Stack) -> None:
+    def close_stack(self, st: Stack) -> None:
         self.model.open_stacks.discard(st.id)
         self.proxy.refilter()
         self.rejects.recompute()
@@ -190,7 +187,7 @@ class StacksMixin:
         self.update_key_hints()
         self.update_sidebar_view()
 
-    def _apply_stack_change(self: MainWindow, change: StackChange | None, message: str) -> bool:
+    def _apply_stack_change(self, change: StackChange | None, message: str) -> bool:
         if change is None or self.history is None:
             return False
         self.history.apply_stacks(change)
@@ -198,7 +195,7 @@ class StacksMixin:
         self.notify(f"{message} ({undo} undoes)", 2500)
         return True
 
-    def set_stack_cover(self: MainWindow) -> None:
+    def set_stack_cover(self) -> None:
         st = self.current_stack()
         key = self.loupe_key() if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
         if st is None or key is None:
@@ -209,7 +206,7 @@ class StacksMixin:
             return
         self._apply_stack_change(stack_edits.set_cover(st, key), "Cover changed")
 
-    def make_stack(self: MainWindow) -> None:
+    def make_stack(self) -> None:
         """T: one stack of the selected photos; selected stacks are merged (whole) into it."""
         if self.session is None:
             return
@@ -225,7 +222,7 @@ class StacksMixin:
         change = stack_edits.create(keys, self.stacks, self.model.keys(), folder=fkey, shots=shots)
         self._apply_stack_change(change, f"Stack of {len(members)} photos made")
 
-    def take_out_of_stack(self: MainWindow) -> None:
+    def take_out_of_stack(self) -> None:
         keys = self.gallery.list.selected_keys()
         by_stack: dict[str, list[str]] = {}
         for k in keys:
@@ -239,14 +236,14 @@ class StacksMixin:
         for sid, ks in by_stack.items():
             self._apply_stack_change(stack_edits.remove(self.model.stacks[sid], ks), "Taken out of the stack")
 
-    def confirm_stack(self: MainWindow) -> None:
+    def confirm_stack(self) -> None:
         st = self.current_stack()
         if st is None or st.origin is not StackOrigin.SUGGESTED:
             self.notify("No suggested stack here", 2000)
             return
         self._apply_stack_change(stack_edits.confirm(st), f"{self._stack_title(st)} confirmed")
 
-    def dissolve_stack(self: MainWindow) -> None:
+    def dissolve_stack(self) -> None:
         st = self.current_stack()
         if st is None:
             self.notify("This photo is not part of a stack", 2000)

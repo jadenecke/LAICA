@@ -99,7 +99,7 @@ class ComparisonSession:
         self.first = 0
         self.focus = 0
         if focus_key in self.candidates:
-            self.focus = self.candidates.index(focus_key)  # type: ignore[arg-type]
+            self.focus = self.candidates.index(focus_key)
             self._show_focus()
 
     # -- what is shown ---------------------------------------------------------------------

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import (
@@ -33,7 +33,7 @@ from laica.core.subjects import SubjectSign, subject_sign
 from laica.imaging.decode_pool import (
     descriptor_batch_task,
 )
-from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, Priority
+from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, Priority, tagged
 from laica.imaging.thumbnail_cache import THUMB_EDGE
 from laica.ui.compare_view import ComparisonSession, Source
 from laica.ui.gallery_view import DropTarget
@@ -43,6 +43,7 @@ from laica.ui.loupe_view import (
     QUALITY_THUMB,
 )
 from laica.ui.qt_util import run_in_thread
+from laica.ui.window.base import WindowBase
 from laica.ui.window.common import (
     COMPARE_PAGE,
     DESC_BATCH,
@@ -51,14 +52,11 @@ from laica.ui.window.common import (
     REGROUP_DELAY_MS,
 )
 
-if TYPE_CHECKING:
-    from laica.ui.main_window import MainWindow
 
-
-class GroupsMixin:
+class GroupsMixin(WindowBase):
     # -- photo groups (feature 003, research G3) -----------------------------------------------
 
-    def _reset_grouping_work(self: MainWindow) -> None:
+    def _reset_grouping_work(self) -> None:
         self._regroup_timer.stop()
         self._desc_deferred = False
         self._desc_defer_timer.stop()
@@ -71,12 +69,12 @@ class GroupsMixin:
         self._grouping_again = False
 
     @property
-    def grouping_settled(self: MainWindow) -> bool:
+    def grouping_settled(self) -> bool:
         """Metadata read, every photo analysed and the latest suggestion applied."""
         return (self.session is not None and self.metadata_settled and not self._desc_pending
                 and not self._desc_deferred and not self._grouping_busy and not self._regroup_timer.isActive())
 
-    def start_grouping(self: MainWindow) -> None:
+    def start_grouping(self) -> None:
         """After the metadata pass: group by time now, then refine as photos are analysed."""
         if self.session is None or self._shut_down:
             return
@@ -89,7 +87,7 @@ class GroupsMixin:
             return
         self._start_analysis()
 
-    def _viewer_waiting(self: MainWindow) -> bool:
+    def _viewer_waiting(self) -> bool:
         """The large view shows a photo whose image or ±1 neighbours (at the needed size) are missing."""
         if self.stack.currentIndex() != LOUPE_PAGE or self.loupe.key is None:
             return False
@@ -102,14 +100,14 @@ class GroupsMixin:
                 return True
         return False
 
-    def _resume_analysis(self: MainWindow) -> None:
+    def _resume_analysis(self) -> None:
         if not self._desc_deferred or self.session is None or self._shut_down:
             return
         self._desc_deferred = False
         self._desc_defer_timer.stop()
         self._start_analysis()
 
-    def _start_analysis(self: MainWindow) -> None:
+    def _start_analysis(self) -> None:
         self.queue_descriptors()
         if not self._desc_pending:
             self.queue_pano_pairs()
@@ -117,11 +115,11 @@ class GroupsMixin:
             self.subjects.start()  # feature 007: subjects first — the suggestions judge them
             self.rejects.start()  # feature 006: quality measurements
 
-    def descriptors_missing(self: MainWindow) -> list[Item]:
+    def descriptors_missing(self) -> list[Item]:
         return [it for it in self.model.items
                 if not it.missing and it.base_key not in self.descriptors and it.base_key not in self._desc_pending]
 
-    def queue_descriptors(self: MainWindow) -> None:
+    def queue_descriptors(self) -> None:
         """Similarity descriptors for photos without a valid one, after all thumbnail work (P4)."""
         if self.session is None:
             return
@@ -133,10 +131,9 @@ class GroupsMixin:
             self._desc_pending.update(keys)
             self._desc_batches[keys[0]] = keys
             self.jobs.submit(("desc", keys[0]), Priority.ANALYSIS,
-                             lambda batch=batch: (gen, self.decode_pool.run(descriptor_batch_task, batch, folder,
-                                                                            cache_dir)))
+                             tagged(gen, self.decode_pool.run, descriptor_batch_task, batch, folder, cache_dir))
 
-    def _on_descriptor_result(self: MainWindow, key: Hashable, result: Any) -> None:
+    def _on_descriptor_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
         keys = self._desc_batches.pop(str(key[1]), [str(key[1])])
         if isinstance(result, Exception):
@@ -165,7 +162,7 @@ class GroupsMixin:
             self.subjects.start()  # feature 007: subjects first — the suggestions judge them
             self.rejects.start()  # feature 006: quality measurements after the subjects
 
-    def _flush_descriptors(self: MainWindow) -> None:
+    def _flush_descriptors(self) -> None:
         rows, self._desc_buffer = self._desc_buffer, []
         if not rows or self.session is None:
             return
@@ -175,10 +172,10 @@ class GroupsMixin:
         else:
             run_in_thread(self.bridge, lambda: store.save_descriptors(folder, rows), lambda _r: None)
 
-    def request_regroup(self: MainWindow, immediate: bool = False) -> None:
+    def request_regroup(self, immediate: bool = False) -> None:
         self._regroup_timer.start(0 if immediate else REGROUP_DELAY_MS)
 
-    def _resegment(self: MainWindow) -> None:
+    def _resegment(self) -> None:
         """Run ``suggest`` on a worker thread; the result is applied on the GUI thread."""
         if self.session is None or self._shut_down:
             return
@@ -199,7 +196,7 @@ class GroupsMixin:
                                                    subjects=signs),
                       lambda res: self._on_suggested(gen, epoch, res))
 
-    def subject_signs(self: MainWindow) -> dict[str, SubjectSign | None] | None:
+    def subject_signs(self) -> dict[str, SubjectSign | None] | None:
         """Feature 007 (rule 4b): the subject sign of every analysed photo; persons from the found
         faces while face recognition is on. None while subjects are off."""
         sc = self.subjects
@@ -217,7 +214,7 @@ class GroupsMixin:
                 out[key] = subject_sign(sc.info(key), persons)
         return out
 
-    def _on_suggested(self: MainWindow, gen: int, epoch: int, result: object) -> None:
+    def _on_suggested(self, gen: int, epoch: int, result: object) -> None:
         self._grouping_busy = False
         if gen != self._generation or self._shut_down or self.session is None:
             return
@@ -233,7 +230,7 @@ class GroupsMixin:
         self.show_grouping(result)
         self._persist_grouping(old, result)
 
-    def _persist_grouping(self: MainWindow, old: Grouping | None, new: Grouping) -> None:
+    def _persist_grouping(self, old: Grouping | None, new: Grouping) -> None:
         """Write the suggested groups that differ from ``old`` (the catalog's state).
 
         Off the GUI thread; dropped inside the store's transaction if the user edited the
@@ -252,7 +249,7 @@ class GroupsMixin:
         self._persist_queue.submit(store.save_groups, folder, changed, removed, replace_all=replace_all,
                                    only_if=current)
 
-    def show_grouping(self: MainWindow, grouping: Grouping | None, enabled: bool | None = None) -> None:
+    def show_grouping(self, grouping: Grouping | None, enabled: bool | None = None) -> None:
         """Show a grouping in the gallery; the current photo and the selection stay (FR-005)."""
         lst = self.gallery.list
         current = lst.current_key()
@@ -280,15 +277,15 @@ class GroupsMixin:
         if self.rejects.dup_groups or self.rejects.duplicates_everywhere:
             self.rejects.recompute()
 
-    def _sync_band_titles(self: MainWindow) -> None:
+    def _sync_band_titles(self) -> None:
         on = self.model.groups_shown and self.model.groups_enabled and not self.gallery.list.group_rows
         self.gallery.set_band_titles(on)
 
     @property
-    def groups_visible(self: MainWindow) -> bool:
+    def groups_visible(self) -> bool:
         return self.model.groups_shown
 
-    def toggle_type_badges(self: MainWindow) -> None:
+    def toggle_type_badges(self) -> None:
         """Type badges on the thumbnails on / off (feature 004), remembered."""
         on = not self.gallery.delegate.show_type_badges
         self.gallery.delegate.show_type_badges = on
@@ -297,7 +294,7 @@ class GroupsMixin:
         self.gallery.list.viewport().update()
         self.notify("Type badges shown" if on else "Type badges hidden", 2000)
 
-    def toggle_groups(self: MainWindow) -> None:
+    def toggle_groups(self) -> None:
         on = not self.model.groups_enabled
         if not self.store.read_only:
             self.store.set_setting("view.groups", "true" if on else "false")
@@ -309,7 +306,7 @@ class GroupsMixin:
 
     # -- correcting groups (US2) ---------------------------------------------------------------
 
-    def _can_edit_groups(self: MainWindow) -> bool:
+    def _can_edit_groups(self) -> bool:
         if self.session is None or self.history is None or self.grouping is None:
             return False
         if not self.groups_visible:
@@ -320,13 +317,13 @@ class GroupsMixin:
             return False
         return True
 
-    def current_group(self: MainWindow) -> Group | None:
+    def current_group(self) -> Group | None:
         if self.grouping is None:
             return None
         key = self.loupe.key if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
         return self.grouping.find(key) if key else None
 
-    def apply_grouping_change(self: MainWindow, result: tuple[Grouping, GroupingChange] | None) -> bool:
+    def apply_grouping_change(self, result: tuple[Grouping, GroupingChange] | None) -> bool:
         """Apply a user edit through the shared history (undoable, saved at once)."""
         if result is None or self.history is None:
             return False
@@ -335,7 +332,7 @@ class GroupsMixin:
         self.history.apply_grouping(change)
         return True
 
-    def _on_grouping_change(self: MainWindow, change: GroupingChange, groups: tuple[Group, ...],
+    def _on_grouping_change(self, change: GroupingChange, groups: tuple[Group, ...],
                             removed: tuple[str, ...]) -> None:
         """Every applied, undone or redone grouping edit (history callback)."""
         if self.grouping is None or self.session is None:
@@ -343,7 +340,7 @@ class GroupsMixin:
         self._grouping_epoch += 1
         self.show_grouping(self.grouping.replaced(removed, groups))
 
-    def merge_group(self: MainWindow, direction: int) -> None:
+    def merge_group(self, direction: int) -> None:
         if not self._can_edit_groups():
             return
         assert self.grouping is not None
@@ -355,7 +352,7 @@ class GroupsMixin:
         self.apply_grouping_change(merge(self.grouping, g, other))
         self.notify(f"Merged with the {'next' if direction > 0 else 'previous'} group", 2000)
 
-    def split_group(self: MainWindow) -> None:
+    def split_group(self) -> None:
         if not self._can_edit_groups():
             return
         assert self.grouping is not None
@@ -369,7 +366,7 @@ class GroupsMixin:
         self.apply_grouping_change(split(self.grouping, g, key, stacks=self.stacks))
         self.notify("Group split", 2000)
 
-    def move_to_group(self: MainWindow, direction: int) -> None:
+    def move_to_group(self, direction: int) -> None:
         if not self._can_edit_groups():
             return
         assert self.grouping is not None
@@ -384,7 +381,7 @@ class GroupsMixin:
             self.notify(f"Moved {n} photo{'s' if n != 1 else ''} to the {'next' if direction > 0 else 'previous'} group",
                         2000)
 
-    def on_group_drop(self: MainWindow, keys: list[str], target: DropTarget) -> None:
+    def on_group_drop(self, keys: list[str], target: DropTarget) -> None:
         """Drag and drop (FR-013): into the target group, or a new group at a boundary."""
         if not self._can_edit_groups():
             return
@@ -394,7 +391,7 @@ class GroupsMixin:
             return
         self.apply_grouping_change(move(self.grouping, keys, group, stacks=self.stacks))
 
-    def start_rename(self: MainWindow) -> None:
+    def start_rename(self) -> None:
         """F2 / click / pill double-click: edit the current group's name in the sidebar (US5)."""
         if not self._can_edit_groups():
             return
@@ -411,7 +408,7 @@ class GroupsMixin:
         if not self.gallery.list.start_rename(g.id, self.grouping.display_name(g), min(rows)):
             self._renaming = None
 
-    def finish_rename(self: MainWindow, group_id: str, text: str) -> None:
+    def finish_rename(self, group_id: str, text: str) -> None:
         gid = group_id or self._renaming
         self._renaming = None
         g = self.grouping.by_id(gid) if self.grouping is not None and gid else None
@@ -426,7 +423,7 @@ class GroupsMixin:
         self.update_photo_info()
         self.focus_main_view()
 
-    def _selected_groups(self: MainWindow) -> list[Group]:
+    def _selected_groups(self) -> list[Group]:
         if self.grouping is None:
             return []
         groups: dict[str, Group] = {}
@@ -436,7 +433,7 @@ class GroupsMixin:
                 groups.setdefault(g.id, g)
         return list(groups.values())
 
-    def merge_selected_groups(self: MainWindow) -> None:
+    def merge_selected_groups(self) -> None:
         """J: the groups of all selected photos become one group (undoable)."""
         if not self._can_edit_groups():
             return
@@ -448,7 +445,7 @@ class GroupsMixin:
         if self.apply_grouping_change(merge_many(self.grouping, groups)):
             self.notify(f"Merged {len(groups)} groups", 2500)
 
-    def group_from_selection(self: MainWindow) -> None:
+    def group_from_selection(self) -> None:
         """Shift+J: exactly the selected photos form a new group of their own (undoable)."""
         if not self._can_edit_groups():
             return
@@ -462,7 +459,7 @@ class GroupsMixin:
 
     # -- right-click menu ---------------------------------------------------------------------
 
-    def gallery_menu(self: MainWindow) -> QMenu:
+    def gallery_menu(self) -> QMenu:
         """The gallery's right-click menu: the actions for the selected photos and their group."""
         menu = QMenu(self)
         groups_ok = self.groups_visible and not self.store.read_only and self.grouping is not None
@@ -521,7 +518,7 @@ class GroupsMixin:
         add(menu, "file.copy_path", key is not None)
         return menu
 
-    def _menu_add(self: MainWindow, target: QMenu, aid: str, enabled: bool = True, title: str | None = None,
+    def _menu_add(self, target: QMenu, aid: str, enabled: bool = True, title: str | None = None,
                   run: Callable[[], None] | None = None) -> QAction:
         """A right-click menu entry for a registered action (its key shown on the right); ``run``
         replaces the action's callback where the menu knows its target better."""
@@ -536,7 +533,7 @@ class GroupsMixin:
             qa.triggered.connect(lambda _=False, a=aid: self.registry.trigger(a))
         return qa
 
-    def people_menu(self: MainWindow) -> QMenu:
+    def people_menu(self) -> QMenu:
         """The People list's right-click menu, for the selected row (context P actions)."""
         menu = QMenu(self)
         sec = self.sidebar.people
@@ -564,19 +561,19 @@ class GroupsMixin:
         add(menu, "people.library", True)
         return menu
 
-    def show_people_menu(self: MainWindow, global_pos: Any) -> None:
+    def show_people_menu(self, global_pos: Any) -> None:
         menu = self.people_menu()
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.popup(global_pos)
 
-    def show_gallery_menu(self: MainWindow, global_pos: Any) -> None:
+    def show_gallery_menu(self, global_pos: Any) -> None:
         if self.session is None:
             return
         menu = self.gallery_menu()
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.popup(global_pos)
 
-    def on_group_merge_drop(self: MainWindow, dragged_id: str, target_id: str) -> None:
+    def on_group_merge_drop(self, dragged_id: str, target_id: str) -> None:
         """A group dragged by its name onto another group: one merged group (undoable)."""
         if not self._can_edit_groups():
             return
@@ -588,7 +585,7 @@ class GroupsMixin:
         if self.apply_grouping_change(merge(self.grouping, a, b)):
             self.notify(f"Merged into “{name}”", 2500)
 
-    def ask_regroup(self: MainWindow) -> bool:
+    def ask_regroup(self) -> bool:
         box = QMessageBox(QMessageBox.Icon.Question, "Regroup folder",
                           "Group this folder automatically again?\n\nAll manual group changes and group names "
                           "are discarded. Marks and ratings stay. You can undo this.", parent=self)
@@ -597,7 +594,7 @@ class GroupsMixin:
         box.exec()
         return box.clickedButton() is ok
 
-    def regroup(self: MainWindow) -> None:
+    def regroup(self) -> None:
         if not self._can_edit_groups() or not self.ask_regroup():
             return
         assert self.grouping is not None
@@ -610,10 +607,10 @@ class GroupsMixin:
 
     # -- group gallery, rejecting groups, key hints (US7) --------------------------------------
 
-    def toggle_group_gallery(self: MainWindow) -> None:
+    def toggle_group_gallery(self) -> None:
         self.set_group_gallery(not self.gallery.list.group_rows)
 
-    def set_group_gallery(self: MainWindow, on: bool) -> None:
+    def set_group_gallery(self, on: bool) -> None:
         """Gallery (fix the groups) ↔ group gallery (a row per group: pick the best of each)."""
         if on and (self.session is None or self.grouping is None):
             self.notify("Groups are not ready yet", 2500)
@@ -633,7 +630,7 @@ class GroupsMixin:
         self.update_key_hints()
         self.notify("Group gallery: pick the best photo of each group" if on else "Gallery: fix the groups", 2500)
 
-    def _group_header_text(self: MainWindow, group_id: str) -> tuple[str, str]:
+    def _group_header_text(self, group_id: str) -> tuple[str, str]:
         g = self.grouping.by_id(group_id) if self.grouping is not None else None
         if g is None:
             return ("Not grouped yet", "")
@@ -645,20 +642,22 @@ class GroupsMixin:
         detail = f"{n} photo{'s' if n != 1 else ''}   ✓ {kept}   ✕ {rejected}   ○ {unmarked}"
         return self.grouping.display_name(g), detail  # type: ignore[union-attr]
 
-    def _group_header_buttons(self: MainWindow) -> list[tuple[str, str]]:
-        label = lambda aid: self.registry.action(aid).chords[0].label()  # noqa: E731
+    def _group_header_buttons(self) -> list[tuple[str, str]]:
+        def label(aid: str) -> str:
+            return self.registry.action(aid).chords[0].label()
+
         return [("compare", f"Compare  {label('compare.open')}"),
                 ("reject_rest", f"Reject unmarked  {label('group.reject_rest')}"),
                 ("reject_all", f"Reject group  {label('group.reject_all')}")]
 
-    def on_group_header_action(self: MainWindow, group_id: str, action: str) -> None:
+    def on_group_header_action(self, group_id: str, action: str) -> None:
         if action == "compare":
             self.open_compare()
         elif action in ("reject_rest", "reject_all"):
             self.reject_group(unmarked_only=action == "reject_rest", group_id=group_id)
         self.focus_main_view()
 
-    def reject_group(self: MainWindow, unmarked_only: bool, group_id: str | None = None) -> None:
+    def reject_group(self, unmarked_only: bool, group_id: str | None = None) -> None:
         """Reject the group's unmarked photos (Shift+X) or all of them (Mod+Shift+X); undoable."""
         if self.session is None or self.history is None or self.grouping is None:
             return
@@ -689,15 +688,15 @@ class GroupsMixin:
             self.group_step(+1)  # done with this group: on to the next one
 
     @property
-    def key_hints_on(self: MainWindow) -> bool:
+    def key_hints_on(self) -> bool:
         return self.store.get_bool("view.key_hints")
 
-    def toggle_key_hints(self: MainWindow) -> None:
+    def toggle_key_hints(self) -> None:
         if not self.store.read_only:
             self.store.set_setting("view.key_hints", "false" if self.key_hints_on else "true")
         self.update_key_hints()
 
-    def update_key_hints(self: MainWindow) -> None:
+    def update_key_hints(self) -> None:
         page = self.stack.currentIndex()
         situation = {LOUPE_PAGE: "loupe", COMPARE_PAGE: "compare"}.get(page, "")
         if page == GALLERY_PAGE:
@@ -718,11 +717,11 @@ class GroupsMixin:
             return
         self.key_hints.show_for(situation)
 
-    def _group_id(self: MainWindow, key: str) -> str | None:
+    def _group_id(self, key: str) -> str | None:
         info = self.model.group_info(key)
         return info.group_id if info is not None else None
 
-    def group_step(self: MainWindow, direction: int) -> None:
+    def group_step(self, direction: int) -> None:
         """First photo of the next / previous group (or of the current one), within the filter."""
         if self.session is None or self.proxy.rowCount() == 0:
             return
@@ -762,12 +761,12 @@ class GroupsMixin:
         else:
             self.gallery.list.select_row(target)
 
-    def after_metadata_pass(self: MainWindow) -> None:
+    def after_metadata_pass(self) -> None:
         self._maybe_offer_restore()
 
     # -- comparison (US3) -------------------------------------------------------------------
 
-    def open_compare(self: MainWindow) -> None:
+    def open_compare(self) -> None:
         """Compare the current group's candidates (research G9) in the 2×2 grid."""
         if self.session is None or self.grouping is None:
             self.notify("Groups are not ready yet", 2500)
@@ -803,28 +802,32 @@ class GroupsMixin:
         self.update_sidebar_view()
         self.update_photo_info()
 
-    def _compare_units(self: MainWindow, members: Sequence[str]) -> list[str]:
+    def _compare_units(self, members: Sequence[str]) -> list[str]:
         """A group's comparison candidates: single photos and closed stacks (by their cover)."""
         return [k for k in members if not self.model.is_hidden_frame(k)]
 
-    def _compare_do(self: MainWindow, fn: Callable[[ComparisonSession], None]) -> None:
+    def _compare_do(self, fn: Callable[[ComparisonSession], None]) -> None:
         if self.compare.session is not None:
             fn(self.compare.session)
             self.compare.changed()
 
-    def _compare_pointer(self: MainWindow) -> Any:
+    def _compare_focus(self, dx: int, dy: int) -> None:
+        """Arrow keys in the comparison: move the focus to the neighbouring cell."""
+        self._compare_do(lambda s: s.move_focus(dx, dy))
+
+    def _compare_pointer(self) -> Any:
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QCursor
 
         p = self.compare.mapFromGlobal(QCursor.pos())
         return QPointF(p) if self.compare.rect().contains(p) else None
 
-    def _on_compare_changed(self: MainWindow) -> None:
+    def _on_compare_changed(self) -> None:
         self._feed_compare()
         self.update_sidebar_view()
         self.update_photo_info()
 
-    def _feed_compare(self: MainWindow) -> None:
+    def _feed_compare(self) -> None:
         """Images for the shown photos (best available now, better ones requested)."""
         s = self.compare.session
         if s is None:
@@ -848,7 +851,7 @@ class GroupsMixin:
             if zoomed and key in shown and best is None:
                 self.previews.request(key, None, prio)
 
-    def _sync_compare(self: MainWindow, change: DecisionChange) -> None:
+    def _sync_compare(self, change: DecisionChange) -> None:
         """Rejected candidates leave the grid; undone rejections come back at their place."""
         s = self.compare.session
         if s is None:
@@ -864,23 +867,23 @@ class GroupsMixin:
                 changed |= s.restore(key)
         self.compare.changed() if changed else self.compare.update()
 
-    def _compare_mark(self: MainWindow, mark: Mark) -> None:
+    def _compare_mark(self, mark: Mark) -> None:
         s = self.compare.session
         if s is None or self.session is None or self.history is None or s.focus_key is None:
             return
         self.history.apply(mark_change(self.session, self.expand_closed_stacks([s.focus_key]), mark))
 
-    def compare_remove(self: MainWindow) -> None:
+    def compare_remove(self) -> None:
         """X: the focused photo is rejected and leaves the grid (spec clarification)."""
         self._compare_mark(Mark.REJECT)
 
-    def _compare_rate(self: MainWindow, rating: int) -> None:
+    def _compare_rate(self, rating: int) -> None:
         s = self.compare.session
         if s is None or self.session is None or self.history is None or s.focus_key is None:
             return
         self.history.apply(rating_change(self.session, self.expand_closed_stacks([s.focus_key]), rating))
 
-    def compare_threshold(self: MainWindow, n: int) -> None:
+    def compare_threshold(self, n: int) -> None:
         """Shift+1–5: candidates with at least n stars; Shift+0: all photos of the group."""
         s = self.compare.session
         g = self.grouping.by_id(s.group_id) if s is not None and self.grouping is not None else None
@@ -898,7 +901,7 @@ class GroupsMixin:
             self.store.set_setting("compare.min_rating", str(n))
         self.compare.changed()
 
-    def compare_finish(self: MainWindow) -> None:
+    def compare_finish(self) -> None:
         """Enter: the remaining candidates are kept (one undoable step), then back (FR-023)."""
         s = self.compare.session
         if s is not None and s.candidates and self.session is not None and self.history is not None:
@@ -907,7 +910,7 @@ class GroupsMixin:
             self.notify(f"Kept {n} photo{'s' if n != 1 else ''}", 2500)
         self.close_compare()
 
-    def close_compare(self: MainWindow) -> None:
+    def close_compare(self) -> None:
         """Back to the gallery on the focused photo."""
         if self.stack.currentIndex() != COMPARE_PAGE:
             return
@@ -930,7 +933,7 @@ class GroupsMixin:
 
     # -- export (feature 003 US4) ------------------------------------------------------------
 
-    def export_dialog(self: MainWindow) -> Any:
+    def export_dialog(self) -> Any:
         """The export overview for the current folder (not shown yet), or None with a message."""
         if self.session is None or self.history is None:
             return None
@@ -956,7 +959,7 @@ class GroupsMixin:
         dialog.finished.connect(lambda _code: setattr(self, "_export_dialog", None))
         return dialog
 
-    def open_export(self: MainWindow) -> None:
+    def open_export(self) -> None:
         dialog = self.export_dialog()
         if dialog is None:
             return
@@ -966,12 +969,12 @@ class GroupsMixin:
             self._export_dialog = None
         self.focus_main_view()
 
-    def _export_call(self: MainWindow, name: str) -> None:
+    def _export_call(self, name: str) -> None:
         dialog = self._export_dialog
         if dialog is not None:
             getattr(dialog, name)()
 
-    def rename_group_by_id(self: MainWindow, group_id: str, name: str) -> None:
+    def rename_group_by_id(self, group_id: str, name: str) -> None:
         """A rename from the export overview: an ordinary, undoable grouping change."""
         if self.grouping is None or self.store.read_only:
             return
@@ -981,7 +984,7 @@ class GroupsMixin:
 
             self.apply_grouping_change(rename(self.grouping, g, name))
 
-    def _on_exported(self: MainWindow, plan: Any, result: Any) -> None:
+    def _on_exported(self, plan: Any, result: Any) -> None:
         """Record the moved photos (export log), forget them in undo, refresh the gallery (G13)."""
         if self.session is None:
             return
@@ -994,12 +997,12 @@ class GroupsMixin:
         self.notify(f"Exported {n} photo{'s' if n != 1 else ''} to {plan.target}", 5000)
         self._rescan()
 
-    def _finalize_call(self: MainWindow, name: str) -> None:
+    def _finalize_call(self, name: str) -> None:
         dialog = getattr(self, "_finalize_dialog", None)
         if dialog is not None:
             getattr(dialog, name)()
 
-    def focus_main_view(self: MainWindow) -> None:
+    def focus_main_view(self) -> None:
         if self.stack.currentIndex() == GALLERY_PAGE:
             self.gallery.list.setFocus()
         elif self.stack.currentIndex() == LOUPE_PAGE:
@@ -1009,14 +1012,14 @@ class GroupsMixin:
 
     # -- sorting -------------------------------------------------------------------------
 
-    def set_sort_order(self: MainWindow, order: SortOrder) -> None:
+    def set_sort_order(self, order: SortOrder) -> None:
         if self.session is None:
             return
         self.session.sort_order = order
         self._resort(order)
         self._save_view_state()
 
-    def _resort(self: MainWindow, order: SortOrder) -> None:
+    def _resort(self, order: SortOrder) -> None:
         current = self.gallery.list.current_key()
         selected = set(self.gallery.list.selected_keys())
         self.model.sort_by(order)
@@ -1026,7 +1029,7 @@ class GroupsMixin:
         self.gallery.list.update_current_group()
         self.update_photo_info()  # the Group section depends on the order (groups need capture time)
 
-    def _restore_selection(self: MainWindow, current: str | None, selected: set[str]) -> None:
+    def _restore_selection(self, current: str | None, selected: set[str]) -> None:
         lst = self.gallery.list
         sm = lst.selectionModel()
         sm.clearSelection()

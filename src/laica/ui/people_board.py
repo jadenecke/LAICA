@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, QSize, Qt
@@ -41,7 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core import faces as fz
-from laica.core.models import ExampleFace, Face, FaceState
+from laica.core.models import ExampleFace, Face, FaceState, Person
 from laica.ui.face_image import face_image
 from laica.ui.people_section import PeopleList, PeopleRow, RowRole
 
@@ -202,7 +203,8 @@ class PeopleWindow(QDialog):
         super().__init__(parent)
         self.people = people
         self.window_ = parent
-        self.name_prompt = name_prompt or getattr(parent, "_name_prompt", lambda _c: None)
+        self.name_prompt: Callable[[str], str | None] = (
+            name_prompt or getattr(parent, "_name_prompt", None) or (lambda _c: None))
         self.menu_add = menu_add
         self.scope = scope
         self.order: list[str] = []  # every key seen, in board order (gone keys keep their place)
@@ -328,6 +330,7 @@ class PeopleWindow(QDialog):
             w = item.widget() if item is not None else None
             if w is not None:
                 w.deleteLater()
+        spec: tuple[tuple[str, Callable[[], None]], ...]
         if self.scope == FOLDER:
             spec = (("Merge  M", self.merge_selected), ("Name  F2", self.name_current),
                     ("Look-alikes first  S", self.similar_first), ("Look-alike order  O", self.reorder),
@@ -400,7 +403,7 @@ class PeopleWindow(QDialog):
         """Every person of the library (all folders)."""
         store = self.people.store
 
-        def read() -> tuple[list, dict[str, int], dict[str, list[tuple[str, int]]], dict[str, bytes | None],
+        def read() -> tuple[list[Person], dict[str, int], dict[str, list[tuple[str, int]]], dict[str, bytes | None],
                             dict[str, list[ExampleFace]]]:
             persons = store.persons()
             return (persons, store.face_counts(), {p.id: store.person_folders(p.id) for p in persons},
@@ -540,7 +543,8 @@ class PeopleWindow(QDialog):
 
     def current_key(self) -> str | None:
         item = self.grid.currentItem()
-        return item.data(RowRole).key if item is not None else None
+        key: str | None = item.data(RowRole).key if item is not None else None
+        return key
 
     def current_person(self) -> str | None:
         key = self.current_key()
@@ -617,7 +621,8 @@ class PeopleWindow(QDialog):
                 f"{len(elsewhere)} of these faces are in other folders. Moving them to {name} cannot be undone "
                 "(faces of the open folder can)."):
             return
-        self._anchor = self.order.index(self.current_key()) + 1 if self.current_key() in self.order else None
+        current = self.current_key()
+        self._anchor = self.order.index(current) + 1 if current is not None and current in self.order else None
         try:
             self._say(self.people.move_faces_to(faces, name))
         except ValueError as exc:
@@ -702,7 +707,8 @@ class PeopleWindow(QDialog):
         if self.scope == LIBRARY:
             self.delete_current()
             return
-        keys = self.selected_keys() or ([self.current_key()] if self.current_key() else [])
+        current = self.current_key()
+        keys = self.selected_keys() or ([current] if current else [])
         messages = [self.people.ignore(k) for k in keys if self.faces_of(k)]
         if messages:
             self._say(messages[0] if len(messages) == 1 else f"Faces of {len(messages)} tiles forgotten / ignored")
@@ -748,7 +754,7 @@ class PeopleWindow(QDialog):
         chosen = [ExampleFace(keep, e.vector, e.year, e.source) for e in fz.stored_examples(unique)]
         moved = 0
         for other in others:
-            moved += self.people.sync(lambda other=other: store.merge_person(keep, other, chosen))
+            moved += self.people.sync(partial(store.merge_person, keep, other, chosen))
         self.people.reload_library()
         self._say(f"Merged into {self.label(keep)} ({moved} faces)")
         self.rebuild()

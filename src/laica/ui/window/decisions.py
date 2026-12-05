@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from laica.core.faces import FilterMode
 from laica.core.history import mark_change
@@ -18,6 +17,7 @@ from laica.core.models import (
 from laica.ui.gallery_model import (
     TYPE_FILTERS,
 )
+from laica.ui.window.base import WindowBase
 from laica.ui.window.common import (
     COMPARE_PAGE,
     LOUPE_PAGE,
@@ -25,14 +25,11 @@ from laica.ui.window.common import (
     TYPE_FILTER_BY_CHIP,
 )
 
-if TYPE_CHECKING:
-    from laica.ui.main_window import MainWindow
 
-
-class DecisionsMixin:
+class DecisionsMixin(WindowBase):
     # -- decisions (US2) -----------------------------------------------------------------
 
-    def decision_targets(self: MainWindow) -> list[str]:
+    def decision_targets(self) -> list[str]:
         if self.stack.currentIndex() == LOUPE_PAGE:
             key = self.loupe_key()
             return self.expand_closed_stacks([key]) if key else []
@@ -42,7 +39,7 @@ class DecisionsMixin:
             keys = [cur] if cur else []
         return self.expand_closed_stacks(keys)
 
-    def expand_closed_stacks(self: MainWindow, keys: list[str]) -> list[str]:
+    def expand_closed_stacks(self, keys: list[str]) -> list[str]:
         """A closed stack's tile stands for all its frames (feature 004, FR-010)."""
         out: dict[str, None] = {}
         for k in keys:
@@ -53,10 +50,10 @@ class DecisionsMixin:
                 out[k] = None
         return list(out)
 
-    def loupe_key(self: MainWindow) -> str | None:
+    def loupe_key(self) -> str | None:
         return self.loupe.key
 
-    def set_mark(self: MainWindow, mark: Mark) -> None:
+    def set_mark(self, mark: Mark) -> None:
         if self.session is None or self.history is None:
             return
         keys = [k for k in self.decision_targets() if self.model.item(k) is not None]
@@ -78,7 +75,7 @@ class DecisionsMixin:
             return
         self.after_decision(keys, base_row, advance)
 
-    def after_decision(self: MainWindow, keys: list[str], base_row: int | None, advance: bool) -> None:
+    def after_decision(self, keys: list[str], base_row: int | None, advance: bool) -> None:
         """Keep the selection sensible after a decision (filters, auto-advance)."""
         if self.stack.currentIndex() == LOUPE_PAGE:
             if advance:
@@ -92,7 +89,8 @@ class DecisionsMixin:
             return
         still_visible = current is not None and self.proxy.row_of(current) is not None
         if advance:
-            row = (self.proxy.row_of(current) + 1) if still_visible and current else base_row
+            now = self.proxy.row_of(current) if current else None
+            row = now + 1 if still_visible and now is not None else base_row
         elif not still_visible:
             row = base_row
         else:
@@ -103,23 +101,23 @@ class DecisionsMixin:
 
     # -- filters (FR-019) ------------------------------------------------------------------
 
-    def set_mark_filter(self: MainWindow, mark: Mark | None) -> None:
+    def set_mark_filter(self, mark: Mark | None) -> None:
         self._apply_filter(lambda: self.proxy.set_mark_filter(mark))
 
-    def set_min_rating(self: MainWindow, rating: int) -> None:
+    def set_min_rating(self, rating: int) -> None:
         self._apply_filter(lambda: self.proxy.set_min_rating(rating))
 
-    def set_unrated_only(self: MainWindow, on: bool) -> None:
+    def set_unrated_only(self, on: bool) -> None:
         self._apply_filter(lambda: self.proxy.set_unrated_only(on))
 
-    def set_type_filter(self: MainWindow, name: str | None) -> None:
+    def set_type_filter(self, name: str | None) -> None:
         """Mod+5…Mod+8 (feature 004, FR-019): composites / brackets / panoramas / plain photos;
         the same key (or chip) again switches the type filter off."""
         if name == self.proxy.type_filter:
             name = None
         self._apply_filter(lambda: self.proxy.set_type_filter(name))
 
-    def jump_stack(self: MainWindow, step: int) -> None:
+    def jump_stack(self, step: int) -> None:
         """Alt+Shift+Down / Up (FR-020): the next / previous stack in gallery order."""
         in_loupe = self.stack.currentIndex() == LOUPE_PAGE
         current = self.loupe.key if in_loupe else self.gallery.list.current_key()
@@ -143,7 +141,7 @@ class DecisionsMixin:
                 return
         self.notify("No next stack" if step > 0 else "No previous stack", 2000)
 
-    def clear_filters(self: MainWindow) -> None:
+    def clear_filters(self) -> None:
         if not self.proxy.active:
             st = self._open_stack_here()
             if st is not None:  # Escape without a filter closes the open stack
@@ -151,7 +149,7 @@ class DecisionsMixin:
             return
         self._apply_filter(self.proxy.clear_filters)
 
-    def on_filter_chip(self: MainWindow, name: str) -> None:
+    def on_filter_chip(self, name: str) -> None:
         """A sidebar filter chip (FR-040): the same as its key; an active chip switches off."""
         marks = {"Kept": ("filter.mark_kept", Mark.KEEP), "Rejected": ("filter.mark_rejected", Mark.REJECT),
                  "Unmarked": ("filter.mark_unmarked", Mark.NONE)}
@@ -174,7 +172,7 @@ class DecisionsMixin:
             self.toggle_suggested_filter()
         self.focus_main_view()
 
-    def _apply_filter(self: MainWindow, change: Callable[[], None]) -> None:
+    def _apply_filter(self, change: Callable[[], None]) -> None:
         in_loupe = self.stack.currentIndex() == LOUPE_PAGE
         current = self.loupe.key if in_loupe else self.gallery.list.current_key()
         change()
@@ -194,7 +192,7 @@ class DecisionsMixin:
             self.gallery.list.select_row(row)
         self._on_visible_changed()
 
-    def update_filter_label(self: MainWindow) -> None:
+    def update_filter_label(self) -> None:
         """The active filter, in the status bar's filter item (FR-019; feature 008)."""
         parts = []
         names = {Mark.KEEP: "Kept", Mark.REJECT: "Rejected", Mark.NONE: "Unmarked"}
@@ -229,12 +227,12 @@ class DecisionsMixin:
             self.status.set_filter(None)
         self.update_sidebar_view()
 
-    def toggle_auto_advance(self: MainWindow) -> None:
+    def toggle_auto_advance(self) -> None:
         value = not self.store.get_bool("auto_advance")
         self.store.set_setting("auto_advance", "true" if value else "false")
         self.notify(f"Auto-advance {'on' if value else 'off'}", 3000)
 
-    def undo(self: MainWindow) -> None:
+    def undo(self) -> None:
         if self.history is None:
             return
         change = self.history.undo()
@@ -245,7 +243,7 @@ class DecisionsMixin:
                 self._board_dialog.last_report = f"Undone: {self._describe(change)}"
                 self._board_dialog.report.setText(self._board_dialog.last_report)
 
-    def redo(self: MainWindow) -> None:
+    def redo(self) -> None:
         if self.history is None:
             return
         change = self.history.redo()
@@ -264,7 +262,7 @@ class DecisionsMixin:
         what = {"mark": "mark", "rating": "rating", "restore": "restore"}[change.kind.value]
         return f"{what} on {n} photo{'s' if n != 1 else ''}"
 
-    def _reveal(self: MainWindow, change: DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange) -> None:
+    def _reveal(self, change: DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange) -> None:
         if isinstance(change, GroupingChange | StackChange | PeopleChange | SuggestionChange):
             return  # the selection stays where the user is
         if self.stack.currentIndex() in (LOUPE_PAGE, COMPARE_PAGE) or not change.item_keys:
@@ -280,7 +278,7 @@ class DecisionsMixin:
             for r in rows[1:]:
                 sm.select(self.proxy.index(r, 0), QItemSelectionModel.SelectionFlag.Select)
 
-    def _on_history_change(self: MainWindow, change: DecisionChange) -> None:
+    def _on_history_change(self, change: DecisionChange) -> None:
         self.rejects.recompute()  # feature 006: decisions decide who is in the section
         self.model.refresh(change.item_keys)
         self.update_counts()
@@ -288,7 +286,7 @@ class DecisionsMixin:
             self.update_filter_label()
         self.on_decisions_changed(change)
 
-    def on_decisions_changed(self: MainWindow, change: DecisionChange) -> None:
+    def on_decisions_changed(self, change: DecisionChange) -> None:
         if self.gallery.list.group_rows:
             self.gallery.list.viewport().update()  # header counts
         if self.stack.currentIndex() == COMPARE_PAGE:
@@ -299,7 +297,7 @@ class DecisionsMixin:
 
     # -- finalize (US5) ------------------------------------------------------------------
 
-    def open_finalize(self: MainWindow) -> None:
+    def open_finalize(self) -> None:
         if self.session is None or self.history is None or self.store.read_only:
             return
         from laica.core.finalize import system_trash
@@ -317,9 +315,9 @@ class DecisionsMixin:
             accepted = dialog.exec() == FinalizeDialog.DialogCode.Accepted
         finally:
             self._finalize_dialog = None
-        if accepted and dialog.result is not None:
-            self.store.apply_finalize_result(self.session.folder_path, dialog.result, dialog.plan)
-            self.last_finalize_result = dialog.result
+        if accepted and dialog.removal_result is not None:
+            self.store.apply_finalize_result(self.session.folder_path, dialog.removal_result, dialog.plan)
+            self.last_finalize_result = dialog.removal_result
             self._rescan()
         finished = accepted and dialog.finished_without_removal
         self.update_counts()
@@ -334,7 +332,7 @@ class DecisionsMixin:
             if self._offer_export("Export the kept photos now?"):
                 self.open_export()
 
-    def _offer_export(self: MainWindow, text: str) -> bool:
+    def _offer_export(self, text: str) -> bool:
         """Yes (Enter) / No (Esc) after finishing; tests answer with ``_export_offer_override``."""
         override = getattr(self, "_export_offer_override", None)
         if override is not None:

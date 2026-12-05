@@ -93,7 +93,7 @@ class Action:
     title: str
     chords: list[Chord]
     contexts: frozenset[str]
-    callback: Callable[[], None] | None = None
+    callback: Callable[[], object] | None = None
     enabled: Callable[[], bool] = field(default=lambda: True)
     group: str = "General"
     default_chords: list[Chord] = field(default_factory=list)
@@ -226,7 +226,7 @@ class ActionRegistry(QObject):
         title: str,
         keys: Iterable[str],
         contexts: Iterable[str],
-        callback: Callable[[], None] | None = None,
+        callback: Callable[[], object] | None = None,
         *,
         enabled: Callable[[], bool] | None = None,
         group: str = "General",

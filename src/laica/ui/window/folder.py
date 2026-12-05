@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import (
@@ -39,11 +39,12 @@ from laica.imaging.decode_pool import (
     metadata_batch_task,
     thumbnail_task,
 )
-from laica.imaging.prefetch import Priority
+from laica.imaging.prefetch import Priority, tagged
 from laica.imaging.previews import PreviewImage, load_preview
 from laica.imaging.thumbnail_cache import THUMB_EDGE, cache_key
 from laica.ui.qt_util import packed_to_qimage, pil_to_qimage, run_in_thread
 from laica.ui.restore_banner import RestoreBanner
+from laica.ui.window.base import WindowBase
 from laica.ui.window.common import (
     EMPTY_PAGE,
     FIRST_PAINT_GRACE_MS,
@@ -52,20 +53,17 @@ from laica.ui.window.common import (
     valid_descriptors,
 )
 
-if TYPE_CHECKING:
-    from laica.ui.main_window import MainWindow
 
-
-class FolderMixin:
+class FolderMixin(WindowBase):
     # -- opening a folder ----------------------------------------------------------------
 
-    def choose_folder(self: MainWindow) -> None:
+    def choose_folder(self) -> None:
         start = str(self.session.folder_path.parent) if self.session else str(Path.home())
         folder = QFileDialog.getExistingDirectory(self, "Open folder", start)
         if folder:
             self.open_folder(Path(folder))
 
-    def open_folder(self: MainWindow, folder: Path) -> None:
+    def open_folder(self, folder: Path) -> None:
         self.flush_metadata(background=False)
         self._save_view_state()
         self._generation += 1
@@ -107,7 +105,7 @@ class FolderMixin:
 
         run_in_thread(self.bridge, work, lambda res: self._on_session_loaded(gen, folder, res, extra))
 
-    def _on_session_loaded(self: MainWindow, gen: int, folder: Path, result: object,
+    def _on_session_loaded(self, gen: int, folder: Path, result: object,
                            extra: dict[str, Any] | None = None) -> None:
         if gen != self._generation:
             return
@@ -201,13 +199,13 @@ class FolderMixin:
         QTimer.singleShot(FIRST_PAINT_GRACE_MS, lambda: self._start_background_work(gen, session))
         self.after_session_loaded()
 
-    def _start_background_work(self: MainWindow, gen: int, session: FolderSession) -> None:
+    def _start_background_work(self, gen: int, session: FolderSession) -> None:
         if gen != self._generation or self.session is not session or self._shut_down:
             return
         self._start_metadata_pass(session.items)
         self._queue_offscreen_thumbnails()
 
-    def after_session_loaded(self: MainWindow) -> None:
+    def after_session_loaded(self) -> None:
         """Hook for later stories (e.g. moved-folder restore)."""
 
     @staticmethod
@@ -220,7 +218,7 @@ class FolderMixin:
 
     # -- metadata pass -------------------------------------------------------------------
 
-    def _start_metadata_pass(self: MainWindow, items: list[Item]) -> None:
+    def _start_metadata_pass(self, items: list[Item]) -> None:
         assert self.session is not None
         self.metadata_settled = False
         folder = self.session.folder_path
@@ -233,19 +231,19 @@ class FolderMixin:
             self._pending_meta.update(it.base_key for it in batch)
             self._meta_batches[batch[0].base_key] = [it.base_key for it in batch]
             self.jobs.submit(("meta", batch[0].base_key), Priority.METADATA,
-                             lambda batch=batch: (gen, self.compute_metadata(batch, folder)))
+                             tagged(gen, self.compute_metadata, batch, folder))
         if not self._pending_meta:
             self._on_metadata_pass_done()
 
-    def metadata_complete(self: MainWindow, it: Item) -> bool:
+    def metadata_complete(self, it: Item) -> bool:
         # Feature 004: catalogs written before the maker-note reader lack the item's ShotInfo.
         return it.capture_time is not None and it.fingerprint is not None and it.shot is not None
 
-    def compute_metadata(self: MainWindow, items: list[Item], folder: Path) -> object:
+    def compute_metadata(self, items: list[Item], folder: Path) -> object:
         """Runs on a worker thread: metadata plus the photo fingerprint (FR-017a), per item."""
         return self.decode_pool.run(metadata_batch_task, items, folder)
 
-    def apply_metadata(self: MainWindow, it: Item, result: object) -> None:
+    def apply_metadata(self, it: Item, result: object) -> None:
         assert self.session is not None
         assert isinstance(result, tuple)
         meta, fp = result
@@ -260,7 +258,7 @@ class FolderMixin:
         if not self._meta_flush.isActive():
             self._meta_flush.start()
 
-    def _on_metadata_result(self: MainWindow, key: Hashable, result: Any) -> None:
+    def _on_metadata_result(self, key: Hashable, result: Any) -> None:
         if isinstance(result, Exception) or self.session is None:
             # The whole batch failed; its items keep their fallback order.
             assert isinstance(key, tuple)
@@ -287,7 +285,7 @@ class FolderMixin:
         if not self._pending_meta:
             self._on_metadata_pass_done()
 
-    def flush_metadata(self: MainWindow, then: Callable[[], None] | None = None, background: bool = True) -> None:
+    def flush_metadata(self, then: Callable[[], None] | None = None, background: bool = True) -> None:
         """Write buffered metadata in one transaction, off the GUI thread by default."""
         self._meta_flush.stop()
         rows, self._meta_buffer = self._meta_buffer, []
@@ -309,10 +307,10 @@ class FolderMixin:
 
         run_in_thread(self.bridge, lambda: store.save_metadata_many(folder, rows), done)
 
-    def _on_metadata_pass_done(self: MainWindow) -> None:
+    def _on_metadata_pass_done(self) -> None:
         self.flush_metadata(then=self._after_metadata_flushed)
 
-    def _after_metadata_flushed(self: MainWindow) -> None:
+    def _after_metadata_flushed(self) -> None:
         if self.session is not None and self.session.sort_order is SortOrder.CAPTURE_TIME:
             self._resort(SortOrder.CAPTURE_TIME)
         self.after_metadata_pass()
@@ -322,7 +320,7 @@ class FolderMixin:
         self.update_photo_info()
         self.start_grouping()
 
-    def thumbnail_box_ratio(self: MainWindow) -> float:
+    def thumbnail_box_ratio(self) -> float:
         """Height / width of the thumbnail box: the landscape shape if (almost) every photo is
         landscape (no empty band above the photos), else square."""
         aspects = []
@@ -342,7 +340,7 @@ class FolderMixin:
 
     # -- moved-folder restore (FR-017b/c) -------------------------------------------------
 
-    def _maybe_offer_restore(self: MainWindow) -> None:
+    def _maybe_offer_restore(self) -> None:
         session = self.session
         if session is None or self.restore_banner is not None or self.store.read_only:
             return
@@ -357,7 +355,7 @@ class FolderMixin:
         run_in_thread(self.bridge, lambda: store.find_session_match(folder, items),
                       lambda res: self._on_session_match(gen, res))
 
-    def _on_session_match(self: MainWindow, gen: int, result: object) -> None:
+    def _on_session_match(self, gen: int, result: object) -> None:
         if gen != self._generation or self.session is None or not isinstance(result, SessionMatch):
             return
         banner = RestoreBanner(result, len([i for i in self.session.items if not i.missing]))
@@ -368,17 +366,17 @@ class FolderMixin:
         banner.show()  # the layout would only show it on a later pass; Mod+R must work at once
         self.restore_banner = banner
 
-    def _banner_shown(self: MainWindow) -> bool:
+    def _banner_shown(self) -> bool:
         return self.restore_banner is not None and self.restore_banner.isVisible()
 
-    def _close_restore_banner(self: MainWindow) -> None:
+    def _close_restore_banner(self) -> None:
         if self.restore_banner is not None:
             self.restore_banner.hide()
             self.restore_banner.deleteLater()
             self.restore_banner = None
             self.focus_main_view()
 
-    def restore_earlier(self: MainWindow) -> None:
+    def restore_earlier(self) -> None:
         if self.restore_banner is None or self.session is None or self.history is None:
             return
         match = self.restore_banner.match
@@ -389,29 +387,29 @@ class FolderMixin:
         self.notify(f"Restored marks and ratings for {len(change.item_keys)} photos "
                     f"(undo with {self.registry.action('edit.undo').shortcut_label()})", 6000)
 
-    def restore_decline(self: MainWindow) -> None:
+    def restore_decline(self) -> None:
         if self.restore_banner is None or self.session is None:
             return
         self.store.set_restore_decision(self.session.folder_path, RestoreDecision.DECLINED)
         self.session.restore_decision = RestoreDecision.DECLINED
         self._close_restore_banner()
 
-    def restore_dismiss(self: MainWindow) -> None:
+    def restore_dismiss(self) -> None:
         self._close_restore_banner()
 
     # -- recent folders (US5) ------------------------------------------------------------
 
-    def recent_folders(self: MainWindow) -> list[RecentFolder]:
+    def recent_folders(self) -> list[RecentFolder]:
         return recent.parse(self.store.get_setting("recent.folders"))
 
-    def _save_recent(self: MainWindow, entries: list[RecentFolder]) -> None:
+    def _save_recent(self, entries: list[RecentFolder]) -> None:
         self.store.set_setting("recent.folders", recent.serialise(entries))
 
-    def _remember_recent(self: MainWindow, folder: Path) -> None:
+    def _remember_recent(self, folder: Path) -> None:
         if not self.store.read_only:
             self._save_recent(recent.add(self.recent_folders(), str(folder), datetime.now(), SessionStore.key))
 
-    def _build_recent_menu(self: MainWindow) -> None:
+    def _build_recent_menu(self) -> None:
         """Built when shown, from the stored list only: no disk access (slow drives)."""
         menu = self.recent_menu
         menu.clear()
@@ -430,11 +428,11 @@ class FolderMixin:
         clear.setEnabled(bool(entries))
         clear.triggered.connect(lambda: self._save_recent([]))
 
-    def popup_recent(self: MainWindow) -> None:
+    def popup_recent(self) -> None:
         self._build_recent_menu()
         self.recent_menu.popup(self.mapToGlobal(self.rect().center()))
 
-    def open_recent(self: MainWindow, path: str) -> None:
+    def open_recent(self, path: str) -> None:
         """Open a recent folder; if it is gone, offer to remove it from the list (FR-024)."""
         folder = Path(path)
 
@@ -448,7 +446,7 @@ class FolderMixin:
 
         run_in_thread(self.bridge, folder.is_dir, done)
 
-    def ask_remove_recent(self: MainWindow, path: str) -> bool:
+    def ask_remove_recent(self, path: str) -> bool:
         box = QMessageBox(QMessageBox.Icon.Warning, "Folder not available",
                           f"The folder is not available:\n{path}\n\nIt may have been moved, renamed or "
                           "be on a drive that is not connected.", parent=self)
@@ -457,7 +455,7 @@ class FolderMixin:
         box.exec()
         return box.clickedButton() is remove_btn
 
-    def reopen_last_folder(self: MainWindow) -> None:
+    def reopen_last_folder(self) -> None:
         """At start (setting "Reopen last folder at start"): open the most recent folder."""
         entries = self.recent_folders()
         if not entries:
@@ -476,7 +474,7 @@ class FolderMixin:
 
     # -- rescans -------------------------------------------------------------------------
 
-    def _rescan(self: MainWindow) -> None:
+    def _rescan(self) -> None:
         if self.session is None:
             return
         folder = self.session.folder_path
@@ -488,7 +486,7 @@ class FolderMixin:
 
         run_in_thread(self.bridge, work, lambda res: self._on_rescanned(gen, res))
 
-    def _on_rescanned(self: MainWindow, gen: int, result: object) -> None:
+    def _on_rescanned(self, gen: int, result: object) -> None:
         if gen != self._generation or self.session is None:
             return
         if isinstance(result, Exception):
@@ -523,10 +521,10 @@ class FolderMixin:
         self.update_counts()
         self.after_items_changed()
 
-    def after_items_changed(self: MainWindow) -> None:
+    def after_items_changed(self) -> None:
         """Hook for later stories."""
 
-    def _on_availability_changed(self: MainWindow, available: bool) -> None:
+    def _on_availability_changed(self, available: bool) -> None:
         if available:
             if self._unavailable_banner is not None:
                 self._unavailable_banner.close_banner()
@@ -541,24 +539,24 @@ class FolderMixin:
 
     # -- thumbnails / previews -----------------------------------------------------------
 
-    def _request_thumbnail(self: MainWindow, key: str) -> None:
+    def _request_thumbnail(self, key: str) -> None:
         self.previews.request(key, THUMB_EDGE, Priority.VISIBLE)
 
-    def _queue_offscreen_thumbnails(self: MainWindow) -> None:
+    def _queue_offscreen_thumbnails(self) -> None:
         for it in self.model.items:
             if it.base_key not in self.model.thumbs:
                 self.previews.request(it.base_key, THUMB_EDGE, Priority.OFFSCREEN)
 
-    def _on_visible_changed(self: MainWindow) -> None:
+    def _on_visible_changed(self) -> None:
         self.previews.set_visible(self.gallery.list.visible_keys(), THUMB_EDGE)
 
-    def _thumb_display(self: MainWindow, img: QImage) -> QImage:
+    def _thumb_display(self, img: QImage) -> QImage:
         """Display-size copy of a thumbnail, scaled on the worker thread."""
         box = self.gallery.thumb_size
         return img.scaled(box, box, Qt.AspectRatioMode.KeepAspectRatio,
                           Qt.TransformationMode.SmoothTransformation)
 
-    def _load_preview_job(self: MainWindow, key: str, max_edge: int | None) -> tuple[Any, ...]:
+    def _load_preview_job(self, key: str, max_edge: int | None) -> tuple[Any, ...]:
         """Runs on a worker thread."""
         gen = self._generation
         session = self.session
@@ -585,7 +583,7 @@ class FolderMixin:
             return gen, PreviewState.READY, pil_to_qimage(res.image), res
         return gen, res.state, None, res
 
-    def _on_preview_result(self: MainWindow, key: Hashable, result: Any) -> None:
+    def _on_preview_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
         _, item_key, max_edge = key
         if isinstance(result, Exception):
@@ -606,10 +604,10 @@ class FolderMixin:
 
     # -- job results ---------------------------------------------------------------------
 
-    def _on_job_result_thread(self: MainWindow, key: Hashable, result: Any) -> None:
+    def _on_job_result_thread(self, key: Hashable, result: Any) -> None:
         self.bridge.post(self._dispatch_result, (key, result))
 
-    def _dispatch_result(self: MainWindow, payload: tuple[Hashable, Any]) -> None:
+    def _dispatch_result(self, payload: tuple[Hashable, Any]) -> None:
         key, result = payload
         kind = key[0] if isinstance(key, tuple) else key
         handler = self._result_handlers.get(str(kind))

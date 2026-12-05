@@ -334,6 +334,8 @@ class ShortcutReference(QWidget):
             visible_children = 0
             for i in range(head.childCount()):
                 child = head.child(i)
+                if child is None:
+                    continue
                 row = next(r for it, r in self._rows if it is child)
                 show = self.matches(row, text)
                 child.setHidden(not show)
@@ -344,7 +346,8 @@ class ShortcutReference(QWidget):
         self.tree.setVisible(any_visible)
 
     def visible_rows(self) -> list[ReferenceRow]:
-        return [row for item, row in self._rows if not item.isHidden() and not item.parent().isHidden()]
+        return [row for item, row in self._rows
+                if not item.isHidden() and (parent := item.parent()) is not None and not parent.isHidden()]
 
     def group_order(self) -> list[str]:
         return list(self._order)

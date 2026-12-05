@@ -120,7 +120,7 @@ def test_confirm_trashes_only_ticked_files(qtbot, window: MainWindow, sample_fol
     _select(d, "img_1001", "IMG_1001.DNG")
     press(qtbot, window, Qt.Key.Key_Space)
     press(qtbot, window, Qt.Key.Key_Return, MOD)
-    qtbot.waitUntil(lambda: d.result is not None, timeout=5000)
+    qtbot.waitUntil(lambda: d.removal_result is not None, timeout=5000)
     assert sorted(p.name for p in trash.trashed) == ["IMG_1000.DNG", "IMG_1000.JPG", "IMG_1000.xmp",
                                                     "IMG_1001.JPG"]
 
@@ -139,10 +139,10 @@ def test_permanent_delete_declined(qtbot, window: MainWindow, sample_folder: Pat
 
     monkeypatch.setattr(d, "_ask_permanent", fake_ask)
     d.confirm()
-    qtbot.waitUntil(lambda: d.result is not None, timeout=5000)
+    qtbot.waitUntil(lambda: d.removal_result is not None, timeout=5000)
     assert asked == [2]
     assert trash.deleted == []
-    assert {r.value for _, r in d.result.failed} == {"no_trash_declined"}
+    assert {r.value for _, r in d.removal_result.failed} == {"no_trash_declined"}
 
 
 def test_full_flow_from_main_window(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
@@ -176,7 +176,7 @@ def test_nothing_rejected_offers_finish_culling(qtbot, window: MainWindow, sampl
     assert d.confirm_button.objectName() != "danger"
     press(qtbot, d, Qt.Key.Key_Return, MOD)
     qtbot.waitUntil(lambda: not d.isVisible())
-    assert d.finished_without_removal and d.result is None
+    assert d.finished_without_removal and d.removal_result is None
     assert trash.trashed == [] and trash.deleted == []
     assert hash_tree(sample_folder) == before
 

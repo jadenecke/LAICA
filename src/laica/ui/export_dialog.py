@@ -88,7 +88,7 @@ class ExportDialog(QDialog):
         self._on_exported = on_exported
         self.plan: ExportPlan | None = None
         self.problems: list[str] = []
-        self.result: ExportResult | None = None
+        self.export_result: ExportResult | None = None  # (not ``result``: that is QDialog.result())
         self.phase = "overview"  # → "running" → "done"
         self._cancel = threading.Event()
         self._rebuilding = False
@@ -174,7 +174,7 @@ class ExportDialog(QDialog):
         self.cancel_button.clicked.connect(self.cancel)
         self.move_button = QPushButton(f"Move  {mod}Enter")
         self.move_button.setObjectName("danger")
-        self.move_button.clicked.connect(self.move)
+        self.move_button.clicked.connect(self.move_photos)
         self.close_button = QPushButton("Close")
         self.close_button.clicked.connect(self.accept)
         self.close_button.hide()
@@ -237,8 +237,8 @@ class ExportDialog(QDialog):
                     child.setFlags(child.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     node.addChild(child)
                 node.setExpanded(True)
-            if self.tree.topLevelItemCount():
-                self.tree.setCurrentItem(self.tree.topLevelItem(0))
+            if (first := self.tree.topLevelItem(0)) is not None:
+                self.tree.setCurrentItem(first)
         self._rebuilding = False
         self.problem_label.setText("\n".join(self.problems))
         self.problem_label.setVisible(bool(self.problems))
@@ -249,8 +249,8 @@ class ExportDialog(QDialog):
         self.unmarked_label.setVisible(bool(unmarked))
         self.show_unmarked_button.setVisible(bool(unmarked))
         n = plan.photo_count if plan is not None else 0
-        size = human_size(plan.total_bytes) if plan is not None else "0 B"
-        self.confirm_box.setText(f"Move {n} photo{'s' if n != 1 else ''} ({size}) out of “{self.session.folder_path.name}”"
+        size_text = human_size(plan.total_bytes) if plan is not None else "0 B"
+        self.confirm_box.setText(f"Move {n} photo{'s' if n != 1 else ''} ({size_text}) out of “{self.session.folder_path.name}”"
                                  if n else "No photo is marked Keep: nothing to export")
         self.confirm_box.setEnabled(bool(n) and not self.problems)
         self._update_buttons()
@@ -286,7 +286,7 @@ class ExportDialog(QDialog):
         self.reject()
         self._show_unmarked()
 
-    def move(self) -> None:
+    def move_photos(self) -> None:
         """Move the photos of the plan shown now (the confirmation is bound to it)."""
         if not self.can_move():
             return
@@ -323,12 +323,12 @@ class ExportDialog(QDialog):
         self.phase = "done"
         self.progress.hide()
         if isinstance(result, Exception):
-            self.result = ExportResult()
+            self.export_result = ExportResult()
             self.summary_label.setText(f"The export stopped with an error: {result}\n\nPhotos that were "
                                        "already moved are in the export folder.")
         else:
             assert isinstance(result, ExportResult)
-            self.result = result
+            self.export_result = result
             self._on_exported(plan, result)
             self.summary_label.setText(self.summary_text(plan, result))
         self.summary_label.show()

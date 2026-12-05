@@ -685,9 +685,9 @@ class GalleryList(QListView):
         if dragged is not None:
             pos = event.position().toPoint()
             self._autoscroll(pos)
-            target = self.group_target_at(pos, dragged)
-            self.set_drop_target(DropTarget(-1, target, False) if target else None)
-            if target is None:
+            group_target = self.group_target_at(pos, dragged)
+            self.set_drop_target(DropTarget(-1, group_target, False) if group_target else None)
+            if group_target is None:
                 event.ignore()
             else:
                 event.setDropAction(Qt.DropAction.MoveAction)
@@ -714,14 +714,14 @@ class GalleryList(QListView):
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
         dragged = self.group_from(event.mimeData())
         if dragged is not None:
-            target = self.group_target_at(event.position().toPoint(), dragged)
+            group_target = self.group_target_at(event.position().toPoint(), dragged)
             self.set_drop_target(None)
-            if target is None:
+            if group_target is None:
                 event.ignore()
                 return
             event.setDropAction(Qt.DropAction.MoveAction)
             event.accept()
-            self.group_merge_requested.emit(dragged, target)
+            self.group_merge_requested.emit(dragged, group_target)
             return
         keys = self.keys_from(event.mimeData())
         if keys is None:

@@ -93,11 +93,11 @@ ignore = ["E501"]  # long lines are handled by the formatter
 [tool.mypy]
 python_version = "3.12"
 mypy_path = "src"
-packages = ["laica.core"]
+packages = ["laica"]
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["exifread", "exifread.*", "rawpy", "rawpy.*", "send2trash", "send2trash.*"]
+module = ["exifread", "exifread.*", "rawpy", "rawpy.*", "send2trash", "send2trash.*", "onnxruntime", "onnxruntime.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------

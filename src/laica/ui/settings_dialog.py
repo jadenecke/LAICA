@@ -166,13 +166,21 @@ class SettingsDialog(QDialog):
         self.shortcuts_button = QPushButton("Keyboard shortcuts…")
         self.shortcuts_button.setToolTip("Change any shortcut to your own keys")
         if on_shortcuts is not None:
-            self.shortcuts_button.clicked.connect(lambda: (self.accept(), on_shortcuts()))
+            def open_shortcuts() -> None:
+                self.accept()
+                on_shortcuts()
+
+            self.shortcuts_button.clicked.connect(open_shortcuts)
         row.addWidget(self.shortcuts_button)
         row.addStretch(1)
         self.reset_button = QPushButton("Reset everything to defaults…")
         self.reset_button.setToolTip("All settings and keyboard shortcuts; culling progress is kept")
         if on_reset is not None:
-            self.reset_button.clicked.connect(lambda: (on_reset(), self._reload()))
+            def reset() -> None:
+                on_reset()
+                self._reload()
+
+            self.reset_button.clicked.connect(reset)
         row.addWidget(self.reset_button)
         lay.addLayout(row)
 

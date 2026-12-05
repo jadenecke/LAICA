@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QProcess, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -56,7 +57,8 @@ def _dbus_show_items(uri: str) -> bool:
     available = bool(getattr(registered, "value", lambda: registered)())
     if not available:
         names = iface.activatableServiceNames()
-        available = _FM_SERVICE in list(getattr(names, "value", lambda: names)() or [])
+        found: Any = getattr(names, "value", lambda: names)()
+        available = _FM_SERVICE in list(found or [])
     if not available:
         return False
     msg = QDBusMessage.createMethodCall(_FM_SERVICE, _FM_PATH, _FM_SERVICE, "ShowItems")

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from laica.core.models import (
     Item,
@@ -13,18 +12,16 @@ from laica.core.rejects import FACE_SEEN, Level
 from laica.ui.gallery_model import (
     SuggestionInfo,
 )
+from laica.ui.window.base import WindowBase
 from laica.ui.window.common import (
     LOUPE_PAGE,
 )
 
-if TYPE_CHECKING:
-    from laica.ui.main_window import MainWindow
 
-
-class AnalysisMixin:
+class AnalysisMixin(WindowBase):
     # -- suggested rejects (feature 006) ---------------------------------------------------------
 
-    def _suggestion_info(self: MainWindow, key: str) -> SuggestionInfo | None:
+    def _suggestion_info(self, key: str) -> SuggestionInfo | None:
         e = self.rejects.entries.get(key)
         if e is not None:
             return SuggestionInfo(tuple(h.label for h in e.hits), e.confirmed)
@@ -34,7 +31,7 @@ class AnalysisMixin:
             return SuggestionInfo((), False, it.display_name if it is not None else ref)
         return None
 
-    def _refresh_rejects(self: MainWindow) -> None:
+    def _refresh_rejects(self) -> None:
         """After the section or the tabs changed: counts, the large view, the key hints."""
         self.update_counts()
         if self.stack.currentIndex() == LOUPE_PAGE:
@@ -43,39 +40,39 @@ class AnalysisMixin:
 
     # -- background work in the status bar ------------------------------------------------------
 
-    def _update_tasks(self: MainWindow) -> None:
+    def _update_tasks(self) -> None:
         if self._shut_down:
             return
         running = self.tasks.update()
         self.status.set_tasks(running, self.tasks.stages())
 
-    def _analysis_open(self: MainWindow) -> bool:
+    def _analysis_open(self) -> bool:
         return self.session is not None and not self._shut_down
 
-    def _unanalysed(self: MainWindow, done: Callable[[Item], bool]) -> bool:
+    def _unanalysed(self, done: Callable[[Item], bool]) -> bool:
         return any(not it.missing and not done(it) for it in self.model.items)
 
-    def _faces_waiting(self: MainWindow) -> bool:
+    def _faces_waiting(self) -> bool:
         pc = self.people
         if not self._analysis_open() or not pc.active or pc.folder in pc._cleared:  # noqa: SLF001
             return False
         return self._unanalysed(lambda it: pc.analysed.get(it.base_key) == it.signature
                                 or it.base_key in pc._pending)  # noqa: SLF001
 
-    def _quality_waiting(self: MainWindow) -> bool:
+    def _quality_waiting(self) -> bool:
         rc = self.rejects
         if not self._analysis_open() or rc.level is Level.OFF:
             return False
         return self._unanalysed(lambda it: it.base_key in rc.measures or it.base_key in rc.unreadable
                                 or it.base_key in rc._pending)  # noqa: SLF001
 
-    def _subjects_waiting(self: MainWindow) -> bool:
+    def _subjects_waiting(self) -> bool:
         sc = self.subjects
         if not self._analysis_open() or not sc.enabled:
             return False
         return self._unanalysed(lambda it: sc.analysed(it.base_key) or it.base_key in sc._pending)  # noqa: SLF001
 
-    def on_subjects_changed(self: MainWindow) -> None:
+    def on_subjects_changed(self) -> None:
         """New subjects / objects or subject focus (SubjectsController, debounced): re-derive the
         suggestions, the groups (rule 4b), the sidebar and the frames."""
         if self._shut_down:
@@ -91,12 +88,12 @@ class AnalysisMixin:
         if self.stack.currentIndex() == LOUPE_PAGE:
             self.loupe.update()
 
-    def update_sidebar_subjects(self: MainWindow) -> None:
+    def update_sidebar_subjects(self) -> None:
         """The sidebar's subjects line (Type section) for the shown photo (FR-011)."""
         it = self.shown_item()
         self.sidebar.set_subjects(self.subjects.describe(it.base_key) if it is not None else None)
 
-    def on_section_changed(self: MainWindow) -> None:
+    def on_section_changed(self) -> None:
         """The section's members changed (RejectsController.recompute)."""
         if self.proxy.suggested_only:
             self.proxy.refilter()
@@ -105,7 +102,7 @@ class AnalysisMixin:
             lst.doItemsLayout()
         lst.viewport().update()
 
-    def _on_suggestion_change(self: MainWindow, change: SuggestionChange, undo: bool) -> None:
+    def _on_suggestion_change(self, change: SuggestionChange, undo: bool) -> None:
         """History callback for answers to suggestions (marks and states together)."""
         self.rejects.applied(change, undo)
         self.model.refresh(change.item_keys)
@@ -118,11 +115,11 @@ class AnalysisMixin:
         if self.stack.currentIndex() == LOUPE_PAGE:
             self.loupe.update()
 
-    def _section_rows(self: MainWindow) -> list[int]:
+    def _section_rows(self) -> list[int]:
         return [r for r in range(self.proxy.rowCount())
                 if (k := self.proxy.key_at(r)) is not None and k in self.rejects.entries]
 
-    def _go_to_row(self: MainWindow, row: int) -> None:
+    def _go_to_row(self, row: int) -> None:
         if self.stack.currentIndex() == LOUPE_PAGE:
             key = self.proxy.key_at(row)
             if key:
@@ -131,7 +128,7 @@ class AnalysisMixin:
         else:
             self.gallery.list.select_row(row)
 
-    def _next_in_section(self: MainWindow, base_row: int | None) -> None:
+    def _next_in_section(self, base_row: int | None) -> None:
         """After a photo left the section: the photo now in its place, if it is in the section."""
         rows = self._section_rows()
         if not rows:
@@ -141,7 +138,7 @@ class AnalysisMixin:
         target = next((r for r in rows if base_row is not None and r >= base_row), rows[-1])
         self._go_to_row(target)
 
-    def jump_to_suggestions(self: MainWindow) -> None:
+    def jump_to_suggestions(self) -> None:
         """Shift+R: the first photo of "Suggested to remove"."""
         rows = self._section_rows()
         if not rows:
@@ -152,7 +149,7 @@ class AnalysisMixin:
             self.gallery.list.scrollTo(self.proxy.index(rows[0], 0),
                                        self.gallery.list.ScrollHint.PositionAtTop)
 
-    def step_suggestion(self: MainWindow, step: int) -> None:
+    def step_suggestion(self, step: int) -> None:
         """B / Shift+B: next / previous open suggestion (wraps)."""
         open_rows = [r for r in self._section_rows()
                      if not self.rejects.entries[self.proxy.key_at(r) or ""].confirmed]
@@ -170,7 +167,7 @@ class AnalysisMixin:
             target = next((r for r in reversed(open_rows) if r < row), open_rows[-1])
         self._go_to_row(target)
 
-    def _apply_suggestion_change(self: MainWindow, change: SuggestionChange | None, message: str) -> bool:
+    def _apply_suggestion_change(self, change: SuggestionChange | None, message: str) -> bool:
         if change is None or self.history is None:
             return False
         self.history.apply_suggestions(change)
@@ -178,7 +175,7 @@ class AnalysisMixin:
         self.notify(f"{message} ({undo} undoes)", 3000)
         return True
 
-    def reject_all_suggested(self: MainWindow) -> None:
+    def reject_all_suggested(self) -> None:
         """Mod+Shift+B: every open suggestion that is shown (filters respected) → rejected."""
         keys = [k for k in self.proxy.visible_keys() if k in self.rejects.entries]
         change = self.rejects.reject_all_change(keys)
@@ -186,7 +183,7 @@ class AnalysisMixin:
         if not self._apply_suggestion_change(change, f"{n} suggested photo{'s' if n != 1 else ''} rejected"):
             self.notify("No open suggestions", 2000)
 
-    def dismiss_suggestions(self: MainWindow) -> None:
+    def dismiss_suggestions(self) -> None:
         """D: "Not a reject" — the selected suggestions go back where they belong."""
         in_loupe = self.stack.currentIndex() == LOUPE_PAGE
         if in_loupe:
@@ -205,7 +202,7 @@ class AnalysisMixin:
         if was_section and current is not None and not self.model.in_section(current):
             self._next_in_section(base_row)
 
-    def toggle_suggestion_details(self: MainWindow) -> None:
+    def toggle_suggestion_details(self) -> None:
         """Shift+D in the large view: where LAICA looked and why."""
         key = self.loupe.key
         if key is None or (key not in self.rejects.entries and key not in self.rejects.dup_of):
@@ -214,7 +211,7 @@ class AnalysisMixin:
         self.loupe.show_details = not self.loupe.show_details
         self.loupe.update()
 
-    def _suggestion_details(self: MainWindow, key: str) -> tuple[list[str], list[tuple[tuple[float, float, float, float], str]],
+    def _suggestion_details(self, key: str) -> tuple[list[str], list[tuple[tuple[float, float, float, float], str]],
                                                        tuple[float, float, float, float] | None]:
         """(detail texts, checked face boxes, sharpest area) for the large view."""
         e = self.rejects.entries.get(key)
@@ -235,7 +232,7 @@ class AnalysisMixin:
             faces.append((f.box, label))
         return texts, faces, (m.sharpest_box() if m is not None else None)
 
-    def _subject_detail(self: MainWindow, key: str) -> str | None:
+    def _subject_detail(self, key: str) -> str | None:
         """"Show why" outlines the main subject when rule 6b judged it (feature 007, FR-006)."""
         e = self.rejects.entries.get(key)
         if e is None or self.rejects.subject_of(key) is None or any(f.box[2] >= FACE_SEEN for f in self.rejects.faces_of(key)):
@@ -247,7 +244,7 @@ class AnalysisMixin:
         focus = self.subjects.focus_text(key)
         return f"subject{': ' + name if name else ''}" + (f" — focus {focus}" if focus else "")
 
-    def toggle_group_duplicates(self: MainWindow, group_id: str | None = None) -> None:
+    def toggle_group_duplicates(self, group_id: str | None = None) -> None:
         """Mod+Shift+D / group right-click: weaker near-duplicates in this group on / off."""
         if group_id is None:
             g = self.current_group()
@@ -264,7 +261,7 @@ class AnalysisMixin:
         self.notify(f"Weaker duplicates in “{name}”: {n} marked" if on else
                     f"Weaker duplicates in “{name}” off", 3000)
 
-    def reject_group_duplicates(self: MainWindow, group_id: str | None = None) -> None:
+    def reject_group_duplicates(self, group_id: str | None = None) -> None:
         """Alt+Shift+X: the marked duplicates of this group → rejected (they stay in the group)."""
         if group_id is None:
             g = self.current_group()
@@ -274,7 +271,7 @@ class AnalysisMixin:
         if not self._apply_suggestion_change(change, f"{n} weaker duplicate{'s' if n != 1 else ''} rejected"):
             self.notify("No marked duplicates in this group", 2000)
 
-    def _loupe_suggestion(self: MainWindow, key: str) -> tuple[tuple[str, ...], bool] | None:
+    def _loupe_suggestion(self, key: str) -> tuple[tuple[str, ...], bool] | None:
         e = self.rejects.entries.get(key)
         if e is not None:
             return tuple(h.label for h in e.hits), e.confirmed

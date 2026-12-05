@@ -41,7 +41,7 @@ from laica.core.rejects import (
 )
 from laica.core.similarity import similarity
 from laica.imaging.decode_pool import quality_batch_task
-from laica.imaging.prefetch import Priority
+from laica.imaging.prefetch import Priority, tagged
 
 if TYPE_CHECKING:
     from laica.ui.main_window import MainWindow
@@ -169,7 +169,7 @@ class RejectsController:
             self._pending.update(keys)
             self._batches[keys[0]] = keys
             w.jobs.submit(("quality", keys[0]), Priority.ANALYSIS,
-                          lambda batch=batch: (gen, w.analysis_pool.run(quality_batch_task, batch, folder_path)))
+                          tagged(gen, w.analysis_pool.run, quality_batch_task, batch, folder_path))
 
     def on_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)

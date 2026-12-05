@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Hashable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from laica.core.metadata import format_exposure
 from laica.core.models import (
@@ -17,11 +17,12 @@ from laica.core.models import (
 from laica.imaging.decode_pool import (
     exposure_task,
 )
-from laica.imaging.prefetch import Priority
+from laica.imaging.prefetch import Priority, tagged
 from laica.ui.loupe_view import (
     zoom_percent,
 )
 from laica.ui.sidebar import InfoPanelContent
+from laica.ui.window.base import WindowBase
 from laica.ui.window.common import (
     COMPARE_PAGE,
     EXPOSURE_CACHE_SIZE,
@@ -29,38 +30,35 @@ from laica.ui.window.common import (
     LOUPE_PAGE,
 )
 
-if TYPE_CHECKING:
-    from laica.ui.main_window import MainWindow
 
-
-class SidebarMixin:
+class SidebarMixin(WindowBase):
     # -- information sidebar --------------------------------------------------------------
 
     @property
-    def sidebar_on(self: MainWindow) -> bool:
+    def sidebar_on(self) -> bool:
         return self.store.get_bool("view.sidebar")
 
-    def _save_sidebar_layout(self: MainWindow, sizes: dict[str, int]) -> None:
+    def _save_sidebar_layout(self, sizes: dict[str, int]) -> None:
         if not self.store.read_only:
             self.store.set_setting("view.sidebar_layout", json.dumps(sizes) if sizes else "")
 
-    def toggle_sidebar(self: MainWindow) -> None:
+    def toggle_sidebar(self) -> None:
         self.set_sidebar_visible(self.sidebar.isHidden())
 
-    def set_sidebar_visible(self: MainWindow, visible: bool) -> None:
+    def set_sidebar_visible(self, visible: bool) -> None:
         self.sidebar.setVisible(visible)
         if visible != self.sidebar_on and not self.store.read_only:
             self.store.set_setting("view.sidebar", "true" if visible else "false")
         if visible:
             self.update_sidebar()
 
-    def update_sidebar(self: MainWindow) -> None:
+    def update_sidebar(self) -> None:
         self.update_counts()
         self.update_filter_label()
         self.update_sidebar_view()
         self.update_photo_info()
 
-    def shown_item(self: MainWindow) -> Item | None:
+    def shown_item(self) -> Item | None:
         """The photo the sidebar describes: the large view's photo, or the gallery's current one."""
         page = self.stack.currentIndex()
         if page == COMPARE_PAGE:
@@ -69,7 +67,7 @@ class SidebarMixin:
             key = self.loupe.key if page == LOUPE_PAGE else self.gallery.list.current_key() if page == GALLERY_PAGE else None
         return self.model.item(key) if key else None
 
-    def update_sidebar_view(self: MainWindow) -> None:
+    def update_sidebar_view(self) -> None:
         """The view item in the status bar (feature 008; formerly the sidebar's View section)."""
         page = self.stack.currentIndex()
         size = f"{self.gallery.delegate.thumb_size} px"
@@ -90,7 +88,7 @@ class SidebarMixin:
         else:
             self.status.set_view("", gallery=True)
 
-    def update_photo_info(self: MainWindow) -> None:
+    def update_photo_info(self) -> None:
         """Rebuild the photo section; ask for exposure data it does not have yet.
 
         Exposure data is never read during a folder load (perf P4): in the gallery it is requested
@@ -140,7 +138,7 @@ class SidebarMixin:
             ("Rating", rating),
         )))
 
-    def _update_histogram(self: MainWindow, key: str) -> None:
+    def _update_histogram(self, key: str) -> None:
         """The sidebar histogram from the image already in memory: the large view's preview when
         it shows this photo, else the gallery thumbnail (feature 006 change request)."""
         from laica.ui.histogram import compute
@@ -157,7 +155,7 @@ class SidebarMixin:
             self._histogram = compute(img)
         self.sidebar.set_histogram(self._histogram)
 
-    def _update_type_section(self: MainWindow, it: Item) -> None:
+    def _update_type_section(self, it: Item) -> None:
         """The sidebar's Type section (feature 004, FR-005): description, origin, evidence."""
         if it.shot is None:
             self.sidebar.set_type("Reading …" if not self.metadata_settled else None)
@@ -174,7 +172,7 @@ class SidebarMixin:
             origin = "From the camera's markings"
         self.sidebar.set_type(t.description, origin, it.shot.evidence)
 
-    def _update_group_section(self: MainWindow, it: Item) -> None:
+    def _update_group_section(self, it: Item) -> None:
         """The sidebar's Group section (FR-038)."""
         if not self.model.groups_enabled:
             label = self.registry.action("view.groups").shortcut_label()
@@ -194,14 +192,14 @@ class SidebarMixin:
         position = f"Photo {g.members.index(it.base_key) + 1} of {len(g.members)}"
         self.sidebar.set_group(self.grouping.display_name(g), position, f"✓ {kept} kept  ·  ✕ {rejected} rejected")
 
-    def _request_selected_exposure(self: MainWindow) -> None:
+    def _request_selected_exposure(self) -> None:
         if self._shut_down or not self.metadata_settled or self.stack.currentIndex() != GALLERY_PAGE:
             return
         key = self.gallery.list.current_key()
         if key is not None:
             self._request_exposure([key])
 
-    def _request_exposure(self: MainWindow, keys: list[str]) -> None:
+    def _request_exposure(self, keys: list[str]) -> None:
         if self.session is None:
             return
         folder, gen = self.session.folder_path, self._generation
@@ -212,9 +210,9 @@ class SidebarMixin:
             self.exposure_requests += 1
             prio = Priority.VIEWER_CURRENT if i == 0 else Priority.VIEWER_NEIGHBOUR
             self.jobs.submit(("info", key), prio,
-                             lambda it=it: (gen, self.decode_pool.run(exposure_task, it, folder)))
+                             tagged(gen, self.decode_pool.run, exposure_task, it, folder))
 
-    def _on_exposure_result(self: MainWindow, key: Hashable, result: Any) -> None:
+    def _on_exposure_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
         item_key = str(key[1])
         if isinstance(result, Exception):

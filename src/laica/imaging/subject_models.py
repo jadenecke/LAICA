@@ -131,12 +131,15 @@ class _Models:
         if self.on_gpu and self.gpu is not None:
             try:
                 sess = self.gpu[0]
-                return np.asarray(sess.run(None, {sess.get_inputs()[0].name: blob})[0])[0]
+                out: NDArray[np.float32] = np.asarray(sess.run(None, {sess.get_inputs()[0].name: blob})[0],
+                                                      dtype=np.float32)[0]
+                return out
             except Exception:  # noqa: BLE001 - a GPU failure: this process stays on the CPU
                 self._to_cpu()
         with _threads(self.cv2):
             self.detector.setInput(blob)
-            return np.asarray(self.detector.forward())[0]
+            raw: NDArray[np.float32] = np.asarray(self.detector.forward(), dtype=np.float32)[0]
+            return raw
 
     def run_saliency(self, rgb: NDArray[np.uint8]) -> NDArray[np.float32]:
         """The raw saliency map: on the GPU at the model's own 320², on the CPU at SALIENCY_SIZE."""
@@ -161,7 +164,8 @@ def _check_image() -> NDArray[np.uint8]:
     base = np.dstack([90 + 0.1 * xx, 120 + 0.05 * yy, np.full_like(xx, 140, dtype=np.float64)])
     disc = (xx - 300) ** 2 + (yy - 200) ** 2 <= 110 ** 2
     base[disc] = rng.uniform(20, 235, (int(disc.sum()), 3))
-    return np.clip(base, 0, 255).astype(np.uint8)
+    image: NDArray[np.uint8] = np.clip(base, 0, 255).astype(np.uint8)
+    return image
 
 
 def _detector_blob(rgb: NDArray[np.uint8], cv2: Any) -> tuple[NDArray[np.float32], float]:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Hashable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from PySide6.QtGui import (
     QColor,
@@ -16,7 +16,7 @@ from laica.core.models import (
     PreviewState,
 )
 from laica.core.navigation import find_unmarked
-from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, Priority
+from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, Priority, tagged
 from laica.imaging.raw_develop import DevelopResult, RawDeveloper
 from laica.imaging.thumbnail_cache import THUMB_EDGE
 from laica.ui import theme
@@ -28,19 +28,17 @@ from laica.ui.loupe_view import (
 )
 from laica.ui.qt_util import pil_to_qimage
 from laica.ui.shortcuts import chord
+from laica.ui.window.base import WindowBase
 from laica.ui.window.common import (
     GALLERY_PAGE,
     LOUPE_PAGE,
 )
 
-if TYPE_CHECKING:
-    from laica.ui.main_window import MainWindow
 
-
-class ViewerMixin:
+class ViewerMixin(WindowBase):
     # -- large view (US3) ------------------------------------------------------------------
 
-    def toggle_loupe(self: MainWindow) -> None:
+    def toggle_loupe(self) -> None:
         if self.stack.currentIndex() == LOUPE_PAGE:
             self.close_loupe()
             return
@@ -51,7 +49,7 @@ class ViewerMixin:
                 return
         self.open_loupe()
 
-    def open_loupe(self: MainWindow) -> None:
+    def open_loupe(self) -> None:
         key = self.gallery.list.current_key()
         if key is None or self.session is None:
             return
@@ -60,7 +58,7 @@ class ViewerMixin:
         self.loupe.setFocus()
         self.show_in_loupe(key)
 
-    def close_loupe(self: MainWindow) -> None:
+    def close_loupe(self) -> None:
         if self.stack.currentIndex() != LOUPE_PAGE:
             return
         self._cancel_develop()
@@ -79,7 +77,7 @@ class ViewerMixin:
         self.update_photo_info()
         self.gallery.list.setFocus()
 
-    def loupe_step(self: MainWindow, delta: int) -> None:
+    def loupe_step(self, delta: int) -> None:
         if self.stack.currentIndex() != LOUPE_PAGE or self.proxy.rowCount() == 0:
             return
         cur = self.loupe.key
@@ -92,7 +90,7 @@ class ViewerMixin:
             self._loupe_row = new
             self.show_in_loupe(key)
 
-    def jump_unmarked(self: MainWindow, direction: int) -> None:
+    def jump_unmarked(self, direction: int) -> None:
         """Next / previous photo without a mark, within the filter, wrapping (FR-020, FR-021)."""
         if self.session is None or self.proxy.rowCount() == 0:
             return
@@ -103,19 +101,19 @@ class ViewerMixin:
         for row in range(self.proxy.rowCount()):
             it = self.model.item(self.proxy.key_at(row) or "")
             marks.append(it.mark if it is not None else Mark.KEEP)
-        row = find_unmarked(marks, -1 if start is None else start, 1 if direction > 0 else -1)
-        if row is None or row == start:
+        found = find_unmarked(marks, -1 if start is None else start, 1 if direction > 0 else -1)
+        if found is None or found == start:
             self.notify("No unmarked photos left" + (" in this filter" if self.proxy.active else ""), 3000)
             return
         if in_loupe:
-            key = self.proxy.key_at(row)
+            key = self.proxy.key_at(found)
             if key is not None:
-                self._loupe_row = row
+                self._loupe_row = found
                 self.show_in_loupe(key)
         else:
-            self.gallery.list.select_row(row)
+            self.gallery.list.select_row(found)
 
-    def loupe_jump(self: MainWindow, row: int) -> None:
+    def loupe_jump(self, row: int) -> None:
         if self.proxy.rowCount() == 0:
             return
         row = self.proxy.rowCount() - 1 if row < 0 else row
@@ -124,7 +122,7 @@ class ViewerMixin:
             self._loupe_row = row
             self.show_in_loupe(key)
 
-    def show_in_loupe(self: MainWindow, key: str) -> None:
+    def show_in_loupe(self, key: str) -> None:
         it = self.model.item(key)
         if it is None:
             return
@@ -143,7 +141,7 @@ class ViewerMixin:
         self.update_sidebar_view()
         self.update_photo_info()
 
-    def _best_loupe_image(self: MainWindow, key: str) -> tuple[QImage | None, int, bool | None]:
+    def _best_loupe_image(self, key: str) -> tuple[QImage | None, int, bool | None]:
         if self.loupe.zoomed and key in self.full_cache:
             img, flag = self.full_cache[key]
             return img, QUALITY_FULL, flag
@@ -155,7 +153,7 @@ class ViewerMixin:
             return thumb, QUALITY_THUMB, None
         return None, 0, None
 
-    def _neighbour_keys(self: MainWindow, radius: int) -> list[str]:
+    def _neighbour_keys(self, radius: int) -> list[str]:
         cur = self.loupe.key
         row = self.proxy.row_of(cur) if cur else None
         if row is None:
@@ -168,7 +166,7 @@ class ViewerMixin:
                     keys.append(k)
         return keys
 
-    def _prefetch_viewer(self: MainWindow) -> None:
+    def _prefetch_viewer(self) -> None:
         """Current item and ±2 at screen size; when zoomed, current ±1 also at full size (R6)."""
         cur = self.loupe.key
         if cur is None:
@@ -200,7 +198,7 @@ class ViewerMixin:
             and (k[1], k[2]) not in wanted
         )
 
-    def on_preview_loaded(self: MainWindow, key: str, max_edge: int | None, state: PreviewState,
+    def on_preview_loaded(self, key: str, max_edge: int | None, state: PreviewState,
                           img: QImage | None, info: object) -> None:
         if img is not None and self.compare.session is not None:
             quality = QUALITY_THUMB if max_edge == THUMB_EDGE else QUALITY_FULL if max_edge is None else QUALITY_SCREEN
@@ -239,13 +237,13 @@ class ViewerMixin:
 
     # -- zoom ----------------------------------------------------------------------------
 
-    def zoom_toggle(self: MainWindow) -> None:
+    def zoom_toggle(self) -> None:
         self.loupe.toggle_zoom()
 
-    def zoom_step(self: MainWindow, direction: int) -> None:
+    def zoom_step(self, direction: int) -> None:
         self.loupe.step_zoom(direction)
 
-    def _on_loupe_zoom_changed(self: MainWindow) -> None:
+    def _on_loupe_zoom_changed(self) -> None:
         """Keys, wheel and gestures: switch sources when entering or leaving zoom at once; full
         RAW processing only once zooming pauses."""
         self.update_sidebar_view()
@@ -255,7 +253,7 @@ class ViewerMixin:
         if self.loupe.zoomed:
             self._develop_timer.start()
 
-    def _after_zoom(self: MainWindow) -> None:
+    def _after_zoom(self) -> None:
         key = self.loupe.key
         if key is None:
             return
@@ -267,12 +265,12 @@ class ViewerMixin:
     # -- optional full RAW processing (FR-010d) --------------------------------------------
 
     @property
-    def raw_developer(self: MainWindow) -> RawDeveloper:
+    def raw_developer(self) -> RawDeveloper:
         if self._raw_dev is None:
             self._raw_dev = RawDeveloper()
         return self._raw_dev
 
-    def _maybe_develop(self: MainWindow, no_preview: bool = False) -> None:
+    def _maybe_develop(self, no_preview: bool = False) -> None:
         if self._shut_down:
             return
         it = self.model.item(self.loupe.key) if self.loupe.key else None
@@ -293,7 +291,7 @@ class ViewerMixin:
         path = self.session.folder_path / it.raw_files[0].name
         self.raw_developer.request(key, path, lambda res: self.bridge.post(self._on_developed, res))
 
-    def _on_developed(self: MainWindow, res: DevelopResult) -> None:
+    def _on_developed(self, res: DevelopResult) -> None:
         if res.key != self.loupe.key:
             return
         if res.image is None:
@@ -301,7 +299,7 @@ class ViewerMixin:
             return
         self.loupe.offer_image(res.key, pil_to_qimage(res.image), QUALITY_DEVELOPED, True)
 
-    def _cancel_develop(self: MainWindow) -> None:
+    def _cancel_develop(self) -> None:
         if self._raw_dev is not None and self._raw_dev.busy:
             self._raw_dev.cancel()
         if self.loupe.state.develop_state is DevelopState.RUNNING:
@@ -309,14 +307,14 @@ class ViewerMixin:
 
     # -- sharpness mask (feature 006 US6, research R12) ---------------------------------------
 
-    def toggle_sharpness_mask(self: MainWindow) -> None:
+    def toggle_sharpness_mask(self) -> None:
         """Shift+S in the large view / comparison: the sharp areas as a coloured overlay."""
         on = not self.loupe.show_mask
         self.store.set_setting("view.sharpness_mask", "true" if on else "false")
         self._set_mask_shown(on)
         self.notify("Sharpness mask on" if on else "Sharpness mask off", 1500)
 
-    def _set_mask_shown(self: MainWindow, on: bool) -> None:
+    def _set_mask_shown(self, on: bool) -> None:
         self.loupe.show_mask = on
         self.compare.show_mask = on
         if on:
@@ -327,7 +325,7 @@ class ViewerMixin:
         self.loupe.update()
         self.compare.update()
 
-    def _request_mask(self: MainWindow, key: str, prio: Priority) -> None:
+    def _request_mask(self, key: str, prio: Priority) -> None:
         it = self.model.item(key)
         if it is None or it.missing or self.session is None or key in self._mask_pending:
             return
@@ -340,9 +338,9 @@ class ViewerMixin:
         folder, gen = self.session.folder_path, self._generation
         self._mask_pending.add(key)
         self.jobs.submit(("mask", key), prio,
-                         lambda it=it: (gen, self.decode_pool.run(sharpness_mask_task, it, folder, QUALITY_EDGE)))
+                         tagged(gen, self.decode_pool.run, sharpness_mask_task, it, folder, QUALITY_EDGE))
 
-    def _on_mask_result(self: MainWindow, key: Hashable, result: Any) -> None:
+    def _on_mask_result(self, key: Hashable, result: Any) -> None:
         import zlib
 
         import numpy as np
@@ -374,7 +372,7 @@ class ViewerMixin:
         if item_key in self.compare.shown_keys():
             self.compare.update()
 
-    def _mask_image(self: MainWindow, key: str) -> QImage | None:
+    def _mask_image(self, key: str) -> QImage | None:
         img = self._mask_cache.get(key)
         it = self.model.item(key)
         if img is not None and it is not None and img.text("signature") == it.signature:
@@ -383,13 +381,13 @@ class ViewerMixin:
             self._request_mask(key, Priority.VIEWER_CURRENT)
         return None
 
-    def _mask_note(self: MainWindow, key: str) -> str | None:
+    def _mask_note(self, key: str) -> str | None:
         img = self._mask_image(key)
         if img is None:
             return "Sharpness mask …"
         return "No sharp areas found" if img.text("empty") == "1" else None
 
-    def suggestion_settings_changed(self: MainWindow) -> None:
+    def suggestion_settings_changed(self) -> None:
         """Level, reasons or near-duplicates changed in the settings: at once, no new analysis
         (FR-018); switching on from "off" measures the photos not measured yet."""
         self._mask_cache.clear()  # the colour may have changed
@@ -399,12 +397,12 @@ class ViewerMixin:
         self.loupe.update()
         self.compare.update()
 
-    def toggle_suggested_filter(self: MainWindow) -> None:
+    def toggle_suggested_filter(self) -> None:
         """Alt+B: only the "Suggested to remove" section."""
         on = not self.proxy.suggested_only
         self._apply_filter(lambda: self.proxy.set_suggested_only(on))
 
-    def shutdown(self: MainWindow) -> None:
+    def shutdown(self) -> None:
         """Persist view state and stop background work (idempotent)."""
         if self._shut_down:
             return

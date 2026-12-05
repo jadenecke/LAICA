@@ -41,8 +41,8 @@ def compute(img: QImage) -> Histogram | None:
                          Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
     rgb = img.convertToFormat(QImage.Format.Format_RGB888)
     w, h = rgb.width(), rgb.height()
-    arr = np.frombuffer(rgb.constBits(), dtype=np.uint8, count=rgb.bytesPerLine() * h)
-    arr = arr.reshape(h, rgb.bytesPerLine())[:, :w * 3].reshape(h, w, 3)
+    flat = np.frombuffer(rgb.constBits(), dtype=np.uint8, count=rgb.bytesPerLine() * h)
+    arr = flat.reshape(h, rgb.bytesPerLine())[:, :w * 3].reshape(h, w, 3)
     step = max(1, int(np.sqrt(w * h / MAX_PIXELS)))
     px = arr[::step, ::step].reshape(-1, 3)
     if not len(px):

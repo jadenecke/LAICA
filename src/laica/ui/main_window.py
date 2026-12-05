@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -107,7 +108,7 @@ from laica.ui.window.viewer import ViewerMixin
 __all__ = ["COMPARE_PAGE", "EMPTY_PAGE", "GALLERY_PAGE", "LOUPE_PAGE", "MainWindow"]
 
 
-class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMixin, SidebarMixin, PeopleMixin, AnalysisMixin):
+class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMixin, SidebarMixin, PeopleMixin, AnalysisMixin, QMainWindow):
     def __init__(self, store: SessionStore, registry: ActionRegistry) -> None:
         super().__init__()
         self.store = store
@@ -258,10 +259,10 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
         self.sidebar = Sidebar()
         # Section sizes (dragged separators) survive restarts
         try:
-            layout = json.loads(self.store.get_setting("view.sidebar_layout") or "{}")
+            stored = json.loads(self.store.get_setting("view.sidebar_layout") or "{}")
         except ValueError:
-            layout = {}
-        self.sidebar.restore_layout(layout if isinstance(layout, dict) else {})
+            stored = {}
+        self.sidebar.restore_layout(stored if isinstance(stored, dict) else {})
         self.sidebar.sizes_changed.connect(self._save_sidebar_layout)
         # Feature 005: people (a separate database next to the catalog, research F7)
         self.people = PeopleController(self, PeopleStore(self.store.db_path.parent / "people.sqlite3"))
@@ -439,22 +440,22 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
         # Ratings and filters (US4)
         for n in range(1, 6):
             r.register(f"rate.{n}", f"Rate {n} star{'s' if n > 1 else ''}", [str(n)], [G, L],
-                       lambda n=n: self.set_rating(n), group="Rate")
+                       partial(self.set_rating, n), group="Rate")
         r.register("rate.0", "Clear rating", ["0"], [G, L], lambda: self.set_rating(0), group="Rate")
         for key, title, mark in (("0", "all", None), ("1", "kept", Mark.KEEP), ("2", "rejected", Mark.REJECT),
                                  ("3", "unmarked", Mark.NONE)):
             r.register(f"filter.mark_{title}", f"Show {title}", [f"Mod+{key}"], [G, L],
-                       lambda mark=mark: self.set_mark_filter(mark), group="Filter")
+                       partial(self.set_mark_filter, mark), group="Filter")
         for n in range(1, 6):
             r.register(f"filter.min_{n}", f"Show ≥ {n} star{'s' if n > 1 else ''}", [f"Shift+{n}"], [G, L],
-                       lambda n=n: self.set_min_rating(n), group="Filter")
+                       partial(self.set_min_rating, n), group="Filter")
         r.register("filter.min_0", "Clear rating filter", ["Shift+0"], [G, L], lambda: self.set_min_rating(0),
                    group="Filter")
         r.register("filter.unrated", "Show unrated", ["Mod+4"], [G, L], lambda: self.set_unrated_only(True),
                    group="Filter")
         for n, (name, title) in enumerate(TYPE_FILTERS.items(), start=5):
             r.register(f"filter.{name}", f"Show {title.lower()}", [f"Mod+{n}"], [G, L],
-                       lambda name=name: self.set_type_filter(name), group="Filter")
+                       partial(self.set_type_filter, name), group="Filter")
         r.register("stack.next", "Next stack", ["Alt+Shift+Down"], [G, L], lambda: self.jump_stack(+1),
                    group="Stack")
         r.register("stack.prev", "Previous stack", ["Alt+Shift+Up"], [G, L], lambda: self.jump_stack(-1),
@@ -476,8 +477,8 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
 
         # Export (feature 003 US4): actions in context E are routed to the open export overview.
         r.register("file.export", "Export kept photos by group…", ["Mod+E"], [G, L], self.open_export, group="File")
-        exp = lambda name: (lambda: self._export_call(name))  # noqa: E731
-        r.register("export.move", "Move the photos (when confirmed)", ["Mod+Enter", "Enter"], [E], exp("move"),
+        exp = partial(partial, self._export_call)  # exp(name) → a callable running self._export_call(name)
+        r.register("export.move", "Move the photos (when confirmed)", ["Mod+Enter", "Enter"], [E], exp("move_photos"),
                    group="Export")
         r.register("export.cancel", "Cancel (nothing is moved)", ["Escape"], [E], exp("cancel"), group="Export")
         r.register("export.rename", "Rename the selected folder (and group)", ["F2"], [E], exp("rename_current"),
@@ -488,7 +489,7 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
         # Finalize (US5): actions in context F are routed to the open overview dialog.
         r.register("cull.finalize", "Finalize: review and remove rejected files…", ["Mod+Enter"], [G, L],
                    self.open_finalize, group="Cull")
-        fin = lambda name: (lambda: self._finalize_call(name))  # noqa: E731
+        fin = partial(partial, self._finalize_call)  # fin(name) → a callable running self._finalize_call(name)
         r.register("finalize.rows", "Move between rows", ["Down", "Up"], ["F"], group="Finalize")
         r.register("finalize.toggle", "Tick / untick file (photo row: all its images)", ["Space"], ["F"],
                    fin("toggle_current"), group="Finalize")
@@ -517,7 +518,7 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
         for name, key, dx, dy in (("left", "Left", -1, 0), ("right", "Right", 1, 0), ("up", "Up", 0, -1),
                                   ("down", "Down", 0, 1)):
             r.register(f"zoom.pan_{name}", f"Pan {name} (or drag)", [f"Shift+{key}"], [L],
-                       lambda dx=dx, dy=dy: self.loupe.pan(0.1 * dx, 0.1 * dy), group="Zoom")
+                       partial(self.loupe.pan, 0.1 * dx, 0.1 * dy), group="Zoom")
         r.register("settings.open", "Settings…", ["Mod+Comma"], [G, L], self.open_settings, group="Edit")
         r.register("settings.reset", "Reset all settings and shortcuts to defaults…", [], [G, L],
                    self.reset_all_settings, group="Edit")
@@ -612,7 +613,7 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
                    lambda: self.status.show_tasks(), group="View")
         r.register("view.sharpness_mask", "Sharpness mask on / off", ["Shift+S"], [L, C], self.toggle_sharpness_mask,
                    group="View")
-        board = lambda name: (lambda: self._board_call(name))  # noqa: E731
+        board = partial(partial, self._board_call)  # board(name) → a callable running self._board_call(name)
         r.register("board.merge", "Merge the selected tiles into one person", ["M"], ["S"], board("merge_selected"),
                    group="Sort people")
         r.register("board.name", "Name person…", ["F2"], ["S"], board("name_current"), group="Sort people")
@@ -629,7 +630,7 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
                    board("move_faces"), group="People window")
         r.register("board.ignore", "Forget / ignore these faces", ["Delete", "Backspace"], ["S"],
                    board("ignore_current"), group="Sort people")
-        lib = lambda name: (lambda: self._library_call(name))  # noqa: E731
+        lib = partial(partial, self._library_call)  # lib(name) → a callable running self._library_call(name)
         r.register("library.rename", "Rename person", ["F2"], [B], lib("rename_current"), group="Person library")
         r.register("library.data", "Show stored data of this person", ["I"], [B], lib("show_data"),
                    group="Person library")
@@ -670,7 +671,7 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
         for name, key, dx, dy in (("left", "Left", -1, 0), ("right", "Right", 1, 0), ("up", "Up", 0, -1),
                                   ("down", "Down", 0, 1)):
             r.register(f"compare.focus_{name}", f"Focus the photo {name}", [key], [C],
-                       lambda dx=dx, dy=dy: self._compare_do(lambda s: s.move_focus(dx, dy)), group="Comparison")
+                       partial(self._compare_focus, dx, dy), group="Comparison")
         r.register("compare.page_next", "Next four photos", ["PageDown"], [C], lambda: self.compare.slide(+1),
                    group="Comparison")
         r.register("compare.page_prev", "Previous four photos", ["PageUp"], [C], lambda: self.compare.slide(-1),
@@ -686,9 +687,9 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
                    group="Comparison")
         for n in range(0, 6):
             r.register(f"compare.rate_{n}", f"Rate {n} star{'s' if n != 1 else ''}" if n else "Clear rating",
-                       [str(n)], [C], lambda n=n: self._compare_rate(n), group="Comparison")
+                       [str(n)], [C], partial(self._compare_rate, n), group="Comparison")
             r.register(f"compare.threshold_{n}", f"Compare photos with ≥ {n}★" if n else "Compare all photos",
-                       [f"Shift+{n}"], [C], lambda n=n: self.compare_threshold(n), group="Comparison")
+                       [f"Shift+{n}"], [C], partial(self.compare_threshold, n), group="Comparison")
         r.register("compare.zoom_toggle", "Zoom: fit ↔ 100% (all photos)", ["Z"], [C],
                    lambda: self.compare.toggle_zoom(self._compare_pointer()), group="Comparison")
         r.register("compare.zoom_in", "Zoom in (all photos)", ["Plus"], [C], lambda: self.compare.step_zoom(+1),
@@ -958,7 +959,9 @@ class MainWindow(QMainWindow, FolderMixin, GroupsMixin, StacksMixin, ViewerMixin
 
     def welcome_text(self) -> str:
         """Empty window: how to start and where help is (FR-009)."""
-        label = lambda aid: self.registry.action(aid).shortcut_label()  # noqa: E731
+        def label(aid: str) -> str:
+            return self.registry.action(aid).shortcut_label()
+
         return (
             "Open a folder to start culling\n\n"
             f"{label('file.open')}  ·  or drop a folder here\n\n"

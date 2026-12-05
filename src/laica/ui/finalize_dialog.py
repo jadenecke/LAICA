@@ -72,7 +72,8 @@ class FinalizeDialog(QDialog):
         self.bridge = bridge
         self.unticked: set[str] = set()
         self.plan: RemovalPlan = plan_removal(session)
-        self.result: RemovalResult | None = None
+        self.removal_result: RemovalResult | None = None  # (not ``result``: that is QDialog.result())
+        self.suppress_result_dialog = False  # tests / the window: no message box after removing
         self.finished_without_removal = False  # feature 008: "Finish culling" with nothing rejected
         self._executing = False
         self.setWindowTitle("Finalize")
@@ -146,8 +147,9 @@ class FinalizeDialog(QDialog):
         history.on_change = self._on_history_change
         self.rebuild()
         self.tree.setFocus()
-        if self.tree.topLevelItemCount():
-            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        first = self.tree.topLevelItem(0)
+        if first is not None:
+            self.tree.setCurrentItem(first)
 
     def review_suggestions(self) -> None:
         """R: close without changes and go to "Suggested to remove" (feature 006)."""
@@ -215,8 +217,8 @@ class FinalizeDialog(QDialog):
         self.tree.blockSignals(False)
         if restore_item is not None:
             self.tree.setCurrentItem(restore_item)
-        elif self.tree.topLevelItemCount():
-            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        elif (first := self.tree.topLevelItem(0)) is not None:
+            self.tree.setCurrentItem(first)
         self._update_summary()
 
     def _update_summary(self) -> None:
@@ -387,7 +389,7 @@ class FinalizeDialog(QDialog):
             self.done(QDialog.DialogCode.Rejected)
             return
         assert isinstance(result, RemovalResult)
-        self.result = result
+        self.removal_result = result
         self._show_result(result)
         self.done(QDialog.DialogCode.Accepted)
 
