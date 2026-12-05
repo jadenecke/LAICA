@@ -85,20 +85,20 @@ then moved.
 
 **Independent Test**: spec US1b scenarios 1–4.
 
-- [ ] T012 [P] [US1b] Write tests in tests/ui/test_status_items.py (contracts/status-bar.md):
+- [X] T012 [P] [US1b] Write tests in tests/ui/test_status_items.py (contracts/status-bar.md):
   - the view item text for gallery, group gallery, large view (fit / zoom) and compare;
   - the thumbnail size after `Plus` / `Minus`;
   - the filter item text for marks, rating, type, suggested and person / object filters, and "All" when none;
   - `Mod+Shift+V` / `Mod+Shift+K` open the boxes, a chip in the filter box changes the gallery, "Clear all" clears;
   - the size slider in the view box changes the thumbnail size;
   - the sidebar has no Filter or View section.
-- [ ] T013 [US1b] Add the view and filter items with their boxes to `StatusPanel` in src/laica/ui/status_items.py (texts and contents per contracts/status-bar.md; reuse `StatusPopup`; one box open at a time). Move the filter chips and the size slider widgets here from the sidebar, keeping their signals.
-- [ ] T014 [US1b] Remove the Filter and View sections from src/laica/ui/sidebar.py. Stored heights for missing titles in `view.sidebar_layout` are ignored and dropped on the next save (data-model.md "Preference view.sidebar_layout").
-- [ ] T015 [US1b] Wire the window in src/laica/ui/main_window.py:
+- [X] T013 [US1b] Add the view and filter items with their boxes to `StatusPanel` in src/laica/ui/status_items.py (texts and contents per contracts/status-bar.md; reuse `StatusPopup`; one box open at a time). Move the filter chips and the size slider widgets here from the sidebar, keeping their signals.
+- [X] T014 [US1b] Remove the Filter and View sections from src/laica/ui/sidebar.py. Stored heights for missing titles in `view.sidebar_layout` are ignored and dropped on the next save (data-model.md "Preference view.sidebar_layout").
+- [X] T015 [US1b] Wire the window in src/laica/ui/main_window.py:
   - register `status.view` (`Mod+Shift+V`) and `status.filters` (`Mod+Shift+K`) in G and L;
   - feed the items wherever the sidebar View / Filter sections were updated (`update_sidebar_view`, `_apply_filter`, zoom changes, thumbnail size);
   - connect the chips and slider signals to the existing actions.
-- [ ] T016 [P] [US1b] Add the new rows of contracts/keyboard-shortcuts.md to tests/ui/test_shortcut_contract.py. Update existing UI tests that used `sidebar.filter_chips` / the sidebar slider to the new place, without changing what they check.
+- [X] T016 [P] [US1b] Add the new rows of contracts/keyboard-shortcuts.md to tests/ui/test_shortcut_contract.py. Update existing UI tests that used `sidebar.filter_chips` / the sidebar slider to the new place, without changing what they check.
 
 **Checkpoint**: all P1 user-facing work done.
 

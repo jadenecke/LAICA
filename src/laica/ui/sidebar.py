@@ -22,12 +22,9 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
-    QHBoxLayout,
     QLabel,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -38,10 +35,6 @@ from laica.ui.people_section import PeopleSection
 
 WIDTH = 272
 PEOPLE_HEIGHT = 240  # the People section's height until the user drags it
-# Filter chips (feature 003, research G14): label → what it filters.
-FILTER_CHIPS = ("Kept", "Rejected", "Unmarked", "Unrated", "Clear", "★1", "★2", "★3", "★4", "★5",
-                "HDR", "Brackets", "Panoramas", "Plain",  # feature 004: type chips
-                "Suggested")  # feature 006: "Suggested to remove"
 PHOTO_LABELS = (
     "File", "Captured", "Camera", "Lens", "Focal length", "Aperture", "Shutter", "ISO", "Exposure",
     "Position", "Mark", "Rating",
@@ -203,10 +196,9 @@ class Sidebar(QScrollArea):
     content scrolls when taller), the sidebar scrolls as a whole. ``sizes_changed`` reports the
     dragged heights (title → px) for the preferences; ``restore_layout`` applies them."""
 
-    filter_clicked = Signal(str)  # a filter chip's label (FILTER_CHIPS)
     sizes_changed = Signal(dict)
 
-    def __init__(self, size_slider: QSlider) -> None:
+    def __init__(self) -> None:
         super().__init__()
         self.setObjectName("sidebar")
         self.setFixedWidth(WIDTH)
@@ -222,31 +214,8 @@ class Sidebar(QScrollArea):
         self._lay.setSpacing(0)
         self.sections: dict[str, _SectionArea] = {}
 
-        # Folder-wide information (folder, culling progress) is in the status bar (ui/status_items.py).
-
-        # Filter: clickable chips (feature 003, FR-040) and what is shown
-        fl = self._section("Filter")
-        self.filter_box = self.sections["Filter"]
-        self.filter_chips: dict[str, QPushButton] = {}
-        for names in (("Kept", "Rejected", "Unmarked"), ("★1", "★2", "★3", "★4", "★5"),
-                      ("HDR", "Brackets", "Panoramas"), ("Plain", "Suggested"), ("Unrated", "Clear")):
-            row = QHBoxLayout()
-            row.setSpacing(4)
-            for name in names:
-                chip = QPushButton(name)
-                chip.setObjectName("chip")
-                chip.setCheckable(name != "Clear")
-                chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # culling keys keep working
-                chip.setCursor(Qt.CursorShape.PointingHandCursor)
-                chip.clicked.connect(lambda _checked=False, n=name: self.filter_clicked.emit(n))
-                row.addWidget(chip)
-                self.filter_chips[name] = chip
-            row.addStretch(1)
-            fl.addLayout(row)
-        self.filter_label = QLabel("All photos")
-        self.filter_label.setObjectName("dim")
-        self.filter_label.setMinimumHeight(2 * self.filter_label.fontMetrics().lineSpacing() + 4)
-        fl.addWidget(self.filter_label)
+        # Folder-wide information (folder, culling progress, background work, view, filters) is in
+        # the status bar (ui/status_items.py); the sidebar is about the current photo.
 
         # Group (feature 003, FR-038)
         lay = self._section("Group")
@@ -310,20 +279,6 @@ class Sidebar(QScrollArea):
         lay.addLayout(self.photo_grid)
         self.photo: InfoPanelContent | None = None
 
-        # View
-        lay = self._section("View")
-        self.view_label = QLabel("")
-        lay.addWidget(self.view_label)
-        self.size_row = QWidget()
-        sl = QVBoxLayout(self.size_row)
-        sl.setContentsMargins(0, 4, 0, 0)
-        sl.setSpacing(2)
-        size_label = QLabel("Thumbnail size")
-        size_label.setObjectName("dim")
-        sl.addWidget(size_label)
-        size_slider.setFixedWidth(WIDTH - 40)
-        sl.addWidget(size_slider)
-        lay.addWidget(self.size_row)
         self._lay.addStretch(1)
         self.setWidget(body)
 
@@ -366,12 +321,6 @@ class Sidebar(QScrollArea):
         self._changed()
 
     # -- content -------------------------------------------------------------------------
-
-    def set_filter(self, text: str | None, active: tuple[str, ...] = ()) -> None:
-        """What the filter shows (``None``: all photos) and which chips are on."""
-        self.filter_label.setText(text or "All photos")
-        for name, chip in self.filter_chips.items():
-            chip.setChecked(name in active)
 
     def set_histogram(self, data: Histogram | None) -> None:
         self.histogram.set_data(data)
@@ -419,6 +368,3 @@ class Sidebar(QScrollArea):
         self.subjects_line.setText(text or "")
         self.subjects_line.setVisible(bool(text))
 
-    def set_view(self, text: str, gallery: bool) -> None:
-        self.view_label.setText(text)
-        self.size_row.setVisible(gallery)

@@ -9,7 +9,14 @@ with a small detail box on click or by its key.
   lists every step of the folder's analysis in order: done (✓), running (with its own bar) and
   still waiting for an earlier step.
 
+- View (feature 008): the view mode and the thumbnail size / zoom; the box has the view text and
+  the thumbnail size slider.
+- Filter (feature 008): the active filters in short; the box has the filter chips and what is
+  shown.
+
 Photo-specific information stays in the sidebar. The detail boxes look like the key hints panel.
+The view and filter boxes are built once (their controls keep their state); the others are built
+when opened.
 """
 
 from __future__ import annotations
@@ -25,6 +32,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QProgressBar,
+    QPushButton,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +43,10 @@ from laica.ui.sidebar import ElidedLabel
 
 COUNTS = (("Kept", "✓", theme.KEEP), ("Rejected", "✕", theme.REJECT), ("Unmarked", "○", theme.TEXT_DIM),
           ("Rated", "★", theme.STAR), ("Suggested to remove", "?", theme.SUGGEST))
+# Filter chips (feature 003, research G14; moved from the sidebar in feature 008), in rows.
+FILTER_CHIP_ROWS = (("Kept", "Rejected", "Unmarked"), ("★1", "★2", "★3", "★4", "★5"),
+                    ("HDR", "Brackets", "Panoramas"), ("Plain", "Suggested"), ("Unrated", "Clear"))
+FILTER_CHIPS = tuple(n for row in FILTER_CHIP_ROWS for n in row)
 POPUP_STYLE = (f"QFrame#statusPopup {{ background: rgba(13, 14, 16, 235); border: 1px solid {theme.BORDER};"
                f" border-radius: 8px; }} QFrame#statusPopup QLabel {{ padding: 0; }}")
 ITEM_STYLE = (f"QLabel#statusItem {{ background: transparent; border: 1px solid transparent; border-radius: 5px;"
@@ -162,7 +175,9 @@ class TaskTracker:
 
 
 class StatusPanel(QWidget):
-    """The status bar's right side: folder, culling progress, background work."""
+    """The status bar's right side: view, filter, background work, folder, culling progress."""
+
+    filter_clicked = Signal(str)  # a filter chip's label (FILTER_CHIPS)
 
     def __init__(self, parent: QWidget, shortcut: Callable[[str], str] = lambda _a: "") -> None:
         super().__init__(parent)
@@ -171,6 +186,15 @@ class StatusPanel(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 4, 0)
         lay.setSpacing(2)
+        # Feature 008: view and filters (moved from the sidebar)
+        self.view_item = StatusItem("View (click for details)")
+        self.view_item.clicked.connect(self.show_view)
+        lay.addWidget(self.view_item)
+        self.filter_item = StatusItem("Filter (click for details)")
+        self.filter_item.clicked.connect(self.show_filters)
+        lay.addWidget(self.filter_item)
+        self._build_view_box()
+        self._build_filter_box()
         self.tasks_item = StatusItem("Background work (click for details)")
         self.tasks_bar = QProgressBar()
         self.tasks_bar.setTextVisible(False)
@@ -199,6 +223,102 @@ class StatusPanel(QWidget):
         self.set_folder(None)
         self.set_counts(0, 0, 0, 0)
         self.set_tasks([])
+
+    # -- view and filter boxes (feature 008) ------------------------------------------------------
+
+    def _build_view_box(self) -> None:
+        box = StatusPopup(self.window_, "View")
+        box.setProperty("kind", "view")
+        self.view_box = box
+        self.view_label = QLabel("")
+        box.lay.addWidget(self.view_label)
+        self.size_row = QWidget()
+        sl = QVBoxLayout(self.size_row)
+        sl.setContentsMargins(0, 4, 0, 0)
+        sl.setSpacing(2)
+        size_label = QLabel("Thumbnail size")
+        size_label.setObjectName("dim")
+        sl.addWidget(size_label)
+        box.lay.addWidget(self.size_row)
+        self._view_note = QLabel("")
+        self._view_note.setObjectName("dim")
+        box.lay.addWidget(self._view_note)
+        box.setMinimumWidth(260)
+
+    def attach_size_slider(self, slider: QSlider) -> None:
+        """The gallery's thumbnail size slider lives in the view box."""
+        slider.setFixedWidth(220)
+        layout = self.size_row.layout()
+        assert layout is not None
+        layout.addWidget(slider)
+
+    def _build_filter_box(self) -> None:
+        box = StatusPopup(self.window_, "Filter")
+        box.setProperty("kind", "filters")
+        self.filter_box = box
+        self.filter_chips: dict[str, QPushButton] = {}
+        for names in FILTER_CHIP_ROWS:
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            for name in names:
+                chip = QPushButton(name)
+                chip.setObjectName("chip")
+                chip.setCheckable(name != "Clear")
+                chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # culling keys keep working
+                chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                chip.clicked.connect(lambda _checked=False, n=name: self.filter_clicked.emit(n))
+                row.addWidget(chip)
+                self.filter_chips[name] = chip
+            row.addStretch(1)
+            box.lay.addLayout(row)
+        self.filter_label = QLabel("All photos")
+        self.filter_label.setObjectName("dim")
+        self.filter_label.setWordWrap(True)
+        box.lay.addWidget(self.filter_label)
+        self._filter_note = QLabel("")
+        self._filter_note.setObjectName("dim")
+        box.lay.addWidget(self._filter_note)
+        box.setMinimumWidth(280)
+
+    def set_view(self, text: str, gallery: bool, short: str = "") -> None:
+        """The view: full text in the box, ``short`` on the item (feature 008)."""
+        self.view_label.setText(text)
+        self.size_row.setVisible(gallery)
+        self.view_item.setText(short or text)
+        self.view_item.setVisible(bool(short or text))
+
+    def set_filter(self, text: str | None, active: tuple[str, ...] = (), short: str = "") -> None:
+        """What the filter shows (``None``: all photos), which chips are on, the item's short text."""
+        self.filter_label.setText(text or "All photos")
+        for name, chip in self.filter_chips.items():
+            chip.setChecked(name in active)
+        if text:
+            self.filter_item.setText(f"⏷  {short or text.splitlines()[0]}")
+            self.filter_item.setStyleSheet("")
+        else:
+            self.filter_item.setText("⏷  All")
+        self.filter_item.setProperty("active", bool(text))
+
+    def _show_persistent(self, box: StatusPopup, anchor: QWidget, action: str, note: QLabel) -> None:
+        if self.popup is not None and self.popup is not box:
+            self.popup.close()
+        self.popup = box
+        key = self.shortcut(action)
+        note.setText(f"{key} opens this box · Esc closes" if key else "")
+        note.setVisible(bool(key))
+        box.show_above(anchor if anchor.isVisible() else self)
+
+    def show_view(self) -> None:
+        if self.view_box.isVisible():
+            self.view_box.close()
+            return
+        self._show_persistent(self.view_box, self.view_item, "status.view", self._view_note)
+
+    def show_filters(self) -> None:
+        if self.filter_box.isVisible():
+            self.filter_box.close()
+            return
+        self._show_persistent(self.filter_box, self.filter_item, "status.filters", self._filter_note)
 
     # -- values ----------------------------------------------------------------------------------
 
@@ -265,6 +385,8 @@ class StatusPanel(QWidget):
     def _open(self, kind: str, title: str, anchor: QWidget) -> StatusPopup:
         if self.popup is not None:
             self.popup.close()
+            if self.popup in (self.view_box, self.filter_box):
+                self.popup = None  # the persistent boxes stay (hidden)
         popup = StatusPopup(self.window_, title)
         popup.setProperty("kind", kind)
         self.popup = popup

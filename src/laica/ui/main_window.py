@@ -329,8 +329,7 @@ class MainWindow(QMainWindow):
         self._loupe_row = 0
 
         # -- information sidebar (the status bar only carries short messages) ----------------
-        self.sidebar = Sidebar(self.gallery.size_slider)
-        self.sidebar.filter_clicked.connect(self.on_filter_chip)
+        self.sidebar = Sidebar()
         # Section sizes (dragged separators) survive restarts
         try:
             layout = json.loads(self.store.get_setting("view.sidebar_layout") or "{}")
@@ -358,6 +357,10 @@ class MainWindow(QMainWindow):
         # Folder-wide information and background work in the status bar (change request)
         self.status = StatusPanel(self, lambda aid: self.registry.action(aid).shortcut_label())
         self.statusBar().addPermanentWidget(self.status)
+        # Feature 008: the view (with the thumbnail size slider) and the filters live in the status bar
+        self.status.attach_size_slider(self.gallery.size_slider)
+        self.status.filter_clicked.connect(self.on_filter_chip)
+        self.gallery.size_slider.valueChanged.connect(lambda _v: self.update_sidebar_view())
         self.tasks = TaskTracker({
             "Reading photo details": lambda: len(self._pending_meta),
             "Grouping similar photos": lambda: len(self._desc_pending),
@@ -598,7 +601,7 @@ class MainWindow(QMainWindow):
                    self.toggle_fullscreen, group="View")
         r.register("view.chrome", "Hide / show menu and status bar" if not IS_MAC else "Hide / show status bar",
                    ["Tab"], [G, L, C], self.toggle_chrome, group="View")
-        r.register("view.sidebar", "Sidebar (photo info, progress) on / off", ["I"], [G, L, C], self.toggle_sidebar,
+        r.register("view.sidebar", "Sidebar (photo information) on / off", ["I"], [G, L, C], self.toggle_sidebar,
                    group="View")
         # Photo groups (feature 003, contracts/keyboard-shortcuts.md)
         r.register("view.group_gallery", "Group gallery (a row per group) on / off", ["G"], [G, L],
@@ -671,6 +674,10 @@ class MainWindow(QMainWindow):
                    lambda: self.reject_group_duplicates(), group="Suggestions")
         r.register("filter.suggested", "Filter: suggested to remove", ["Alt+B"], [G, L], self.toggle_suggested_filter,
                    group="Suggestions")
+        r.register("status.view", "View details", ["Mod+Shift+V"], [G, L], lambda: self.status.show_view(),
+                   group="View")
+        r.register("status.filters", "Filter details", ["Mod+Shift+K"], [G, L], lambda: self.status.show_filters(),
+                   group="View")
         r.register("status.folder", "Folder details", ["Mod+Shift+L"], [G, L], lambda: self.status.show_folder(),
                    group="View")
         r.register("status.progress", "Culling progress details", ["Mod+Shift+I"], [G, L],
@@ -2936,21 +2943,25 @@ class MainWindow(QMainWindow):
         return self.model.item(key) if key else None
 
     def update_sidebar_view(self) -> None:
+        """The view item in the status bar (feature 008; formerly the sidebar's View section)."""
         page = self.stack.currentIndex()
+        size = f"{self.gallery.delegate.thumb_size} px"
         if page == LOUPE_PAGE:
             level = "Fit" if self.loupe.state.scale is None else zoom_percent(self.loupe.state.scale)
-            self.sidebar.set_view(f"Large view · {level}", gallery=False)
+            self.status.set_view(f"Large view · {level}", gallery=False, short=f"◻  Large view · {level}")
         elif page == GALLERY_PAGE:
             if self.gallery.list.group_rows:
                 n = len(self.gallery.list.header_rects())
-                self.sidebar.set_view(f"Group gallery · {n} group{'s' if n != 1 else ''} · "
-                                      f"{self.proxy.rowCount()} photos", gallery=True)
+                self.status.set_view(f"Group gallery · {n} group{'s' if n != 1 else ''} · "
+                                     f"{self.proxy.rowCount()} photos", gallery=True, short=f"▤  Groups · {size}")
             else:
-                self.sidebar.set_view(f"Gallery · {self.proxy.rowCount()} shown", gallery=True)
+                self.status.set_view(f"Gallery · {self.proxy.rowCount()} shown", gallery=True,
+                                     short=f"▦  Gallery · {size}")
         elif page == COMPARE_PAGE:
-            self.sidebar.set_view(f"Comparison · {self.compare.counter_text()}", gallery=False)
+            self.status.set_view(f"Comparison · {self.compare.counter_text()}", gallery=False,
+                                 short=f"⊞  Comparison · {self.compare.counter_text()}")
         else:
-            self.sidebar.set_view("", gallery=True)
+            self.status.set_view("", gallery=True)
 
     def update_photo_info(self) -> None:
         """Rebuild the photo section; ask for exposure data it does not have yet.
@@ -3288,7 +3299,7 @@ class MainWindow(QMainWindow):
         self._on_visible_changed()
 
     def update_filter_label(self) -> None:
-        """The active filter, in the sidebar (FR-019)."""
+        """The active filter, in the status bar's filter item (FR-019; feature 008)."""
         parts = []
         names = {Mark.KEEP: "Kept", Mark.REJECT: "Rejected", Mark.NONE: "Unmarked"}
         if self.proxy.mark_filter is not None:
@@ -3316,9 +3327,10 @@ class MainWindow(QMainWindow):
             parts.append("Suggested to remove")
             chips.append("Suggested")
         if parts:
-            self.sidebar.set_filter(f"{' · '.join(parts)}\n{self.proxy.rowCount()} shown · Esc clears", tuple(chips))
+            self.status.set_filter(f"{' · '.join(parts)}\n{self.proxy.rowCount()} shown · Esc clears", tuple(chips),
+                                   short=" · ".join(parts))
         else:
-            self.sidebar.set_filter(None)
+            self.status.set_filter(None)
         self.update_sidebar_view()
 
     def toggle_auto_advance(self) -> None:

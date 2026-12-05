@@ -51,9 +51,9 @@ def test_type_filters_by_key_and_chip(qtbot, window: MainWindow, tmp_path: Path)
     assert window.proxy.visible_keys() == ["dscf0001", "dscf0020"]
     press(qtbot, window, Qt.Key.Key_8, MOD)  # the same key again: off
     assert window.proxy.type_filter is None
-    window.sidebar.filter_chips["Panoramas"].click()
+    window.status.filter_chips["Panoramas"].click()
     QApplication.processEvents()
-    assert window.proxy.visible_keys() == ["dscf0021"] and window.sidebar.filter_chips["Panoramas"].isChecked()
+    assert window.proxy.visible_keys() == ["dscf0021"] and window.status.filter_chips["Panoramas"].isChecked()
     press(qtbot, window, Qt.Key.Key_Escape)
     # Filters cleared; the bracket opened above is still open (3 frames instead of its tile).
     assert window.proxy.type_filter is None and len(window.proxy.visible_keys()) == 8

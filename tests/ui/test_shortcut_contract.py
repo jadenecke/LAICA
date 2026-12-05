@@ -138,6 +138,9 @@ CONTRACT = [
     (F, "R", "finalize.review_suggestions"),
     *[(ctx, spec, aid) for ctx in (G, L) for spec, aid in (
         ("Mod+Shift+L", "status.folder"), ("Mod+Shift+I", "status.progress"), ("Mod+Shift+J", "status.tasks"))],
+    # Feature 008 (specs/008-cleanup-polish/contracts/keyboard-shortcuts.md)
+    *[(ctx, spec, aid) for ctx in (G, L) for spec, aid in (
+        ("Mod+Shift+V", "status.view"), ("Mod+Shift+K", "status.filters"))],
     # Feature 007 (specs/007-object-recognition/contracts/keyboard-shortcuts.md): same keys, new labels
     (L, "Shift+F", "people.frames"), (G, "Mod+F", "people.find"), (L, "Mod+F", "people.find"),
     (G, "Mod+9", "people.filter_toggle"), (L, "Mod+9", "people.filter_toggle"),

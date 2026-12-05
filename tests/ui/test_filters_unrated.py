@@ -42,7 +42,7 @@ def test_unrated_filter_by_key(qtbot, decided) -> None:  # noqa: ANN001
     assert window.proxy.unrated_only
     assert window.proxy.visible_keys() == keys[3:]
     assert len(window.proxy.visible_keys()) == total - 3
-    assert "Unrated" in window.sidebar.filter_label.text()
+    assert "Unrated" in window.status.filter_label.text()
 
 
 def test_unrated_and_min_rating_exclude_each_other(qtbot, decided) -> None:  # noqa: ANN001
@@ -73,12 +73,12 @@ def test_unrated_combines_with_a_mark_filter(qtbot, decided) -> None:  # noqa: A
 ])
 def test_chips_apply_and_highlight(decided, chip: str, check) -> None:  # noqa: ANN001
     window, _keys = decided
-    button = window.sidebar.filter_chips[chip]
+    button = window.status.filter_chips[chip]
     assert button.focusPolicy() == Qt.FocusPolicy.NoFocus
     button.click()
     assert check(window)
     assert button.isChecked()
-    assert sum(b.isChecked() for b in window.sidebar.filter_chips.values()) == 1
+    assert sum(b.isChecked() for b in window.status.filter_chips.values()) == 1
     button.click()  # clicking the active chip switches it off
     assert not window.proxy.active and not button.isChecked()
 
@@ -86,17 +86,17 @@ def test_chips_apply_and_highlight(decided, chip: str, check) -> None:  # noqa: 
 def test_clear_chip_and_escape(qtbot, decided) -> None:  # noqa: ANN001
     window, _keys = decided
     total = window.proxy.rowCount()
-    window.sidebar.filter_chips["Rejected"].click()
-    window.sidebar.filter_chips["★1"].click()
+    window.status.filter_chips["Rejected"].click()
+    window.status.filter_chips["★1"].click()
     assert window.proxy.rowCount() == 2
-    window.sidebar.filter_chips["Clear"].click()
+    window.status.filter_chips["Clear"].click()
     assert window.proxy.rowCount() == total and not window.proxy.active
     press(qtbot, window, Qt.Key.Key_4, MOD)
     window.gallery.list.setFocus()
     press(qtbot, window, Qt.Key.Key_Escape)
     assert window.proxy.rowCount() == total
-    assert not window.sidebar.filter_box.isHidden()  # the filter section is always there
-    assert not any(b.isChecked() for b in window.sidebar.filter_chips.values())
+    assert not window.status.filter_item.isHidden()  # the filter section is always there
+    assert not any(b.isChecked() for b in window.status.filter_chips.values())
 
 
 def test_groups_without_shown_photos_are_hidden(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001, F811

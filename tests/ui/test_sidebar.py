@@ -92,7 +92,7 @@ def test_photo_info_in_gallery(qtbot, window: MainWindow, tmp_path: Path) -> Non
     assert _value(window, "File") == "A.JPG" and _value(window, "Position") == "1 of 3"
     qtbot.waitUntil(lambda: _value(window, "Lens") != "…", timeout=5000)
     assert _value(window, "Lens") == "LAICA 50mm F1.8"
-    assert window.sidebar.view_label.text() == "Gallery · 3 shown"
+    assert window.status.view_label.text() == "Gallery · 3 shown"
     window.gallery.list.select_row(2)
     assert _value(window, "File") == "C.JPG"
     qtbot.waitUntil(lambda: _value(window, "ISO") == "ISO 1600", timeout=5000)
@@ -101,8 +101,8 @@ def test_photo_info_in_gallery(qtbot, window: MainWindow, tmp_path: Path) -> Non
 def test_photo_info_in_large_view(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
     _open_loupe(qtbot, window, tmp_path)
     assert _value(window, "File") == "A.JPG"
-    assert window.sidebar.view_label.text() == "Large view · Fit"
-    assert window.sidebar.size_row.isHidden()  # thumbnail size only in the gallery
+    assert window.status.view_label.text() == "Large view · Fit"
+    assert window.status.size_row.isHidden()  # thumbnail size only in the gallery
     qtbot.waitUntil(lambda: _value(window, "Lens") != "…", timeout=5000)
     assert _value(window, "Camera") == "LAICA Test Synthetic One"
     assert _value(window, "Shutter") == "1/250 s"
@@ -114,7 +114,7 @@ def test_photo_info_in_large_view(qtbot, window: MainWindow, tmp_path: Path) -> 
     QApplication.processEvents()
     window.loupe.set_scale(2.0)
     assert window.loupe.state.scale == 2.0
-    assert window.sidebar.view_label.text() == "Large view · 200%"
+    assert window.status.view_label.text() == "Large view · 200%"
 
 
 def test_follows_navigation_and_decisions(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001

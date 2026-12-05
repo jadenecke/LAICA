@@ -131,7 +131,7 @@ def test_filter_and_jump(qtbot, window: MainWindow, tmp_path: Path) -> None:  # 
     assert window.gallery.list.current_key() == keys[0]
     press(qtbot, window, Qt.Key.Key_B, ALT)  # filter: only the section
     assert window.proxy.visible_keys() == [keys[2], keys[0]]
-    assert window.sidebar.filter_chips["Suggested"].isChecked()
+    assert window.status.filter_chips["Suggested"].isChecked()
 
 
 def test_finalize_leaves_open_suggestions_alone(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
