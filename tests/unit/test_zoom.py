@@ -111,3 +111,20 @@ def test_carry_over() -> None:
     assert kept.scale == 0.63 and kept.center == (0.3, 0.7)
     assert carry_over(state, 0.7).scale is None  # next photo's fit is larger than the scale
     assert carry_over(ViewerState(), 0.2).scale is None
+
+
+def test_gesture_keeps_its_first_point_after_a_clamp() -> None:
+    """A wheel / pinch gesture keeps the photo point it started on (feature 007 follow-up): a clamp
+    at the edges in one step does not add up; once the photo is large enough, the point is back
+    under the pointer."""
+    from laica.core.models import ViewerState
+    from laica.core.zoom import effective_scale, fit_scale, image_rect, relative_point, zoom_to
+
+    full, vp = (6000, 4000), (1440, 820)  # at fit the photo is narrower than the view
+    pos = (vp[0] * 0.4, vp[1] * 0.45)
+    state = ViewerState()
+    point = relative_point(state, pos, full, vp)
+    for _ in range(12):
+        state = zoom_to(state, effective_scale(state.scale, fit_scale(full, vp)) * 2 ** 0.25, pos, full, vp, point)
+    x, y, w, h = image_rect(state, full, vp)
+    assert abs(x + point[0] * w - pos[0]) < 0.5 and abs(y + point[1] * h - pos[1]) < 0.5

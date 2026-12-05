@@ -76,10 +76,13 @@ def relative_point(state: ViewerState, pos: Point, full_size: Size, viewport: Si
 
 
 def zoom_to(state: ViewerState, scale: float | None, anchor: Point | None, full_size: Size,
-            viewport: Size) -> ViewerState:
+            viewport: Size, point: Point | None = None) -> ViewerState:
     """New state at ``scale`` (clamped); the photo point under ``anchor`` stays in place.
 
     Without an anchor the centre is kept. Only clamping at the photo's edges moves the anchor.
+    ``point`` (0–1 per axis): the photo point to keep under ``anchor`` instead of the one under it
+    now — a continuous wheel / pinch gesture keeps its first point, so a clamp at the edges in one
+    step does not add up over the following steps.
     """
     fit = fit_scale(full_size, viewport)
     target = None if scale is None else clamp_scale(scale, fit)
@@ -87,7 +90,7 @@ def zoom_to(state: ViewerState, scale: float | None, anchor: Point | None, full_
         return replace(state, scale=None)
     center = state.center
     if anchor is not None:
-        rel = relative_point(state, anchor, full_size, viewport)
+        rel = point if point is not None else relative_point(state, anchor, full_size, viewport)
         vw, vh = max(1, viewport[0]), max(1, viewport[1])
         dw, dh = max(1, full_size[0]) * target, max(1, full_size[1]) * target
         # x' = vw/2 − cx'·dw' must equal anchor − rel·dw'.

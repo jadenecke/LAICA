@@ -173,8 +173,11 @@ def test_zoom_wheel_updates(qtbot, perf_window: MainWindow, big_folder: Path) ->
         QApplication.sendEvent(lv, ev)
         lv.repaint()
         samples.append((time.perf_counter() - t0) * 1000)
-        if lv.state.scale is not None:
-            r = lv.image_rect()
+        r = lv.image_rect()
+        # The point can be held only where the photo is larger than the view on both axes
+        # (core.zoom: centring and clamping at the photo's edges move it, by design).
+        if (lv.state.scale is not None and r.left() < 0 and r.top() < 0 and r.right() > lv.width()
+                and r.bottom() > lv.height()):
             px, py = r.x() + rel[0] * r.width(), r.y() + rel[1] * r.height()
             drift = max(drift, abs(px - pos.x()), abs(py - pos.y()))
     p95 = _p95(samples)

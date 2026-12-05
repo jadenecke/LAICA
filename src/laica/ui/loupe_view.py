@@ -39,6 +39,7 @@ from laica.core.zoom import (
     fit_scale,
     image_rect,
     next_stop,
+    relative_point,
     toggle,
     zoom_to,
 )
@@ -46,6 +47,7 @@ from laica.ui import theme
 
 PAN_FRACTION = 0.10
 QUALITY_THUMB, QUALITY_SCREEN, QUALITY_FULL, QUALITY_DEVELOPED = 1, 2, 3, 4
+GESTURE_GAP_S = 0.5  # wheel / pinch steps closer than this (same position) form one gesture
 WHEEL_STEP = 2 ** 0.25  # zoom factor per 15° mouse-wheel notch (≈ ×1.19)
 TRACKPAD_ZOOM_PX = 400.0  # pixels of Mod+trackpad scroll per doubling of the zoom
 NO_PIXEL_PAN_PX = 40.0  # pan per notch for trackpads that report no pixel delta
@@ -99,6 +101,8 @@ class LoupeView(QWidget):
         self.faces_for: Callable[[str], list[tuple[int, tuple[float, float, float, float], str, str]]] = (
             lambda _key: [])
         self.face_rects: dict[int, QRectF] = {}
+        # A continuous wheel / pinch zoom: (view position, photo point, photo key, time of the last step)
+        self._gesture: tuple[tuple[float, float], tuple[float, float], str, float] | None = None
         self._press_at: QPointF | None = None
         # Feature 006: the suggestion line, "Show why" and the sharpness mask (set by the window)
         self.suggestion_for: Callable[[str], tuple[tuple[str, ...], bool] | None] = lambda _key: None
@@ -230,11 +234,24 @@ class LoupeView(QWidget):
         self._apply(centred_on(self.state, scale, point, self.full_size(), self.viewport_size()))
 
     def zoom_at(self, factor: float, pos: QPointF) -> None:
-        """Gesture/wheel zoom by ``factor``; the photo point under ``pos`` stays put."""
+        """Gesture/wheel zoom by ``factor``; the photo point under ``pos`` stays put. Within one
+        continuous gesture (same position, steps < ``GESTURE_GAP_S`` apart) the first point is kept,
+        so a clamp at the photo's edges does not add up over the steps."""
         if self.item is None or factor <= 0:
             return
+        import time
+
+        now = time.monotonic()
+        at = (pos.x(), pos.y())
+        g = self._gesture
+        if (g is None or g[2] != self.item.base_key or now - g[3] > GESTURE_GAP_S
+                or abs(g[0][0] - at[0]) > 1 or abs(g[0][1] - at[1]) > 1):
+            point = relative_point(self.state, at, self.full_size(), self.viewport_size())
+        else:
+            point = g[1]
+        self._gesture = (at, point, self.item.base_key, now)
         target = self.scale() * factor
-        new = zoom_to(self.state, target, (pos.x(), pos.y()), self.full_size(), self.viewport_size())
+        new = zoom_to(self.state, target, at, self.full_size(), self.viewport_size(), point)
         self._apply(new, interactive=True)
 
     def toggle_zoom(self, anchor: QPointF | None = None) -> None:
