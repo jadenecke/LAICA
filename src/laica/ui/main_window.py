@@ -208,6 +208,7 @@ class MainWindow(QMainWindow):
         # them keeps painting and input responsive (research R6, FR-030).
         self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2, "analysis": ANALYSIS_JOBS},
                                  groups=dict.fromkeys(ANALYSIS_KINDS, "analysis"),
+                                 yield_to=(Priority.VIEWER_NEIGHBOUR, Priority.OFFSCREEN),
                                  background=(Priority.OFFSCREEN, 2))
         self.previews = PreviewScheduler(self.jobs, self._load_preview_job)
         # 512 px thumbnails: on disk (written by the decode processes) and in memory here.

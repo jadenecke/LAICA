@@ -108,6 +108,48 @@ def test_grouped_kinds_share_one_limit() -> None:
     assert order.index("subject_focus") <= 2  # a focus check jumps the queued analyses
 
 
+def test_running_full_preview_is_not_started_twice() -> None:
+    release = threading.Event()
+    runs: list[int] = []
+
+    def slow() -> None:
+        runs.append(1)
+        release.wait(5)
+
+    jobs = JobScheduler(lambda _k, _r: None, workers=3)
+    jobs.submit(("preview", "a", None), Priority.VIEWER_CURRENT, slow, skip_running=True)
+    time.sleep(0.05)
+    jobs.submit(("preview", "a", None), Priority.VIEWER_CURRENT, slow, skip_running=True)  # still running
+    time.sleep(0.05)
+    release.set()
+    assert jobs.wait_idle(5)
+    jobs.shutdown()
+    assert len(runs) == 1
+
+
+def test_background_waits_while_the_large_view_waits() -> None:
+    order: list[str] = []
+    release = threading.Event()
+
+    def viewer() -> None:
+        release.wait(5)
+        order.append("viewer")
+
+    jobs = JobScheduler(lambda _k, _r: None, workers=4,
+                        yield_to=(Priority.VIEWER_NEIGHBOUR, Priority.OFFSCREEN))
+    jobs.submit(("preview", "cur", None), Priority.VIEWER_CURRENT, viewer)
+    time.sleep(0.05)
+    for i in range(3):
+        jobs.submit(("desc", i), Priority.ANALYSIS, lambda i=i: order.append(f"desc{i}"))
+    jobs.submit(("preview", "vis", 512), Priority.VISIBLE, lambda: order.append("visible"))
+    time.sleep(0.1)
+    assert order == ["visible"]  # visible thumbnails are not held, analysis is
+    release.set()
+    assert jobs.wait_idle(5)
+    jobs.shutdown()
+    assert order[1] == "viewer" and sorted(order[2:]) == ["desc0", "desc1", "desc2"]
+
+
 def test_background_cap_leaves_workers_free() -> None:
     assert _peak(None, (Priority.OFFSCREEN, 2), "preview", Priority.OFFSCREEN) == 2
     assert _peak(None, (Priority.OFFSCREEN, 2), "preview", Priority.VISIBLE) > 2

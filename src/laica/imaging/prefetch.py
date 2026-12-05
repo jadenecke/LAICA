@@ -64,10 +64,14 @@ class JobScheduler:
         limits: dict[str, int] | None = None,
         background: tuple[int, int] | None = None,
         groups: dict[str, str] | None = None,
+        yield_to: tuple[int, int] | None = None,
     ) -> None:
         """``limits`` caps concurrently running jobs per kind (the first element of a tuple key).
         ``groups`` maps kinds to a shared lane name: kinds of one group share its limit (e.g. all
         model analyses together run one at a time).
+        ``yield_to`` is ``(urgent_max, held_min)``: while a job of priority ≤ ``urgent_max`` is
+        queued or running (the large view waiting for its photo), no new job of priority
+        ≥ ``held_min`` starts; running ones finish.
 
         ``background`` is ``(min_priority, max_running)``: low-priority work never uses every
         worker, so a newly visible thumbnail or the large view always finds a free one.
@@ -76,6 +80,8 @@ class JobScheduler:
         self._caps: dict[str, int] = {f"kind:{k}": v for k, v in (limits or {}).items()}
         self._background = background
         self._groups = dict(groups or {})
+        self._yield_to = yield_to
+        self._running_prio: dict[Hashable, int] = {}
         if background is not None:
             self._caps[self._BACKGROUND] = background[1]
         self._lanes: dict[str, list[_Job]] = {}
@@ -109,9 +115,11 @@ class JobScheduler:
         heapq.heappush(self._lanes.setdefault(self._lane(job.key, job.priority), []), job)
         self._cv.notify()
 
-    def submit(self, key: Hashable, priority: int, fn: Callable[[], Any]) -> None:
+    def submit(self, key: Hashable, priority: int, fn: Callable[[], Any], skip_running: bool = False) -> None:
+        """Queue ``fn`` under ``key``; an equal key already queued at the same or a better priority
+        wins. ``skip_running``: also do nothing while the key runs (its result is on the way)."""
         with self._cv:
-            if self._stopped:
+            if self._stopped or (skip_running and key in self._running):
                 return
             existing = self._pending.get(key)
             if existing is not None:
@@ -133,11 +141,13 @@ class JobScheduler:
             job = self._pending.pop(key, None)
             if job is not None:
                 job.cancelled = True
+                self._cv.notify_all()  # held work may start now
 
     def cancel_where(self, predicate: Callable[[Hashable], bool]) -> None:
         with self._cv:
             for key in [k for k in self._pending if predicate(k)]:
                 self._pending.pop(key).cancelled = True
+            self._cv.notify_all()  # held work may start now
 
     def pending_keys(self) -> list[Hashable]:
         with self._cv:
@@ -178,10 +188,17 @@ class JobScheduler:
     def _kind(key: Hashable) -> str:
         return str(key[0]) if isinstance(key, tuple) and key else ""
 
+    def _urgent_waiting(self) -> bool:
+        assert self._yield_to is not None
+        urgent = self._yield_to[0]
+        return (any(p <= urgent for p in self._running_prio.values())
+                or any(j.priority <= urgent and not j.cancelled for j in self._pending.values()))
+
     def _pop_allowed(self) -> tuple[_Job, str] | None:
         """Pop the best job from a lane that is under its cap (lock held)."""
         best: _Job | None = None
         best_lane = ""
+        hold = self._yield_to is not None and self._urgent_waiting()
         for lane, heap in self._lanes.items():
             while heap and (heap[0].cancelled or self._pending.get(heap[0].key) is not heap[0]):
                 heapq.heappop(heap)  # cancelled or superseded
@@ -190,6 +207,8 @@ class JobScheduler:
             cap = self._caps.get(lane)
             if cap is not None and self._lane_running.get(lane, 0) >= cap:
                 continue
+            if hold and self._yield_to is not None and heap[0].priority >= self._yield_to[1]:
+                continue  # the large view waits for its photo: background work waits too
             if best is None or heap[0] < best:
                 best, best_lane = heap[0], lane
         if best is None:
@@ -208,6 +227,7 @@ class JobScheduler:
                 job, lane = picked
                 del self._pending[job.key]
                 self._running.add(job.key)
+                self._running_prio[job.key] = job.priority
                 self._lane_running[lane] = self._lane_running.get(lane, 0) + 1
             try:
                 result: Any = job.fn()
@@ -215,6 +235,7 @@ class JobScheduler:
                 result = exc
             with self._cv:
                 self._running.discard(job.key)
+                self._running_prio.pop(job.key, None)
                 self._lane_running[lane] -= 1
                 self._cv.notify_all()  # a cap freed up; wait_idle may be waiting too
             if not self._stopped:
@@ -237,7 +258,9 @@ class PreviewScheduler:
         self.viewer_zoomed = False
 
     def request(self, item_key: str, max_edge: int | None, priority: int) -> None:
-        self.jobs.submit(("preview", item_key, max_edge), priority, lambda: self._loader(item_key, max_edge))
+        # A full-size image already decoding is not decoded again (its result is on the way).
+        self.jobs.submit(("preview", item_key, max_edge), priority, lambda: self._loader(item_key, max_edge),
+                         skip_running=max_edge is None)
 
     def cancel(self, item_key: str) -> None:
         self.jobs.cancel_where(lambda k: isinstance(k, tuple) and k[0] == "preview" and k[1] == item_key)
