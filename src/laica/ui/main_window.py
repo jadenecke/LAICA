@@ -361,16 +361,16 @@ class MainWindow(QMainWindow):
             "Grouping similar photos": lambda: len(self._desc_pending),
             "Measuring panoramas": lambda: len(self._pano_pending),
             "Finding faces": lambda: len(self.people._pending),  # noqa: SLF001
+            "Recognising subjects and objects": lambda: len(self.subjects._pending),  # noqa: SLF001
             "Checking sharpness and exposure": lambda: len(self.rejects._pending),  # noqa: SLF001
             "Checking faces for focus": lambda: len(self.rejects._focus_pending),  # noqa: SLF001
-            "Recognising subjects and objects": lambda: len(self.subjects._pending),  # noqa: SLF001
             "Checking subjects for focus": lambda: len(self.subjects._focus_pending),  # noqa: SLF001
         }, waiting={
             "Reading photo details": lambda: self._analysis_open() and not self.metadata_settled,
             "Grouping similar photos": lambda: self._analysis_open() and bool(self.descriptors_missing()),
             "Finding faces": self._faces_waiting,
-            "Checking sharpness and exposure": self._quality_waiting,
             "Recognising subjects and objects": self._subjects_waiting,
+            "Checking sharpness and exposure": self._quality_waiting,
         })
         self._task_timer = QTimer(self)
         self._task_timer.setInterval(300)
@@ -1358,8 +1358,8 @@ class MainWindow(QMainWindow):
         if not self._desc_pending:
             self.queue_pano_pairs()
             self.people.start()  # feature 005: faces after the analysis
+            self.subjects.start()  # feature 007: subjects first — the suggestions judge them
             self.rejects.start()  # feature 006: quality measurements
-            self.subjects.start()  # feature 007: subjects and objects
 
     def descriptors_missing(self) -> list[Item]:
         return [it for it in self.model.items
@@ -1406,8 +1406,8 @@ class MainWindow(QMainWindow):
         if not self._desc_pending:
             self.queue_pano_pairs()  # feature 004: patterns need the analysis first
             self.people.start()  # feature 005: faces after the descriptors
-            self.rejects.start()  # feature 006: quality measurements after the descriptors
-            self.subjects.start()  # feature 007: subjects and objects (queued after the quality jobs)
+            self.subjects.start()  # feature 007: subjects first — the suggestions judge them
+            self.rejects.start()  # feature 006: quality measurements after the subjects
 
     def _flush_descriptors(self) -> None:
         rows, self._desc_buffer = self._desc_buffer, []

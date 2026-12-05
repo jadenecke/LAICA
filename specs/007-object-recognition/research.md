@@ -109,6 +109,8 @@ Measured with the analysis running, browsing missed its budgets (validation.md).
   CPU time per photo drops from ~420 ms to ~95 ms (detector 91 → 8 ms, U²-Net-p 326 → 85 ms);
   results checked against the CPU once per process, CPU fallback on any error. U²-Net-p runs at
   its trained 320² on the GPU (ONNX Runtime needs it), at 256² on the CPU.
+- **Order**: faces → subjects → sharpness / exposure (the suggestions judge the subject); while
+  a photo's subject is not known, "Blurred" and "Subject out of focus" wait for it.
 - OpenCV's OpenCL target was tried first: on Apple silicon it runs these layers on the CPU
   (CPU time = wall time), so it was dropped.
 

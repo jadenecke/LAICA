@@ -106,7 +106,9 @@ implemented.
   run in **one low-priority analysis process** (`decode_pool.analysis_pool`, scheduler lane
   `"analysis"`, one job at a time); the subject models use the **GPU via ONNX Runtime**
   (`imaging/accelerator.py`: Core ML / DirectML / CUDA, preference `ai.accelerator`, CPU fallback;
-  `LAICA_NO_GPU=1` disables it). Catalog schema v5 adds
+  `LAICA_NO_GPU=1` disables it). Order in that lane: faces → subjects → quality; "Blurred" /
+  "Subject out of focus" wait for a photo's subject. Background jobs yield to the large view
+  (`JobScheduler(yield_to=...)`). Catalog schema v5 adds
   `item_subjects`, `subject_focus`. Rule 6b in `core/rejects.py` (no face seen → the main subject,
   confirmed by `quality.subject_focus`; a sharp subject vetoes "Blurred"); rule 4b in
   `core/grouping.py` (`suggest(..., subjects=)`, only for days whose photos all have results).

@@ -288,3 +288,26 @@ def test_switch_off_schedules_nothing_and_on_analyses(qtbot, window: MainWindow,
     window.set_subjects_enabled(False)
     assert window.subjects.info(next(iter(window.subjects.infos))) is None if window.subjects.infos else True
     assert window.subject_signs() is None
+
+
+def test_focus_reasons_wait_for_the_subject(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    """The suggestions judge the subject, so "Blurred" waits until the photo's subject is known."""
+    folder = photos(tmp_path, 1)
+    store = window.store
+    store.set_setting("subjects.enabled", "true")
+    store.set_setting("rejects.level", "cautious")
+    items = scan_folder(folder)
+    store.open(folder, items)
+    blurred = Q.pack(Q.measure(q.blurred(_SHARP, 8)))
+    store.save_qualities(folder, [(items[0].base_key, items[0].signature, Q.QUALITY_VERSION, blurred)])
+    window.subjects.reload_settings()
+    window.rejects.reload_settings()
+    window.subjects.start = lambda: None  # type: ignore[method-assign]  # no real analysis here
+    opened(qtbot, window, folder)
+    key = items[0].base_key
+    window.rejects.recompute()
+    assert key not in window.rejects.entries  # subject not known yet
+    window.subjects.store_results([(key, SubjectInfo())])  # analysed: no clear subject
+    window.rejects.recompute()
+    e = window.rejects.entries.get(key)
+    assert e is not None and [h.reason.value for h in e.hits] == ["BLURRED"]

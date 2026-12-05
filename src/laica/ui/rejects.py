@@ -291,7 +291,12 @@ class RejectsController:
         if subject is not None and subject.focus is None and subject_focus_needed(
                 best, faces, subject, level=self.level, role=role):
             self.w.subjects.request_focus(best_key)  # rule 6b: shown once the subject is measured
-        return judge(best, role=role, faces=faces, level=self.level, off=self.off, subject=subject)
+        hits = judge(best, role=role, faces=faces, level=self.level, off=self.off, subject=subject)
+        if subject is None and not self.w.subjects.analysed(best_key) and self.w.subjects.enabled:
+            # The subject is not known yet: focus reasons wait for it (a sharp subject would keep
+            # the photo), so a photo never appears as "Blurred" and then disappears again.
+            hits = tuple(h for h in hits if h.reason not in (Reason.BLURRED, Reason.SUBJECT_SOFT))
+        return hits
 
     def recompute(self) -> None:
         """Section entries and duplicate tabs from the stored numbers (≤ 50 ms / 1,000 photos)."""

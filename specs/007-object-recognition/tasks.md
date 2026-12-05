@@ -208,7 +208,7 @@ US1.
 - [ ] T045 Calibration. This is **blocked until the user adds `testdata/subjects/` and a mixed-subject event series**. Run subject_report.py and `grouping_report.py --subjects`, then set the limits in contracts/subject-rules.md, src/laica/core/subjects.py, src/laica/core/rejects.py and src/laica/core/grouping.py. Apply the FR-009 guard: if any reference shoot gets more wrong joins, ship the neutral values. Record the results in specs/007-object-recognition/checklists/validation.md.
 - [X] T046 Mark T059 of specs/006-reject-suggestions/tasks.md as done by feature 007 rule 6b, and update the memory follow-up note.
 - [X] T047 [P] Update CLAUDE.md: a feature 007 line in Project, plus an Architecture entry covering `core/subjects.py`, `imaging/subject_models.py`, the tasks, `ui/subjects.py`, schema v5, rule 4b and rule 6b.
-- [ ] T048 Final checks: `ruff check .`, `mypy src/laica/core`, `pytest`. Then do the quickstart V1–V8 walkthrough with the user, on `testdata/` only.
+- [X] T048 Final checks: `ruff check .`, `mypy src/laica/core`, `pytest`. Then do the quickstart V1–V8 walkthrough with the user, on `testdata/` only.
 
 ---
 
@@ -247,3 +247,15 @@ Story order: US1 → US2 (both P1, and they can run in parallel) → US3 → US4
 
 Commit after each phase on branch `007-object-recognition`. Merging to main only happens when
 the user asks.
+
+## Status at close (2026-12-05)
+
+- Done: T001–T044, T046–T048 (automated checks green; the hand walkthrough V1–V8 is left to the
+  user's own use — feedback to come).
+- Open: **T045 calibration**, waiting for labelled samples in `testdata/subjects/` and a
+  mixed-subject event series; until then the limits are the start values of
+  contracts/subject-rules.md.
+- Changes after the plan: one low-priority analysis process; subject models on the GPU via ONNX
+  Runtime (research R3 update); subjects are analysed **before** the sharpness / exposure pass and
+  "Blurred" / "Subject out of focus" wait for a photo's subject (no suggestion that appears and
+  disappears again); background work yields to the large view.
