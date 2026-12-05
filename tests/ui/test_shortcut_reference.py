@@ -94,3 +94,26 @@ def test_stays_open_while_culling(qtbot, window: MainWindow, sample_folder: Path
     it = window.current_item()
     assert it is not None and it.mark is Mark.KEEP
     assert ref.isVisible()
+
+
+def test_a_dialog_of_another_window_does_not_set_the_context(qtbot, window: MainWindow) -> None:  # noqa: ANN001
+    """Feature 008 (T003): a modal dialog left open by another window (e.g. an earlier test) must not
+    decide this window's active context."""
+    from PySide6.QtWidgets import QDialog, QWidget
+
+    other = QWidget()
+    qtbot.addWidget(other)
+    foreign = QDialog(other)
+    foreign.shortcut_context = "F"  # type: ignore[attr-defined]
+    foreign.setModal(True)
+    foreign.show()
+    qtbot.waitUntil(lambda: QApplication.activeModalWidget() is foreign)
+    assert window.active_contexts() == [G]
+    own = QDialog(window)
+    own.shortcut_context = "F"  # type: ignore[attr-defined]
+    own.setModal(True)
+    own.show()
+    qtbot.waitUntil(lambda: QApplication.activeModalWidget() is own)
+    assert window.active_contexts() == ["F"]
+    own.close()
+    foreign.close()

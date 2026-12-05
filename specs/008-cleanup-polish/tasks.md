@@ -35,7 +35,7 @@ then moved.
 
 ## Phase 1: Setup
 
-- [ ] T001 Record the baseline on branch `008-cleanup-polish` in specs/008-cleanup-polish/checklists/validation.md:
+- [X] T001 Record the baseline on branch `008-cleanup-polish` in specs/008-cleanup-polish/checklists/validation.md:
   - `ruff check .`, `mypy src/laica/core`, and `mypy src/laica` (expect 100 findings, listed per file);
   - `pytest`;
   - `wc -l src/laica/ui/main_window.py`;
@@ -45,8 +45,8 @@ then moved.
 
 ## Phase 2: Foundational
 
-- [ ] T002 Reproduce the flaky `tests/ui/test_shortcut_reference.py::test_active_context_first` (research R4). Run the whole `tests/ui` 5× and the module 20×, and note the failure rate and its cause in specs/008-cleanup-polish/checklists/validation.md. A reliable suite is the guard for every later step.
-- [ ] T003 Fix the cause found in T002 (the context the shortcut reference reads, or the test's wait for the active window) in src/laica/ui/shortcut_reference.py and/or tests/ui/test_shortcut_reference.py. Do not delete the test. Then run `tests/ui` 5× without a failure.
+- [X] T002 Reproduce the flaky `tests/ui/test_shortcut_reference.py::test_active_context_first` (research R4). Run the whole `tests/ui` 5× and the module 20×, and note the failure rate and its cause in specs/008-cleanup-polish/checklists/validation.md. A reliable suite is the guard for every later step.
+- [X] T003 Fix the cause found in T002 (the context the shortcut reference reads, or the test's wait for the active window) in src/laica/ui/shortcut_reference.py and/or tests/ui/test_shortcut_reference.py. Do not delete the test. Then run `tests/ui` 5× without a failure.
 
 **Checkpoint**: the test suite is reliable.
 

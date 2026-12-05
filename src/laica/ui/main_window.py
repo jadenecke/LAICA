@@ -970,9 +970,18 @@ class MainWindow(QMainWindow):
 
     # -- contexts ------------------------------------------------------------------------
 
+    def _owns(self, widget: QWidget) -> bool:
+        """``widget`` belongs to this window (a dialog of another window does not set our context)."""
+        w: QWidget | None = widget
+        while w is not None:
+            if w is self:
+                return True
+            w = w.parentWidget()
+        return False
+
     def active_contexts(self) -> list[str]:
         modal = QApplication.activeModalWidget()
-        if modal is not None:
+        if modal is not None and self._owns(modal):
             ctx = getattr(modal, "shortcut_context", None)
             return [ctx] if ctx else []
         if self.overlay.isVisible():
