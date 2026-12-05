@@ -96,8 +96,10 @@ file. {key:edit.undo} undoes any decision.</p>
 <h3>4. Look closer</h3>
 <p>{key:loupe.toggle} opens the large view. Turn the mouse wheel or pinch on the trackpad to
 zoom where the pointer is (up to 200 %); swipe with two fingers or drag to move around.
-{key:zoom.toggle} switches between fit and 100 %. The sidebar on the right shows the camera,
-lens and exposure of the selected photo and your progress; {key:view.sidebar} hides or shows it.
+{key:zoom.toggle} switches between fit and 100 %. The sidebar on the right is about the selected
+photo (group, people, type, histogram, camera, lens and exposure); {key:view.sidebar} hides or
+shows it. The status bar at the bottom shows the view, the filters, the background work, the
+folder and your progress — click an item (or {key:status.view}, {key:status.filters}) for details.
 Drag the line below a section to make it taller or smaller (double-click the line for its natural
 size); LAICA remembers the sizes.
 {key:loupe.leave} goes back to the gallery.</p>
@@ -155,7 +157,7 @@ frames in the large view. {key:people.library} opens the person library, where {
 about a person and you can delete a
 person or clear all people data — that cannot be undone, and your photos are never touched.</p>
 
-<h3>9. Suggestions to remove</h3>
+<h3>9. Suggested to remove</h3>
 <p>LAICA looks at every photo on this computer and collects the obvious failures — black or white
 frames, blurred photos, a soft face or main subject while something else is sharp, badly exposed or accidental
 shots — under “Suggested to remove” after the last group, each with its reason. Nothing is rejected
@@ -185,7 +187,8 @@ works as before.</p>
 unmarked photos stay. {key:filter.mark_unmarked} and
 {key:filter.unrated} show what is still undecided. {key:cull.finalize} opens the overview of the
 rejected files that will go to the trash. You can take photos or single files out of it before
-confirming.</p>
+confirming. With nothing rejected it offers <b>Finish culling</b> instead — no file is touched —
+and then asks whether to export the kept photos.</p>
 
 <p>All shortcuts: {key:help.reference} (searchable) or {key:help.shortcuts} (quick sheet).</p>
 """

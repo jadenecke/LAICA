@@ -110,15 +110,15 @@ then moved.
 
 **Independent Test**: spec US2 scenarios 1–3; the help/key test.
 
-- [ ] T017 [P] [US2] Write a test in tests/ui/test_help.py: every `{key:…}` in the Quick Start resolves (existing), and every action title or key listed in README.md's key tables exists in the registry with that key (research R9).
-- [ ] T018 [US2] Rewrite README.md to cover features 001–007:
+- [X] T017 [P] [US2] Write a test in tests/ui/test_help.py: every `{key:…}` in the Quick Start resolves (existing), and every action title or key listed in README.md's key tables exists in the registry with that key (research R9).
+- [X] T018 [US2] Rewrite README.md to cover features 001–007:
   - suggested rejects and the sharpness mask;
   - subjects and objects, and find / filter by object;
   - GPU use (Core ML; DirectML / CUDA optional);
   - the status bar (folder, progress, background work, view, filter);
   - Finish culling.
   Keep the guarantees accurate.
-- [ ] T019 [US2] Review src/laica/ui/help_content.py (Quick Start, About) and the action titles in src/laica/ui/main_window.py for one term per concept: "Suggested to remove", "subject", "objects", "background work", "large view", "comparison", "Finish culling". Document the terms in a short glossary at the end of README.md.
+- [X] T019 [US2] Review src/laica/ui/help_content.py (Quick Start, About) and the action titles in src/laica/ui/main_window.py for one term per concept: "Suggested to remove", "subject", "objects", "background work", "large view", "comparison", "Finish culling". Document the terms in a short glossary at the end of README.md.
 
 **Checkpoint**: texts consistent.
 

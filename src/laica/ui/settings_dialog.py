@@ -126,7 +126,7 @@ class SettingsDialog(QDialog):
         from laica.core.rejects import LABELS, Reason
 
         self.on_suggestions = on_suggestions or (lambda: None)
-        title = QLabel("Suggestions to remove")
+        title = QLabel("Suggested to remove")
         title.setStyleSheet("font-weight: 600; margin-top: 6px;")
         lay.addWidget(title)
         level_row = QHBoxLayout()

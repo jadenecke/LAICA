@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+from pathlib import Path
 
 from PySide6.QtWidgets import QLabel
 
@@ -65,3 +66,42 @@ def test_empty_page_hint(window: MainWindow) -> None:
     assert window.registry.action("file.open").shortcut_label() in text
     assert window.registry.action("help.reference").shortcut_label() in text
     assert "?" in text
+
+
+# -- feature 008 (T017): every key in the README's key table exists ------------------------------
+
+_KEY_NAMES = {"Esc": "Escape", "+": "Plus", "−": "Minus", "↓": "Down", "↑": "Up", "→": "Right", "←": "Left",
+              "/": "Slash"}
+
+
+def _readme_keys() -> list[tuple[str, str]]:
+    """(action text, key spec) for every key in README.md's "Action | Key" table."""
+    import re
+
+    root = Path(__file__).resolve().parents[2]
+    lines = (root / "README.md").read_text().splitlines()
+    start = lines.index("| Action | Key |")
+    out = []
+    for line in lines[start + 2:]:
+        if not line.startswith("|"):
+            break
+        action, keys = (c.strip() for c in line.strip("|").split("|"))
+        for token in re.split(r" / |, ", keys):
+            token = token.strip().replace("Ctrl/⌘+", "Mod+")
+            m = re.fullmatch(r"(.*?)(\d)…(\d)", token)
+            parts = [f"{m.group(1)}{d}" for d in range(int(m.group(2)), int(m.group(3)) + 1)] if m else [token]
+            for part in parts:
+                *mods, key = part.split("+") if not part.endswith("+") else [*part[:-1].split("+")[:-1], "+"]
+                key = _KEY_NAMES.get(key, key)
+                out.append((action, "+".join([*mods, key]) if mods else key))
+    return out
+
+
+def test_readme_keys_exist(window: MainWindow) -> None:
+    from laica.ui.shortcuts import ALL_CONTEXTS, chord
+
+    keys = _readme_keys()
+    assert len(keys) > 60
+    missing = [(a, k) for a, k in keys
+               if not any(window.registry.binding(ctx, chord(k)) is not None for ctx in ALL_CONTEXTS)]
+    assert not missing, missing

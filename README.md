@@ -1,45 +1,94 @@
 # LAICA
 
-Local, assistive photo culling. LAICA shows a shoot as a fast gallery in which every JPG and its
-matching RAW are one item, grouped into series of photos taken close together that look alike.
-You keep, reject and rate photos entirely from the keyboard, compare the candidates of a series
-side by side, and export the keepers into one folder per series. Files you reject leave the
+LAICA is a local, assistive photo culling app. It shows a shoot as a fast gallery in which each
+JPG and its matching RAW form one item. Photos are grouped into series taken close together that
+look alike.
+
+- You keep, reject and rate photos entirely from the keyboard.
+- You compare the candidates of a series side by side.
+- You export the keepers into one folder per series.
+
+Along the way LAICA can recognise people, main subjects and objects, and it suggests obvious
+failures to remove. Suggestions only: the decision is always yours. Files you reject leave the
 folder only after you have reviewed and confirmed a list of them.
 
 ## Guarantees
 
-- **Strictly local.** No network access, no telemetry. The test suite fails any test that opens
-  a socket.
+- **Strictly local.** No network access, no telemetry. All AI models are bundled and run on your
+  computer, on the graphics card when one is usable. The test suite fails any test that opens a
+  socket.
 - **You decide.** LAICA never marks, rates or removes anything on its own.
-- **No silent deletion.** Reject is only a mark. Files are removed only in **Finalize**, after an
-  overview of every file involved (JPG, RAW and `.xmp` sidecars) and an explicit confirmation.
-  They go to the system Trash / Recycle Bin. Permanent deletion needs a second confirmation.
+- **No silent deletion.** Reject is only a mark.
+  - Files are removed only in **Finalize**, after an overview of every file involved (JPG, RAW and
+    `.xmp` sidecars) and an explicit confirmation.
+  - They go to the system Trash / Recycle Bin. Permanent deletion needs a second confirmation.
+  - With nothing rejected, Finalize offers **Finish culling**, which touches no file.
 - **Export never overwrites.** **Export** moves only the kept photos, after an overview and an
-  explicit confirmation; an existing file is never replaced (a clash gets ` (2)`), moves to
-  another drive are copied and checked (SHA-256) before the original is removed, and a photo is
-  never left split between source and target.
-- Only two modules may move or remove files (`src/laica/core/finalize.py` and
-  `src/laica/core/export.py`, with its file operations in `src/laica/platform/fs_move.py`); a
-  lint rule and a test enforce it.
+  explicit confirmation.
+  - An existing file is never replaced (a clash gets ` (2)`).
+  - A move to another drive is copied and checked (SHA-256) before the original is removed.
+  - A photo is never left split between source and target.
+- **Only two modules move or remove files**: `src/laica/core/finalize.py` and
+  `src/laica/core/export.py`, with its file operations in `src/laica/platform/fs_move.py`. A lint
+  rule and a test enforce it.
 - **Originals are never modified.** Marks and ratings live in LAICA's own catalog in the per-user
   data folder, not in your photo folders.
-- **Faces stay on your computer.** Face recognition (find the people in a shoot, filter by
-  person) runs only after you allow it once, entirely offline with bundled models. Face data is
-  kept in a separate `people.sqlite3` in the per-user data folder; deleting a person, a folder's
-  faces or all people data removes it completely (the file is rewritten), and it can be switched
-  off in the People menu.
-- **Suggestions never remove anything.** LAICA suggests obvious failures (black or white frames,
-  blurred photos, a soft face while something else is sharp, badly exposed or accidental shots) in
-  a separate "Suggested to remove" section; only you reject them, and a photo taken back returns to
-  its group.
+- **Faces stay on your computer.** Face recognition (find the people in a shoot, filter by person)
+  runs only after you allow it once.
+  - Face data is kept in a separate `people.sqlite3` in the per-user data folder.
+  - Deleting a person, a folder's faces or all people data removes it completely: the file is
+    rewritten.
+  - It can be switched off in the People menu.
+- **Suggestions never remove anything.** LAICA lists obvious failures in a separate
+  **Suggested to remove** section: black or white frames, blurred photos, a soft face or main
+  subject while something else is sharp, badly exposed or accidental shots. Only you reject them,
+  and a photo taken back returns to its group.
+
+## What LAICA does
+
+**Culling**
+- Keep, reject, rate and filter from the keyboard; undo everything.
+- The **large view** with zoom to 100 % and 200 %.
+- A **comparison** of a group's candidates, four at a time.
+
+**Groups and stacks**
+- Series are grouped automatically by time, look and subject. Your corrections are never
+  overridden.
+- **Stacks**: camera brackets, HDR, panoramas and composites are one item.
+
+**People** (after you allow it once)
+- Find the faces in a shoot, name the people, and filter or find by person.
+- Names are suggested in other folders.
+
+**Subjects and objects**
+- The main subject of each photo and everyday objects ("dog", "bicycle"), shown as frames.
+- Used for "Subject out of focus", for grouping, and to find photos by object ("dog").
+
+**Suggested to remove**
+- Obvious failures with their reason. "Show why" outlines what was judged.
+- A **sharpness mask** shows the sharp areas of any photo.
+
+**Export and Finalize**
+- **Export** moves the kept photos into one folder per group.
+- **Finalize** moves the rejected files to the Trash, or finishes the culling when nothing is
+  rejected.
 
 ## Licences
 
-LAICA uses only open-source components; their licences are listed in
-`specs/005-face-recognition/contracts/licenses.md`, shipped in `src/laica/licenses/` (index in its
-`README.txt`) and shown under Help → About → Licences. The bundled face models are YuNet (MIT) and
-SFace (Apache-2.0) from the OpenCV model zoo, run with OpenCV (Apache-2.0; its wheels bundle FFmpeg
-under the LGPL-2.1). LAICA's own licence: to be chosen before publication.
+LAICA uses only open-source components. Their licences are:
+- listed in `specs/005-face-recognition/contracts/licenses.md` and
+  `specs/007-object-recognition/contracts/licenses.md`;
+- shipped in `src/laica/licenses/` (index in its `README.txt`);
+- shown under Help → About.
+
+The bundled models:
+- faces: YuNet (MIT) and SFace (Apache-2.0);
+- objects: YOLOX-tiny (Apache-2.0);
+- main subject: U²-Net-p (Apache-2.0; ONNX export MIT).
+
+They run with OpenCV (Apache-2.0) and, on macOS, ONNX Runtime with Core ML (MIT).
+
+LAICA's own licence is to be chosen before publication.
 
 ## Install
 
@@ -49,6 +98,8 @@ Requires Python 3.12 on Windows, macOS or Linux.
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
+pip install -e ".[gpu-windows]"      # optional: AI models on the graphics card (Windows, DirectML)
+pip install -e ".[gpu-cuda]"         # optional: AI models on an NVIDIA GPU (Linux, needs CUDA)
 ```
 
 ## Run
@@ -58,69 +109,121 @@ python -m laica                      # then Ctrl/⌘+O, or drop a folder on the 
 python -m laica /path/to/shoot
 ```
 
-The sidebar on the right shows the folder, your progress (kept, rejected, unmarked, rated), the
-filters (click a chip to filter), the selected photo's group and its file, capture time, camera,
-lens and exposure. Press `I` to hide or show it.
+**The sidebar** on the right (`I` hides it) is about the current photo:
+- its group;
+- the people in the folder;
+- its type, subject and objects;
+- its histogram;
+- its file, capture time, camera, lens and exposure.
 
-Press `?` for a quick sheet of all keyboard shortcuts, or **Help ▸ Keyboard Shortcuts**
-(Ctrl/⌘+/) for a searchable list that can stay open while you work. **Help ▸ Quick Start**
-(Shift+F1) walks through a culling pass. The most important keys:
+**The status bar** at the bottom holds what concerns the whole folder. Each item opens a small box
+with details when clicked:
+- the view and thumbnail size;
+- the active filters;
+- the background work, step by step;
+- the folder;
+- your progress (✓ kept, ✕ rejected, ○ unmarked, ★ rated, ? suggested).
+
+Press `?` for a quick sheet of all keyboard shortcuts. **Help ▸ Keyboard Shortcuts** (Ctrl/⌘+/)
+opens a searchable list that can stay open while you work. **Help ▸ Quick Start** (Shift+F1)
+walks through a culling pass.
+
+The most important keys:
 
 | Action | Key |
 |--------|-----|
 | Keep / Reject / Clear mark | P / X / U |
-| Rate 1–5, clear rating | 1–5, 0 |
+| Rate 1–5, clear rating | 1…5, 0 |
 | Next / previous unmarked photo | N / Shift+N |
-| Large view on / off | Enter or Space (Esc to leave) |
-| Zoom fit ↔ 100 %, zoom steps (fit, 50, 75, 100, 200 %) | Z, + / − (in the large view) |
-| Sidebar on / off (folder, progress, filter, photo info) | I |
-| Undo / Redo | Ctrl/⌘+Z, Ctrl/⌘+Shift+Z |
-| Filter by mark / minimum rating | Ctrl/⌘+0…3, Shift+1…5 (Esc clears) |
-| Full screen / hide menu and status bar | F (also F11, or Ctrl+⌘+F on macOS) / Tab |
-| Recent folders | Ctrl/⌘+Shift+O |
-| Show in Finder / Explorer, copy file path | Ctrl/⌘+Shift+F, Ctrl/⌘+Shift+C |
-| Filter: unrated only | Ctrl/⌘+4 |
-| Next / previous group | Alt+↓ / Alt+↑ (⌥ on macOS) |
-| Merge with next / previous group, split before this photo | M / Shift+M, S |
+| Large view on / off | Enter / Space |
+| Zoom fit ↔ 100 %, zoom steps | Z, + / − |
+| Undo / Redo | Ctrl/⌘+Z / Ctrl/⌘+Shift+Z |
+| Filter by mark, unrated only | Ctrl/⌘+0…4 |
+| Filter by minimum rating | Shift+0…5 |
+| Clear all filters | Esc |
+| Sidebar on / off, key hints on / off | I / H |
+| Full screen, hide the status bar | F / Tab |
+| View details, filter details | Ctrl/⌘+Shift+V / Ctrl/⌘+Shift+K |
+| Background work, folder, progress details | Ctrl/⌘+Shift+J / Ctrl/⌘+Shift+L / Ctrl/⌘+Shift+I |
+| Show in Finder / Explorer, copy file path | Ctrl/⌘+Shift+F / Ctrl/⌘+Shift+C |
+| Next / previous group | Alt+↓ / Alt+↑ |
+| Merge with next / previous group, split before this photo | M / Shift+M / S |
 | Move selected photos to next / previous group | Alt+→ / Alt+← |
-| Merge the groups of the selected photos / new group from the selection | J / Shift+J |
-| Rename group, regroup folder automatically | F2, Ctrl/⌘+Shift+G |
-| Gallery ↔ group gallery (a row per group) | G |
-| Group bands on / off | Shift+G |
-| Reject the group's unmarked photos / the whole group | Shift+X / Ctrl/⌘+Shift+X |
-| Key hints (bottom-left) on / off | H |
-| Compare the group's candidates (2×2) | C — then X rejects, Enter keeps the rest, Esc leaves |
+| Merge the groups of the selection, new group from it | J / Shift+J |
+| Rename group, regroup the folder | F2 / Ctrl/⌘+Shift+G |
+| Gallery ↔ group gallery, group bands on / off | G / Shift+G |
+| Reject the group's unmarked photos, the whole group | Shift+X / Ctrl/⌘+Shift+X |
+| Compare the group's candidates | C |
+| Open / close a stack | E |
+| Find a person or an object, person / object filter on / off | Ctrl/⌘+F / Ctrl/⌘+9 |
+| Frames (faces, subject, objects) in the large view | Shift+F |
+| People of this folder, person library | Ctrl/⌘+Shift+M / Ctrl/⌘+Shift+P |
+| Go to "Suggested to remove", next suggestion | Shift+R / B |
+| Not a reject, reject all suggested | D / Ctrl/⌘+Shift+B |
+| Show why, sharpness mask (large view) | Shift+D / Shift+S |
+| Filter: suggested to remove | Alt+B |
 | Export kept photos by group | Ctrl/⌘+E |
-| Finalize (review and remove rejected files) | Ctrl/⌘+Enter |
-| Clear culling progress for this folder (asks first) | Ctrl/⌘+Shift+Backspace |
+| Finalize: remove rejected files, or finish culling | Ctrl/⌘+Enter |
 
-Every shortcut can be changed: **Help ▸ Keyboard Shortcuts**, select an action, **Change…**, and
-press the new keys (**Reset** / **Reset all** go back). **Settings ▸ Reset everything to defaults**
-resets all settings and shortcuts (your culling progress and recent folders stay).
+Every shortcut can be changed in **Help ▸ Keyboard Shortcuts**: select an action, choose
+**Change…** and press the new keys. **Reset** and **Reset all** go back. **Settings ▸ Reset
+everything to defaults** resets all settings and shortcuts; your culling progress and recent
+folders stay.
 
 ### Groups, comparison and export
 
-The workflow has two modes: in the **gallery** you fix the groups (they are shown as faint
-bands); in the **group gallery** (G) every group has its own row(s) with a header — keep the best
-photo, then Shift+X rejects the group's remaining unmarked photos and moves on to the next group
-(Ctrl/⌘+Shift+X rejects the whole group; the header has buttons for both and for Compare). A small
-panel in the bottom-left corner shows the keys for the current mode (H hides it).
+The workflow has two modes:
+- In the **gallery** you fix the groups, which are shown as faint bands.
+- In the **group gallery** (G) every group has its own row(s) with a header. Keep the best photo,
+  then Shift+X rejects the group's remaining unmarked photos and moves on to the next group.
+  Ctrl/⌘+Shift+X rejects the whole group. The header has buttons for both and for Compare.
 
-After a folder has loaded, LAICA groups photos taken within seconds of each other, first by time
-and then, once it has analysed the thumbnails, by how alike they look. It errs towards more,
-smaller groups; merging is one key. Groups never span two days. Your corrections and names are
-kept in the catalog and are never overridden by automatic regrouping.
+A small panel in the bottom-left corner shows the keys for the current mode (H hides it).
 
-The comparison (C) shows the group's candidates four at a time — the selection if you selected
-several photos, otherwise photos with at least the remembered star rating, otherwise kept, otherwise
-all. Rejecting one (X) closes the gap; zoom is shared by all four photos; Enter keeps the photos
-that are left.
+**How grouping works**
+- After a folder has loaded, LAICA groups photos taken within seconds of each other: first by
+  time, then by how alike they look once it has analysed the thumbnails.
+- When subjects are recognised, a clear change of subject also starts a new group, if the photos
+  also look different or were taken further apart.
+- It errs towards more, smaller groups; merging is one key.
+- Groups never span two days.
+- Your corrections and names are kept in the catalog and are never overridden by automatic
+  regrouping.
 
-Export (Ctrl/⌘+E) creates, in the folder you choose (default: `<folder> — export` next to the
-shoot), one sub-folder per group of two or more photos, named after the group, and one `Singles`
-folder for photos that are alone in their group. Only kept photos move, with their RAW, JPG and
-sidecars; rejected and unmarked photos stay. Folder names are made safe for Windows, macOS and
-Linux; an existing folder of the same name is added to. Undo cannot move exported files back.
+**The comparison** (C) shows the group's candidates four at a time. Which photos are candidates:
+1. the selection, if you selected several photos;
+2. otherwise photos with at least the remembered star rating;
+3. otherwise kept photos;
+4. otherwise all.
+
+Rejecting one (X) closes the gap. Zoom is shared by all four photos. Enter keeps the photos that
+are left.
+
+**Export** (Ctrl/⌘+E) creates its folders in the folder you choose (default: `<folder> — export`
+next to the shoot):
+- one sub-folder per group of two or more photos, named after the group;
+- one `Singles` folder for photos that are alone in their group.
+
+Only kept photos move, with their RAW, JPG and sidecars; rejected and unmarked photos stay. Folder
+names are made safe for Windows, macOS and Linux, and an existing folder of the same name is added
+to. Undo cannot move exported files back.
+
+### Background analysis
+
+LAICA analyses each folder in the background, in a low-priority process, while you keep culling.
+The status bar's background-work box lists each step: done (✓), running, or waiting. The steps,
+in order:
+1. photo details;
+2. grouping (look);
+3. panoramas;
+4. faces;
+5. subjects and objects;
+6. sharpness and exposure.
+
+Results are cached, so re-opening a folder is instant. The large view always goes first:
+background work waits while it loads your photo. Subject and object recognition can be switched
+off in Settings; then everything works as without it. The AI models use the graphics card when
+one is usable (Settings), and the processor otherwise.
 
 ### Mouse and trackpad
 
@@ -128,11 +231,14 @@ Linux; an existing folder of the same name is added to. Undo cannot move exporte
   the same. When zoomed in, swipe with two fingers or drag to move around. Double-click switches
   between fit and 100 %.
 - **Gallery**: pinch, or Ctrl/⌘ + mouse wheel, changes the thumbnail size; the wheel scrolls.
-  Drag selected photos onto another group to move them there, or onto the boundary between two
-  groups for a new group. Drag a group by its name onto another group to merge the two. A new
-  group name is kept as soon as you leave the name field (Esc cancels). Double-click a group's name to rename it, a photo to open it large. Right-click a photo
-  for a menu of everything you can do with it and its group.
-- **Comparison**: the wheel and a two-finger swipe slide through the candidates; Ctrl/⌘ + wheel
+  - Drag selected photos onto another group to move them there, or onto the boundary between two
+    groups for a new group.
+  - Drag a group by its name onto another group to merge the two.
+  - Double-click a group's name to rename it (Esc cancels), or a photo to open it large.
+  - Right-click a photo for a menu of everything you can do with it and its group.
+- **Status bar**: click an item for its details. The view box has the thumbnail size slider; the
+  filter box has the filter chips.
+- **Comparison**: the wheel and a two-finger swipe slide through the candidates. Ctrl/⌘ + wheel
   and pinch zoom all photos at the pointer; when zoomed, swipe or drag to move around.
 
 Platform notes:
@@ -140,14 +246,14 @@ Platform notes:
 - Apple's Magic Mouse reports its surface like a trackpad, so swiping on it pans instead of
   zooming. Ctrl/⌘ + swipe zooms.
 - On Windows, a precision-touchpad pinch arrives as Ctrl + wheel and zooms.
-- On Linux, "Show in File Manager" selects the file in file managers that support the
-  freedesktop interface (Nautilus, Dolphin, Nemo, Caja, Thunar); otherwise it opens the folder.
+- On Linux, "Show in File Manager" selects the file in file managers that support the freedesktop
+  interface (Nautilus, Dolphin, Nemo, Caja, Thunar). Otherwise it opens the folder.
 
 ## Develop
 
 ```bash
 ruff check .                         # lint, including the file-removal ban
-mypy src/laica/core                  # strict typing of the core
+mypy                                 # strict typing of the whole program
 pytest                               # unit, integration and UI tests (no network)
 pytest tests/perf -m perf            # performance budgets (slow; CPU-only reference machine)
 LAICA_REAL_TRASH=1 pytest tests/integration/test_finalize_real_trash.py   # uses the real Trash
@@ -156,5 +262,34 @@ python -m tests.tools.make_sample_folder /tmp/laica-groups --groups   # series f
 LAICA_SECOND_VOLUME=/Volumes/USB pytest tests/integration/test_export_cross_volume.py
 ```
 
-Design documents are in `specs/` (one folder per feature: `001-core-culling-gallery`,
-`002-help-zoom-qol`, `003-photo-groups`). The project rules are in `.specify/memory/constitution.md`.
+Design documents are in `specs/`, one folder per feature:
+
+| Folder | Feature |
+|--------|---------|
+| `001-core-culling-gallery` | Core culling gallery |
+| `002-help-zoom-qol` | Help, zoom and quality-of-life actions |
+| `003-photo-groups` | Photo groups, comparison and export |
+| `004-image-type-recognition` | Image types and stacks |
+| `005-face-recognition` | Faces and people |
+| `006-reject-suggestions` | Suggested to remove |
+| `007-object-recognition` | Subjects and objects |
+| `008-cleanup-polish` | Cleanup and polish |
+
+The project rules are in `.specify/memory/constitution.md`.
+
+## Glossary
+
+The app uses one term per concept:
+
+| Term | Meaning |
+|------|---------|
+| **Large view** | One photo, zoomable |
+| **Comparison** | Four candidates side by side |
+| **Group** | A series of photos |
+| **Stack** | Frames that belong together: bracket, HDR, panorama |
+| **Suggested to remove** | LAICA's suggestions, never decisions |
+| **Subject** | What a photo is about, outlined |
+| **Objects** | Everyday things LAICA can name |
+| **Background work** | The analysis running while you cull |
+| **Finalize** | Remove the rejected files after an overview |
+| **Finish culling** | Finalize with nothing to remove |
