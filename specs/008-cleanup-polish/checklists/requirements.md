@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,7 +31,7 @@
 
 ## Notes
 
-- Two [NEEDS CLARIFICATION] markers (the user's own list of minor fixes; the temporary "store all
-  faces" setting) are asked to the user.
+- Both [NEEDS CLARIFICATION] markers were answered on 2026-12-05 (Q1: C, adding finishing with
+  nothing rejected and the status-bar move; Q2: A, keep the setting) and folded into the spec.
 - "Type checks" and "lint rules" are named as project checks, not as specific tools.
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`

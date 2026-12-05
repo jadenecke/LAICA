@@ -8,13 +8,29 @@
 
 **Input**: User description: "Cleanup and polishing, and some minor fixes of the current app state."
 
+## Clarifications
+
+### Session 2026-12-05
+
+- Q: Which minor fixes beyond the ones LAICA's checks found? → A: Both. The user adds: (1) finishing
+  the culling must be possible when no photo is rejected (today the confirm button is greyed out
+  and only Cancel works); (2) folder-wide view information — view mode, thumbnail size and the
+  active filters — moves from the sidebar into the bottom status bar.
+- Q: Remove the temporary "store all faces as examples" setting now? → A: No; keep it until the
+  app is finalized (the reminder stays).
+
 ## Overview
 
 Features 001–007 are implemented. Before new features, LAICA's current state is tidied up.
 
-- **Minor fixes.** Small defects found while building 005–007 are fixed. These include the
-  unreliable test, the histogram's hidden grid lines, and the first slow steps in the large view
-  after a folder opens.
+- **Minor fixes.** Small defects are fixed:
+  - finishing the culling when nothing is rejected;
+  - the unreliable test;
+  - the histogram's hidden grid lines;
+  - the first slow steps in the large view after a folder opens.
+- **Status bar.** Folder-wide view information (view mode, thumbnail size, active filters) moves
+  from the sidebar into the bottom status bar, next to the folder, the culling progress and the
+  background work. The sidebar keeps what is about the current photo.
 - **Polish.** Everything the user reads matches what the app does: README, help, Quick Start,
   About, settings texts and messages.
 - **Cleanup.** The program is easier to maintain:
@@ -34,12 +50,11 @@ photos.
 
 The photographer uses LAICA daily. Small annoyances found during features 005–007 are gone:
 
+- when every photo is kept and none is rejected, the culling can still be finished (today the
+  confirm button is greyed out and only Cancel works);
 - the histogram shows its grid lines again;
 - the first photos in the large view at 100 % right after opening a folder appear as quickly as
-  later ones;
-- the minor issues the user reports are fixed
-  [NEEDS CLARIFICATION: which minor fixes does the user have in mind beyond the ones LAICA's own
-  checks found?].
+  later ones.
 
 **Why this priority**: Fixes are what the user notices directly.
 
@@ -47,12 +62,52 @@ The photographer uses LAICA daily. Small annoyances found during features 005–
 
 **Acceptance Scenarios**:
 
-1. **Given** a photo with a histogram, **When** it is shown in the sidebar, **Then** the quarter
+1. **Given** a folder where no photo is rejected, **When** the user opens Finalize, **Then** it says
+   that nothing will be removed and offers **Finish culling** (enabled, same key as the confirm
+   action). Confirming records the folder's culling as finished exactly as after a removal, with no
+   file touched; Cancel still just closes.
+2. **Given** rejected photos exist, **When** Finalize opens, **Then** it behaves as today (move to
+   Trash after confirmation).
+3. **Given** a photo with a histogram, **When** it is shown in the sidebar, **Then** the quarter
    lines are visible over the coloured areas.
-2. **Given** a folder was just opened, **When** the user goes to the next photo at 100 % zoom,
+4. **Given** a folder was just opened, **When** the user goes to the next photo at 100 % zoom,
    **Then** the steps right after opening stay within the large-view budget, like later steps.
-3. **Given** the full automated test suite, **When** it runs ten times in a row, **Then** it gives
+5. **Given** the full automated test suite, **When** it runs ten times in a row, **Then** it gives
    the same result every time (no test that sometimes fails).
+
+---
+
+### User Story 1b - Folder-wide information in the status bar (Priority: P1)
+
+The photographer wants the sidebar to be about the current photo. What is about the whole view
+moves to the bottom status bar, in the same compact style as the folder, the progress and the
+background work:
+
+- the view (gallery, groups, large view with its zoom, comparison);
+- the thumbnail size;
+- the active filters.
+
+Each item shows a short symbol or text. A click (or its key) opens a small box with details and
+controls: thumbnail size slider; filter toggles; view switches.
+
+**Why this priority**: Asked for by the user; it frees the sidebar for photo information.
+
+**Independent Test**: With filters set and a thumbnail size changed, the status bar shows both. A
+click opens their boxes and changes take effect. The sidebar no longer has the Filter and View
+sections.
+
+**Acceptance Scenarios**:
+
+1. **Given** the gallery, **When** the user looks at the status bar, **Then** it shows the view
+   mode and the thumbnail size; in the large view it shows the zoom.
+2. **Given** active filters (marks, rating, type, person / object, suggested), **When** shown,
+   **Then** the status bar shows them as one compact item ("Filter: ✕ ≥ 3★ · dog"). A click opens a
+   box listing them with toggles, and clearing them works there and with the existing key.
+3. **Given** no filter is active, **When** shown, **Then** the filter item is quiet or hidden; the
+   box can still be opened by its key to set one.
+4. **Given** the sidebar, **When** shown, **Then** it contains only photo-specific sections
+   (group, people, type and subjects, histogram, photo info). All existing filter and view keys
+   keep working.
 
 ---
 
@@ -99,9 +154,9 @@ app, the list of branches, and a test suite that passes unchanged.
 2. **Given** the type checks, **When** they run over the whole program, **Then** they report no
    errors (today only the core is checked; the rest has 100 findings).
 3. **Given** the repository, **When** listed, **Then** merged feature branches, dead code paths
-   and outdated notes are gone. Temporary calibration code is removed or clearly kept on purpose
-   [NEEDS CLARIFICATION: should the temporary "store all faces as examples" setting from feature
-   005 be removed now, or kept until the app is finalized as planned?].
+   and outdated notes are gone. The temporary "store all faces as examples" setting of feature 005
+   is **kept** on purpose until the app is finalized (clarification), marked as such in the code
+   and notes.
 
 ---
 
@@ -129,9 +184,11 @@ passes, or is listed as a known, accepted exception with its reason.
   menus, undo history or saved settings; the full test suite and the shortcut contract guard it.
 - **Old catalogs and settings**: a catalog or preference written by an earlier version still
   opens unchanged (no schema change in this feature).
-- **Removing the temporary face setting** (if chosen): stored examples beyond the ones used for
-  recognition are not needed by any feature. Removing them must never delete a person or a
-  confirmed name.
+- **Finishing with nothing to remove**: it must never move or remove any file, and it must
+  still ask for the explicit confirmation like a removal does (constitution III). With open
+  suggestions, the overview still says how many suggestions are undecided.
+- **Sidebar layout saved by an earlier version**: stored section heights of sections that moved
+  to the status bar are ignored; nothing breaks.
 - **Branches**: only branches already merged into main are removed; nothing is pushed.
 - **Platform**: polish must not break Windows / Linux paths that cannot be tested here; such
   changes are kept minimal.
@@ -149,7 +206,13 @@ passes, or is listed as a known, accepted exception with its reason.
   prefetched.
 - **FR-003**: The automated test suite MUST give the same result on repeated runs; tests that
   sometimes fail MUST be made reliable (not removed).
-- **FR-004**: The minor fixes the user lists MUST be fixed, each with a test where practical.
+- **FR-004**: When no photo is rejected, Finalize MUST offer **Finish culling** (enabled, with the
+  confirm key). Confirming records the folder's culling as finished as after a removal, and no file
+  is touched. With rejected photos, Finalize behaves as today.
+- **FR-004a**: The bottom status bar MUST show the view (mode; zoom in the large view), the
+  thumbnail size and the active filters as compact items. Each MUST have a detail box with its
+  controls, opened by a click or a key. The sidebar's Filter and View sections MUST move there;
+  existing filter and view keys MUST keep working.
 
 **Polish**
 
@@ -167,7 +230,8 @@ passes, or is listed as a known, accepted exception with its reason.
   core.
 - **FR-009**: Merged feature branches, dead code, unused helpers and outdated notes MUST be
   removed; the project notes (CLAUDE.md) MUST describe the resulting structure.
-- **FR-010**: Temporary calibration code MUST be handled per the user's decision (see User Story 3).
+- **FR-010**: The temporary "store all faces as examples" setting MUST be kept, and marked in code and
+  notes as temporary until the app's finalization (reminder kept).
 
 **Speed budgets**
 
@@ -189,8 +253,10 @@ None new. Existing data (catalog, people data, preferences) is unchanged; no sch
 - **SC-004**: No source file of the window is longer than about 1,500 lines (from 4,538 today).
 - **SC-005**: Every feature of 001–007 is described in the README and the Quick Start; a reader
   finds no description of something LAICA does not do.
-- **SC-006**: No user-visible behaviour changes except the listed fixes: the shortcut contract and
-  all existing tests pass without changing what they expect.
+- **SC-006**: No user-visible behaviour changes except the listed fixes and the moved status-bar
+  items. The shortcut contract and all other existing tests pass without changing what they expect.
+- **SC-007**: A folder with nothing rejected can be finished in one confirmation (two key presses
+  from the gallery).
 
 ## Assumptions
 
