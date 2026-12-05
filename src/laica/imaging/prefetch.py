@@ -90,6 +90,8 @@ class JobScheduler:
         self._groups = dict(groups or {})
         self._yield_to = yield_to
         self._running_prio: dict[Hashable, int] = {}
+        self._urgent_pending: set[Hashable] = set()  # queued keys at an urgent priority (yield_to)
+        self._urgent_running = 0
         if background is not None:
             self._caps[self._BACKGROUND] = background[1]
         self._lanes: dict[str, list[_Job]] = {}
@@ -120,6 +122,7 @@ class JobScheduler:
     def _push(self, job: _Job) -> None:
         """Queue ``job`` (lock held)."""
         self._pending[job.key] = job
+        self._track(job.key, job.priority)
         heapq.heappush(self._lanes.setdefault(self._lane(job.key, job.priority), []), job)
         self._cv.notify()
 
@@ -147,6 +150,7 @@ class JobScheduler:
     def cancel(self, key: Hashable) -> None:
         with self._cv:
             job = self._pending.pop(key, None)
+            self._urgent_pending.discard(key)
             if job is not None:
                 job.cancelled = True
                 self._cv.notify_all()  # held work may start now
@@ -155,6 +159,7 @@ class JobScheduler:
         with self._cv:
             for key in [k for k in self._pending if predicate(k)]:
                 self._pending.pop(key).cancelled = True
+                self._urgent_pending.discard(key)
             self._cv.notify_all()  # held work may start now
 
     def clear(self) -> None:
@@ -188,11 +193,20 @@ class JobScheduler:
     def _kind(key: Hashable) -> str:
         return str(key[0]) if isinstance(key, tuple) and key else ""
 
+    def _is_urgent(self, priority: int) -> bool:
+        return self._yield_to is not None and priority <= self._yield_to[0]
+
+    def _track(self, key: Hashable, priority: int) -> None:
+        """Keep the set of queued urgent keys in step with ``_pending`` (lock held)."""
+        if self._is_urgent(priority):
+            self._urgent_pending.add(key)
+        else:
+            self._urgent_pending.discard(key)
+
     def _urgent_waiting(self) -> bool:
-        assert self._yield_to is not None
-        urgent = self._yield_to[0]
-        return (any(p <= urgent for p in self._running_prio.values())
-                or any(j.priority <= urgent and not j.cancelled for j in self._pending.values()))
+        """A large-view job is queued or running (constant time: the scheduler holds thousands of
+        queued thumbnails while a folder loads)."""
+        return bool(self._urgent_pending) or self._urgent_running > 0
 
     def _pop_allowed(self) -> tuple[_Job, str] | None:
         """Pop the best job from a lane that is under its cap (lock held)."""
@@ -226,8 +240,11 @@ class JobScheduler:
                     return
                 job, lane = picked
                 del self._pending[job.key]
+                self._urgent_pending.discard(job.key)
                 self._running.add(job.key)
                 self._running_prio[job.key] = job.priority
+                if self._is_urgent(job.priority):
+                    self._urgent_running += 1
                 self._lane_running[lane] = self._lane_running.get(lane, 0) + 1
             try:
                 result: Any = job.fn()
@@ -235,7 +252,8 @@ class JobScheduler:
                 result = exc
             with self._cv:
                 self._running.discard(job.key)
-                self._running_prio.pop(job.key, None)
+                if self._is_urgent(self._running_prio.pop(job.key, 99)):
+                    self._urgent_running -= 1
                 self._lane_running[lane] -= 1
                 self._cv.notify_all()  # a cap freed up; wait_idle may be waiting too
             if not self._stopped:
