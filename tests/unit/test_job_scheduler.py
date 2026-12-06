@@ -181,3 +181,20 @@ def test_exceptions_are_delivered() -> None:
     assert jobs.wait_idle(5)
     assert isinstance(rec.results[0][1], ValueError)
     jobs.shutdown()
+
+
+def test_same_urgent_key_running_twice_releases_the_hold() -> None:
+    """Feature 008: a large-view job re-submitted while it runs must not hold background work forever."""
+    release = threading.Event()
+    done: list[str] = []
+    jobs = JobScheduler(lambda _k, _r: None, workers=4,
+                        yield_to=(Priority.VIEWER_NEIGHBOUR, Priority.OFFSCREEN))
+    jobs.submit(("preview", "a", 2048), Priority.VIEWER_CURRENT, release.wait)
+    time.sleep(0.05)
+    jobs.submit(("preview", "a", 2048), Priority.VIEWER_CURRENT, release.wait)  # same key, runs too
+    time.sleep(0.05)
+    release.set()
+    assert jobs.wait_idle(5)
+    jobs.submit(("desc", 1), Priority.ANALYSIS, lambda: done.append("desc"))
+    assert jobs.wait_idle(5) and done == ["desc"]
+    jobs.shutdown()

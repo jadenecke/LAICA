@@ -243,7 +243,8 @@ class JobScheduler:
                 self._urgent_pending.discard(job.key)
                 self._running.add(job.key)
                 self._running_prio[job.key] = job.priority
-                if self._is_urgent(job.priority):
+                urgent = self._is_urgent(job.priority)  # counted per job: a key can run twice at once
+                if urgent:
                     self._urgent_running += 1
                 self._lane_running[lane] = self._lane_running.get(lane, 0) + 1
             try:
@@ -252,7 +253,8 @@ class JobScheduler:
                 result = exc
             with self._cv:
                 self._running.discard(job.key)
-                if self._is_urgent(self._running_prio.pop(job.key, 99)):
+                self._running_prio.pop(job.key, None)
+                if urgent:
                     self._urgent_running -= 1
                 self._lane_running[lane] -= 1
                 self._cv.notify_all()  # a cap freed up; wait_idle may be waiting too
