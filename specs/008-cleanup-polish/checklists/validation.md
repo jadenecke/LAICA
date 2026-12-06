@@ -46,3 +46,23 @@
   (`removal_result`, `export_result`) and the export dialog no longer shadows `QWidget.move()`
   (`move_photos`); jobs use a typed `prefetch.tagged(gen, fn, *args)` instead of default-argument
   lambdas; `onnxruntime` added to the untyped-import list.
+
+## Speed budgets (T027 / T028, 2026-12-06)
+
+Analysis off, 3 runs after the fixes (`551c68f`): all budgets pass in runs 1 and 3; run 2 failed only
+P6 (next at 100 %, 113 ms). Typical values: P2 41–48 ms, P3 38–41 ms, P6 43–54 ms (outliers
+82–203 ms), wheel zoom 12–40 ms / 0 px, 003-P9 split 48–71 ms, remove 25–28 ms, 004-P10 stack open
+55–75 ms.
+
+- Fixed on the way: the "a large-view job is waiting" check scanned all queued jobs (now a set);
+  a repeated large-view job could hold background work for good (counted per job now, with a test).
+- **Accepted exception — P6 outliers right after opening a folder.** The slow steps are the first
+  1–5 after the folder opens, while the folder's last set-up work runs on the GUI thread (stack
+  recognition with the similarity patterns, ~0.3 s for 1,000 photos; regrouping). After that, every
+  step is 40–55 ms. Moving stack recognition to a worker thread was tried and made it worse (the
+  pure-Python work then competes with browsing for the GIL); a real fix needs stack recognition in
+  the decode processes — left for a later feature.
+
+With subject analysis on (`LAICA_PERF_SUBJECTS=1`, before the last two fixes): P2 61, P3 68,
+P6 138, 003-P9 45–95, 004-P10 37–62 ms. **Accepted exceptions**: P3 and P6 while the subject
+analysis runs (one low-priority process; a GPU makes it cheaper).

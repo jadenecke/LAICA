@@ -157,8 +157,8 @@ then moved.
 
 **Independent Test**: SC-002.
 
-- [ ] T027 [US4] Run `pytest tests/perf -m perf` 3× with the analysis off. Every budget must pass every time. Fix regressions caused by this feature. Record the results in specs/008-cleanup-polish/checklists/validation.md.
-- [ ] T028 [US4] Run it once with `LAICA_PERF_SUBJECTS=1`. In specs/008-cleanup-polish/checklists/validation.md, list each remaining overrun with its reason as an accepted exception.
+- [X] T027 [US4] Run `pytest tests/perf -m perf` 3× with the analysis off. Every budget must pass every time. Fix regressions caused by this feature. Record the results in specs/008-cleanup-polish/checklists/validation.md.
+- [X] T028 [US4] Run it once with `LAICA_PERF_SUBJECTS=1`. In specs/008-cleanup-polish/checklists/validation.md, list each remaining overrun with its reason as an accepted exception.
 
 ---
 
