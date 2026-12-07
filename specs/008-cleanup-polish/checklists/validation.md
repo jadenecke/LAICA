@@ -92,3 +92,8 @@ Out of scope for 008 (user's choice: a new feature 009):
    confirmation (constitution III unchanged).
 4. **Exported files get a prefix of date + number** in capture order, e.g.
    `2026-06-01_0001_DSCF1234.RAF`; originals in the shoot folder are never renamed.
+
+## Walkthrough W1–W6 (2026-12-08)
+
+The user skipped the W1–W6 walkthrough and asked to merge anyway. The automated checks (ten clean
+full-suite runs, mypy, ruff) stand in for it; anything found later goes into feature 009.

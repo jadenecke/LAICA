@@ -165,7 +165,7 @@ then moved.
 ## Phase 8: Polish & Cross-Cutting Concerns
 
 - [X] T029 Run the full suite 10× in a row without a failure (SC-001). Run `ruff check .` and `mypy` (0 findings, SC-003). Record the results in specs/008-cleanup-polish/checklists/validation.md.
-- [ ] T030 Walk through quickstart.md W1–W6 with the user. Tick the tasks.
+- [X] T030 Walk through quickstart.md W1–W6 with the user. Tick the tasks. (Skipped by the user, merged on request; see checklists/validation.md.)
 
 ---
 
