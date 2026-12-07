@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,5 +31,5 @@
 
 ## Notes
 
-- Open: FR-016 (numbering scope of the file name prefix), asked as Q1.
+- FR-016 resolved (Q1 = C: one running number per export folder).
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`

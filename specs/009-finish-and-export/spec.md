@@ -14,6 +14,14 @@ groups if all images are rejected or accepted; all image names should get a name
 Follow-up answers: prefix = date + number, added on export; auto-advance skips decided photos;
 unmarked photos stay in place at export; a new feature 009.
 
+## Clarifications
+
+### Session 2026-12-08
+
+- Q: How are the prefix numbers counted? → A: One running number for the whole export folder, not
+  restarting per day; within one finish in capture order; a later finish into the same folder
+  continues after the highest number already used there.
+
 ## Overview
 
 Four changes to how a shoot is culled and finished:
@@ -112,8 +120,8 @@ numbers follow capture order, and all files of one photo (JPG, RAW, sidecars) sh
 1. **Given** a kept photo with a JPG, a RAW and a sidecar, **When** it is exported, **Then** all
    three files get the same prefix and keep their original name after it.
 2. **Given** kept photos, **When** they are exported, **Then** the numbers follow capture order
-   (four digits, more when needed) as decided in [NEEDS CLARIFICATION: numbering scope — see
-   FR-016].
+   as one running number for the export folder (four digits, more when needed), not restarting
+   on a new day; the date part still changes with the day.
 3. **Given** the finish overview, **When** the user looks at a photo row, **Then** it shows the
    final file name with the prefix.
 4. **Given** the export, **When** it is done, **Then** the files in the shoot folder (unmarked
@@ -240,12 +248,10 @@ and pan it; the other three keep their view.
   all files of one photo share one prefix.
 - **FR-015**: The date MUST be the photo's capture date (from its metadata), or the file's
   modification date when there is none.
-- **FR-016**: Numbers MUST follow capture order, at least four digits, and be unique within the
-  export folder: [NEEDS CLARIFICATION: Which numbering? (a) per day, counting only the exported
-  photos and continuing after the highest number already in the export folder for that day;
-  (b) per day, fixed by each photo's place among all photos of that day in the shoot (gaps where
-  photos were not exported, same number on every export); (c) one running number for the whole
-  export, not restarting per day.]
+- **FR-016**: Numbers MUST be one running number for the whole export folder, not restarting per
+  day: within one finish they follow capture order; a later finish into the same export folder
+  continues after the highest number already used there, so numbers stay unique. At least four
+  digits (more when needed).
 - **FR-017**: The overview MUST offer "Add date and number to file names" (on by default) and show
   the final names; the choice is remembered.
 - **FR-018**: Files in the shoot folder MUST never be renamed.
