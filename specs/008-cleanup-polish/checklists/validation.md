@@ -80,3 +80,15 @@ analysis runs (one low-priority process; a GPU makes it cheaper).
   - The comparison test opened the comparison before the groups existed (test race).
 - The typing base must be regenerated after window changes (`python -m tests.tools.window_base`);
   its test caught the one time it was forgotten.
+
+## User feedback during the walkthrough (2026-12-07) → feature 009
+
+Out of scope for 008 (user's choice: a new feature 009):
+1. **Comparison: zoom each photo on its own**, like in the large view (today the zoom is shared).
+2. **Auto-advance skips decided photos**: after a decision, go to the next photo that is neither
+   kept nor rejected (regardless of stars).
+3. **Export and Finalize as one step**, also for a single group: kept photos are exported,
+   rejected ones go to the Trash, unmarked photos stay in the shoot folder; one overview, one
+   confirmation (constitution III unchanged).
+4. **Exported files get a prefix of date + number** in capture order, e.g.
+   `2026-06-01_0001_DSCF1234.RAF`; originals in the shoot folder are never renamed.
