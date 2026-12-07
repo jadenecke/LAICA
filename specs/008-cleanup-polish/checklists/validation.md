@@ -66,3 +66,17 @@ P6 (next at 100 %, 113 ms). Typical values: P2 41–48 ms, P3 38–41 ms, P6 43�
 With subject analysis on (`LAICA_PERF_SUBJECTS=1`, before the last two fixes): P2 61, P3 68,
 P6 138, 003-P9 45–95, 004-P10 37–62 ms. **Accepted exceptions**: P3 and P6 while the subject
 analysis runs (one low-priority process; a GPU makes it cheaper).
+
+## Ten runs in a row (T029, 2026-12-07)
+
+- Full suite 10× at `ecfdf67`: **1138 passed every time** (SC-001 met). `ruff check .` clean;
+  `mypy` 0 findings in 90 files (SC-003).
+- Getting there found three real defects, all fixed with tests:
+  - `GuiBridge` relied on one wake-up signal from a worker thread; when it was lost, no further
+    result reached the window (a folder stayed "Opening …" — the rare `test_active_context_first`
+    failure; the earlier "foreign dialog" fix was not the cause). A 50 ms safety poll and an
+    exception guard now make delivery reliable.
+  - Keys / pinch changed the thumbnail size without updating the status bar's view item.
+  - The comparison test opened the comparison before the groups existed (test race).
+- The typing base must be regenerated after window changes (`python -m tests.tools.window_base`);
+  its test caught the one time it was forgotten.
