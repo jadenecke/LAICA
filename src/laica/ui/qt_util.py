@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
@@ -13,6 +14,8 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QImage
 
 from laica.imaging.decode_pool import PackedImage
+
+log = logging.getLogger(__name__)
 
 
 def pil_to_qimage(img: Image.Image) -> QImage:
@@ -40,6 +43,7 @@ class GuiBridge(QObject):
     """
 
     SLICE_MS = 8.0
+    SAFETY_MS = 50  # a lost wake-up (feature 008) is caught by this poll on the GUI thread
     _wake = Signal()
 
     def __init__(self) -> None:
@@ -49,7 +53,12 @@ class GuiBridge(QObject):
         self._scheduled = False
         self.closed = False  # set on shutdown: queued work is dropped
         self._wake.connect(self._drain, Qt.ConnectionType.QueuedConnection)
-
+        # Safety net: a wake-up signal emitted from a Python worker thread is, very rarely, not
+        # delivered; then nothing posted afterwards would ever run (a folder "Opening …" forever).
+        self._safety = QTimer(self)
+        self._safety.setInterval(self.SAFETY_MS)
+        self._safety.timeout.connect(self._poll)
+        self._safety.start()
     def post(self, fn: Callable[[Any], None], arg: Any = None) -> None:
         with self._lock:
             self._queue.append((fn, arg))
@@ -57,6 +66,12 @@ class GuiBridge(QObject):
                 return
             self._scheduled = True
         self._wake.emit()
+
+    def _poll(self) -> None:
+        with self._lock:
+            waiting = bool(self._queue)
+        if waiting:
+            self._drain()
 
     def _drain(self) -> None:
         deadline = time.perf_counter() + self.SLICE_MS / 1000
@@ -67,7 +82,10 @@ class GuiBridge(QObject):
                     return
                 fn, arg = self._queue.popleft()
             if not self.closed:
-                fn(arg)
+                try:
+                    fn(arg)
+                except Exception:  # one failing handler must not stop every later delivery
+                    log.exception("A background result could not be applied")
             if time.perf_counter() >= deadline:
                 QTimer.singleShot(0, self._drain)  # let input and painting run first
                 return

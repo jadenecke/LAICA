@@ -57,8 +57,18 @@ def window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
 
 def open_and_wait(qtbot, window: MainWindow, folder: Path, timeout: int = 10000) -> None:  # noqa: ANN001
     window.open_folder(folder)
-    qtbot.waitUntil(lambda: window.session is not None and window.session.folder_path == folder.resolve(),
-                    timeout=timeout)
+    try:
+        qtbot.waitUntil(lambda: window.session is not None and window.session.folder_path == folder.resolve(),
+                        timeout=timeout)
+    except Exception:
+        import faulthandler
+        import sys
+
+        print(f"\n--- folder did not open in time; empty page says: {window.empty_label.text()!r}; "
+              f"status: {window.statusBar().currentMessage()!r}; generation {window._generation} ---",  # noqa: SLF001
+              file=sys.stderr)
+        faulthandler.dump_traceback(all_threads=True)
+        raise
     qtbot.waitUntil(lambda: window.metadata_settled, timeout=timeout)
     window.jobs.wait_idle(timeout / 1000)
     QApplication.processEvents()

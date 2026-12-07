@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Hashable
 from datetime import datetime
 from pathlib import Path
@@ -52,6 +53,8 @@ from laica.ui.window.common import (
     META_BATCH,
     valid_descriptors,
 )
+
+log = logging.getLogger(__name__)
 
 
 class FolderMixin(WindowBase):
@@ -117,6 +120,7 @@ class FolderMixin(WindowBase):
             self.stack.setCurrentIndex(EMPTY_PAGE)
             return
         if isinstance(result, Exception):
+            log.warning("Could not open %s", folder, exc_info=result)
             self.set_empty_message(f"Could not open the folder:\n{result}")
             self.stack.setCurrentIndex(EMPTY_PAGE)
             return
