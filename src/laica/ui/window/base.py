@@ -127,6 +127,7 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any
     import json
+    import logging
 
     from PySide6.QtWidgets import QMainWindow
 

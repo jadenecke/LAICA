@@ -75,6 +75,7 @@ def test_no_sharp_areas_note(qtbot, window: MainWindow, tmp_path: Path) -> None:
 def test_mask_in_the_comparison_view(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
     folder = _folder(tmp_path, q.sharp_texture())
     open_and_wait(qtbot, window, folder)
+    qtbot.waitUntil(lambda: window.grouping is not None, timeout=10000)  # the comparison needs the groups
     window.gallery.list.select_all() if hasattr(window.gallery.list, "select_all") else window.gallery.list.selectAll()
     window.open_compare()
     QApplication.processEvents()
