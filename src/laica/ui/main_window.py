@@ -287,7 +287,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         # Feature 008: the view (with the thumbnail size slider) and the filters live in the status bar
         self.status.attach_size_slider(self.gallery.size_slider)
         self.status.filter_clicked.connect(self.on_filter_chip)
-        self.gallery.size_slider.valueChanged.connect(lambda _v: self.update_sidebar_view())
+        self.gallery.size_shown.connect(lambda _size: self.update_sidebar_view())
         self.tasks = TaskTracker({
             "Reading photo details": lambda: len(self._pending_meta),
             "Grouping similar photos": lambda: len(self._desc_pending),

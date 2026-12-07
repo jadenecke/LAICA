@@ -782,6 +782,7 @@ class GalleryView(QWidget):
     """The gallery list plus a thumbnail-size control."""
 
     size_changed = Signal(int)
+    size_shown = Signal(int)  # every size change (keys, slider, pinch), saved or not (feature 008)
 
     def __init__(self, proxy: GalleryFilterProxy, thumb_size: int) -> None:
         super().__init__()
@@ -862,6 +863,7 @@ class GalleryView(QWidget):
             self.list.scrollTo(current, QAbstractItemView.ScrollHint.PositionAtCenter)
         if save:
             self.size_changed.emit(size)
+        self.size_shown.emit(size)
         self.list.visible_changed.emit()
 
     def set_box_ratio(self, ratio: float) -> None:
