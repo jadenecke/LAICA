@@ -1,8 +1,9 @@
-"""Decisions, filters and finalize — part of the main window (split from main_window.py, feature 008)."""
+"""Decisions, filters and finish — part of the main window (split from main_window.py, feature 008)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from laica.core.faces import FilterMode
 from laica.core.history import mark_change
@@ -79,7 +80,9 @@ class DecisionsMixin(WindowBase):
         """Keep the selection sensible after a decision (filters, auto-advance)."""
         if self.stack.currentIndex() == LOUPE_PAGE:
             if advance:
-                self.loupe_step(+1)
+                cur = self.loupe.key
+                row = self.proxy.row_of(cur) if cur else None
+                self.advance_to_undecided(self._loupe_row - 1 if row is None else row)
             return
         lst = self.gallery.list
         current = lst.current_key()
@@ -89,15 +92,36 @@ class DecisionsMixin(WindowBase):
             return
         still_visible = current is not None and self.proxy.row_of(current) is not None
         if advance:
-            now = self.proxy.row_of(current) if current else None
-            row = now + 1 if still_visible and now is not None else base_row
-        elif not still_visible:
-            row = base_row
-        else:
+            now = self.proxy.row_of(current) if current and still_visible else None
+            self.advance_to_undecided(base_row - 1 if now is None else now)
             return
-        row = min(row, self.proxy.rowCount() - 1)
+        if still_visible:
+            return
+        row = min(base_row, self.proxy.rowCount() - 1)
         if row >= 0:
             lst.select_row(row)
+
+    def advance_to_undecided(self, start: int) -> None:
+        """Auto-advance (feature 009, research R6): the next shown photo that is neither kept nor
+        rejected, wrapping; a closed stack's tile is decided only when all its frames are."""
+        from laica.core.navigation import next_undecided
+
+        marks = []
+        for row in range(self.proxy.rowCount()):
+            key = self.proxy.key_at(row) or ""
+            frames = [it for k in self.expand_closed_stacks([key]) if (it := self.model.item(k)) is not None]
+            marks.append(Mark.NONE if any(it.mark is Mark.NONE for it in frames) else Mark.KEEP)
+        found = next_undecided(marks, start)
+        if found is None:
+            self.notify("All photos are decided" + (" in this filter" if self.proxy.active else ""), 3000)
+            return
+        if self.stack.currentIndex() == LOUPE_PAGE:
+            target = self.proxy.key_at(found)
+            if target is not None:
+                self._loupe_row = found
+                self.show_in_loupe(target)
+        else:
+            self.gallery.list.select_row(found)
 
     # -- filters (FR-019) ------------------------------------------------------------------
 
@@ -295,31 +319,62 @@ class DecisionsMixin(WindowBase):
         if self.stack.currentIndex() == LOUPE_PAGE:
             self.loupe.update()
 
-    # -- finalize (US5) ------------------------------------------------------------------
+    # -- finish: export + Trash (feature 009, replaces finalize and export) ----------------------
 
-    def open_finalize(self) -> None:
-        if self.session is None or self.history is None or self.store.read_only:
-            return
+    def finish_dialog(self, scope: Any = None, focus: str = "trash", title: str = "Finish") -> Any:
+        """The Finish overview (not shown yet), or None with a message.
+
+        ``scope`` is a ``FinishScope`` (None = the whole folder); ``focus`` "export" or "trash".
+        """
+        if self.session is None or self.history is None:
+            return None
+        if self.store.read_only:
+            self.notify("The catalog is read-only: finishing is not possible in this window", 4000)
+            return None
+        if self.grouping is None:
+            self.notify("Groups are not ready yet", 2500)
+            return None
+        from pathlib import Path
+
+        from laica.core.export import default_target
         from laica.core.finalize import system_trash
-        from laica.ui.finalize_dialog import FinalizeDialog
+        from laica.core.finish import FinishScope
+        from laica.ui.finish_dialog import FinishDialog
 
-        dialog = FinalizeDialog(
-            self, self.session, self.history, self.trash_factory or system_trash,
-            lambda key: self.model.thumbs.get(key), self.bridge, self._stack_frame_label,
+        last = self.store.get_setting("export.last_target_parent") or ""
+        parent = Path(last) if last and Path(last).is_dir() else None
+        store = self.store
+        dialog = FinishDialog(
+            self, self.session, self.history, lambda: self.grouping, self.bridge,  # type: ignore[arg-type, return-value]
+            default_target(self.session.folder_path, parent),
+            scope=scope if scope is not None else FinishScope.whole(self.session),
+            title=title,
+            trash_factory=self.trash_factory or system_trash,
+            thumbnail=lambda key: self.model.thumbs.get(key),
+            stack_label=self._stack_frame_label,
+            stacks=lambda: list(self.stacks),
+            rename_group=self.rename_group_by_id,
+            on_finished=self._on_finished,
+            export_on=store.get_bool("finish.export_on"),
+            trash_on=store.get_bool("finish.trash_on"),
+            prefix=store.get_bool("finish.prefix"),
             open_suggestions=sum(1 for e in self.rejects.entries.values() if not e.confirmed),
+            remember=lambda key, on: store.set_setting(key, "true" if on else "false"),
         )
-        dialog.suppress_result_dialog = not self.show_finalize_results
+        dialog.focus_part(focus)
         self.registry.attach(dialog)
-        self._finalize_dialog = dialog
+        self._finish_dialog = dialog
+        dialog.finished.connect(lambda _code: setattr(self, "_finish_dialog", None))
+        return dialog
+
+    def open_finish(self, scope: Any = None, focus: str = "trash", title: str = "Finish") -> None:
+        dialog = self.finish_dialog(scope, focus, title)
+        if dialog is None:
+            return
         try:
-            accepted = dialog.exec() == FinalizeDialog.DialogCode.Accepted
+            dialog.exec()
         finally:
-            self._finalize_dialog = None
-        if accepted and dialog.removal_result is not None:
-            self.store.apply_finalize_result(self.session.folder_path, dialog.removal_result, dialog.plan)
-            self.last_finalize_result = dialog.removal_result
-            self._rescan()
-        finished = accepted and dialog.finished_without_removal
+            self._finish_dialog = None
         self.update_counts()
         self.model.refresh_all()
         if self.proxy.active:
@@ -327,22 +382,41 @@ class DecisionsMixin(WindowBase):
         self.focus_main_view()
         if dialog.review_requested:
             self.jump_to_suggestions()
-        if finished:  # feature 008: nothing was rejected; no file was touched
-            self.notify("Culling finished — nothing removed", 4000)
-            if self._offer_export("Export the kept photos now?"):
-                self.open_export()
+        elif dialog.show_unmarked_requested:
+            self.set_mark_filter(Mark.NONE)
 
-    def _offer_export(self, text: str) -> bool:
-        """Yes (Enter) / No (Esc) after finishing; tests answer with ``_export_offer_override``."""
-        override = getattr(self, "_export_offer_override", None)
-        if override is not None:
-            return bool(override(text))
-        from PySide6.QtWidgets import QMessageBox
+    def open_finalize(self) -> None:
+        """Mod+Enter: Finish, with the Trash part focused."""
+        self.open_finish(focus="trash")
 
-        box = QMessageBox(QMessageBox.Icon.Question, "Culling finished", text,
-                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
-        box.setInformativeText("Nothing was removed. The export moves the kept photos into one folder per "
-                               "group, after its own overview.")
-        box.setDefaultButton(QMessageBox.StandardButton.Yes)
-        box.setEscapeButton(QMessageBox.StandardButton.No)
-        return box.exec() == QMessageBox.StandardButton.Yes
+    def open_export(self) -> None:
+        """Mod+E: Finish, with the export part focused."""
+        self.open_finish(focus="export")
+
+    def _finish_call(self, name: str) -> None:
+        dialog = self._finish_dialog
+        if dialog is not None:
+            getattr(dialog, name)()
+
+    def _on_finished(self, plan: Any, result: Any) -> None:
+        """Record what moved (export log, removed files), forget it in undo, rescan (research R1)."""
+        if self.session is None:
+            return
+        folder = self.session.folder_path
+        texts = []
+        if plan.export is not None and result.export is not None:
+            self.store.apply_export_result(folder, result.export, plan.export)
+            if self.history is not None:
+                self.history.drop_items(set(result.export.moved_keys))
+            self.store.set_setting("export.last_target_parent", str(plan.export.target.parent))
+            n = len(result.export.moved_keys)
+            texts.append(f"exported {n} photo{'s' if n != 1 else ''}")
+        if plan.removal is not None and result.removal is not None:
+            self.store.apply_finalize_result(folder, result.removal, plan.removal)
+            self.last_finalize_result = result.removal
+            n = len(result.removal.removed)
+            texts.append(f"removed {n} file{'s' if n != 1 else ''}")
+        if texts:
+            text = ", ".join(texts)
+            self.notify(text[0].upper() + text[1:], 5000)
+        self._rescan()

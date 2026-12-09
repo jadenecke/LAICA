@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Sequence
-from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt
@@ -792,7 +791,8 @@ class GroupsMixin(WindowBase):
         if not candidates:
             self.notify("No photo to compare: every photo of this group is rejected", 3500)
             return
-        session = ComparisonSession(g.id, source, max(1, min(5, self.store.get_int("compare.min_rating"))), [])
+        session = ComparisonSession(g.id, source, max(1, min(5, self.store.get_int("compare.min_rating"))), [],
+                                    linked=self.store.get_bool("compare.link_zoom"))
         session.set_candidates(source, candidates, focus_key=key)
         self._compare_from = page
         self.compare.start(session, title)
@@ -834,8 +834,8 @@ class GroupsMixin(WindowBase):
             return
         shown = s.shown()
         following = s.candidates[s.first + 4:s.first + 8]
-        zoomed = s.view.scale is not None
         for key in shown + following:
+            zoomed = s.view_of(key).scale is not None  # feature 009: each photo has its own zoom
             best = self.full_cache.get(key) if zoomed else None
             if best is not None:
                 self.compare.offer_image(key, best[0], QUALITY_FULL)
@@ -866,6 +866,15 @@ class GroupsMixin(WindowBase):
             else:
                 changed |= s.restore(key)
         self.compare.changed() if changed else self.compare.update()
+
+    def toggle_link_zoom(self) -> None:
+        """L in the comparison: all photos zoom together, or each on its own (feature 009)."""
+        on = not self.store.get_bool("compare.link_zoom")
+        if not self.store.read_only:
+            self.store.set_setting("compare.link_zoom", "true" if on else "false")
+        if self.compare.session is not None:
+            self.compare.set_linked(on)
+        self.notify("Zoom linked: all photos move together" if on else "Zoom per photo", 2500)
 
     def _compare_mark(self, mark: Mark) -> None:
         s = self.compare.session
@@ -931,49 +940,6 @@ class GroupsMixin(WindowBase):
         self.update_sidebar_view()
         self.update_photo_info()
 
-    # -- export (feature 003 US4) ------------------------------------------------------------
-
-    def export_dialog(self) -> Any:
-        """The export overview for the current folder (not shown yet), or None with a message."""
-        if self.session is None or self.history is None:
-            return None
-        if self.store.read_only:
-            self.notify("The catalog is read-only: exporting is not possible in this window", 4000)
-            return None
-        if self.grouping is None:
-            self.notify("Groups are not ready yet", 2500)
-            return None
-        from laica.core.export import default_target
-        from laica.ui.export_dialog import ExportDialog
-
-        last = self.store.get_setting("export.last_target_parent") or ""
-        parent = Path(last) if last and Path(last).is_dir() else None
-        dialog = ExportDialog(
-            self, self.session, lambda: self.grouping, self.bridge,  # type: ignore[arg-type, return-value]
-            default_target(self.session.folder_path, parent),
-            rename_group=self.rename_group_by_id, show_unmarked=lambda: self.set_mark_filter(Mark.NONE),
-            on_exported=self._on_exported, stacks=lambda: list(self.stacks),
-        )
-        self.registry.attach(dialog)
-        self._export_dialog = dialog
-        dialog.finished.connect(lambda _code: setattr(self, "_export_dialog", None))
-        return dialog
-
-    def open_export(self) -> None:
-        dialog = self.export_dialog()
-        if dialog is None:
-            return
-        try:
-            dialog.exec()
-        finally:
-            self._export_dialog = None
-        self.focus_main_view()
-
-    def _export_call(self, name: str) -> None:
-        dialog = self._export_dialog
-        if dialog is not None:
-            getattr(dialog, name)()
-
     def rename_group_by_id(self, group_id: str, name: str) -> None:
         """A rename from the export overview: an ordinary, undoable grouping change."""
         if self.grouping is None or self.store.read_only:
@@ -983,24 +949,6 @@ class GroupsMixin(WindowBase):
             from laica.core.grouping import rename
 
             self.apply_grouping_change(rename(self.grouping, g, name))
-
-    def _on_exported(self, plan: Any, result: Any) -> None:
-        """Record the moved photos (export log), forget them in undo, refresh the gallery (G13)."""
-        if self.session is None:
-            return
-        self.store.apply_export_result(self.session.folder_path, result, plan)
-        if self.history is not None:
-            self.history.drop_items(set(result.moved_keys))
-        if not self.store.read_only:
-            self.store.set_setting("export.last_target_parent", str(plan.target.parent))
-        n = len(result.moved_keys)
-        self.notify(f"Exported {n} photo{'s' if n != 1 else ''} to {plan.target}", 5000)
-        self._rescan()
-
-    def _finalize_call(self, name: str) -> None:
-        dialog = getattr(self, "_finalize_dialog", None)
-        if dialog is not None:
-            getattr(dialog, name)()
 
     def focus_main_view(self) -> None:
         if self.stack.currentIndex() == GALLERY_PAGE:

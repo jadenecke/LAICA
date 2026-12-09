@@ -1,13 +1,15 @@
 """Comparison grid: pick the best photos of a group (feature 003 US3, research G9, G10).
 
 ``ComparisonSession`` holds the candidates and what is shown (no Qt). ``CompareView`` paints up to
-four of them in a 2×2 grid (one or two remaining: side by side, larger) with one synchronised zoom:
-a scale relative to each photo's full size and a relative centre, each tile clamped to its own
-photo (data-model.md ComparisonSession.view).
+four of them in a 2×2 grid (one or two remaining: side by side, larger). Feature 009: each photo
+zooms on its own (``ComparisonSession.views``); with **Link zoom** on, all photos share one zoom — a
+scale relative to each photo's full size and a relative centre, each tile clamped to its own photo
+(specs/009-finish-and-export/contracts/comparison-zoom.md).
 
-Pointer input (contracts/pointer-input.md): the wheel and a two-finger swipe at fit slide through
-the candidates; Mod+wheel and pinch zoom all photos at the pointer; a swipe or drag pans while
-zoomed; a click focuses a photo; a double-click toggles fit ↔ 100 %.
+Pointer input: the wheel and a two-finger swipe over a photo at fit slide through the candidates;
+Mod+wheel and pinch zoom the photo under the pointer; a swipe or drag pans that photo while it is
+zoomed; a click focuses a photo; a double-click toggles that photo fit ↔ 100 %. Zoom keys act on
+the focused photo.
 """
 
 from __future__ import annotations
@@ -67,8 +69,39 @@ class ComparisonSession:
     candidates: list[str]
     first: int = 0
     focus: int = 0
-    view: ViewerState = field(default_factory=ViewerState)
     removed: dict[str, int] = field(default_factory=dict)  # key → index it had (undo restores it there)
+    # Feature 009 (data-model.md ComparisonSession): a zoom per photo, or one shared when linked.
+    views: dict[str, ViewerState] = field(default_factory=dict)  # a missing key = fit
+    linked: bool = False
+    shared: ViewerState = field(default_factory=ViewerState)
+
+    # -- zoom state --------------------------------------------------------------------------
+
+    def view_of(self, key: str | None) -> ViewerState:
+        if self.linked:
+            return self.shared
+        return self.views.get(key, ViewerState()) if key is not None else ViewerState()
+
+    @property
+    def view(self) -> ViewerState:
+        """The focused photo's zoom (the shared one when linked)."""
+        return self.view_of(self.focus_key)
+
+    def set_view(self, key: str, state: ViewerState) -> None:
+        if self.linked:
+            self.shared = state
+        else:
+            self.views[key] = state
+
+    def set_linked(self, on: bool) -> None:
+        """On: every photo takes the focused photo's zoom. Off: each keeps the zoom it shows."""
+        if on == self.linked:
+            return
+        if on:
+            self.shared = self.view_of(self.focus_key)
+        else:
+            self.views = {k: self.shared for k in self.candidates}
+        self.linked = on
 
     # -- building --------------------------------------------------------------------------
 
@@ -294,10 +327,10 @@ class CompareView(QWidget):
             return img.width(), img.height()
         return 1, 1
 
-    def _tile_state(self, full: tuple[int, int], rect: QRect) -> ViewerState:
-        """The shared zoom applied to one tile, clamped to its photo."""
+    def _tile_state(self, key: str, full: tuple[int, int], rect: QRect) -> ViewerState:
+        """The photo's zoom (or the linked one) applied to its tile, clamped to its photo."""
         assert self.session is not None
-        shared = self.session.view
+        shared = self.session.view_of(key)
         vp = (max(1, rect.width()), max(1, rect.height()))
         if shared.scale is None or shared.scale <= fit_scale(full, vp):
             return replace(shared, scale=None)
@@ -307,7 +340,7 @@ class CompareView(QWidget):
         result = []
         for key, rect in zip(self.shown_keys(), self.tile_rects(), strict=True):
             full = self._full_size(key)
-            result.append(_Tile(key, rect, full, self._tile_state(full, rect)))
+            result.append(_Tile(key, rect, full, self._tile_state(key, full, rect)))
         return result
 
     def tile_at(self, pos: QPointF) -> tuple[int, _Tile] | None:
@@ -329,11 +362,16 @@ class CompareView(QWidget):
 
     @property
     def zoomed(self) -> bool:
+        """The focused photo is zoomed in."""
         return self.session is not None and self.session.view.scale is not None
 
-    def _set_view(self, state: ViewerState, interactive: bool = False) -> None:
+    def zoomed_at(self, pos: QPointF) -> bool:
+        hit = self.tile_at(pos)
+        return hit is not None and hit[1].state.scale is not None
+
+    def _set_view(self, key: str, state: ViewerState, interactive: bool = False) -> None:
         assert self.session is not None
-        self.session.view = state
+        self.session.set_view(key, state)
         if interactive:
             self.interacting = True
             self._settle.start()
@@ -346,7 +384,15 @@ class CompareView(QWidget):
         i = self.session.focus - self.session.first
         return (i, tiles[i]) if 0 <= i < len(tiles) else (0, tiles[0])
 
+    def _focus_or(self, pos: QPointF | None) -> tuple[tuple[int, _Tile] | None, QPointF | None]:
+        """Keys act on the focused photo; ``pos`` only anchors when it is over that photo."""
+        hit = self._focus_tile()
+        if hit is None or pos is None or not hit[1].rect.contains(pos.toPoint()):
+            return hit, None
+        return hit, pos
+
     def zoom_at(self, factor: float, pos: QPointF) -> None:
+        """Mod+wheel, pinch: the photo under the pointer (the focused one if none)."""
         hit = self.tile_at(pos) or self._focus_tile()
         if hit is None or factor <= 0:
             return
@@ -355,16 +401,12 @@ class CompareView(QWidget):
         current = fit_scale(t.full, vp) if t.state.scale is None else t.state.scale
         local = (pos.x() - t.rect.x(), pos.y() - t.rect.y())
         new = zoom_to(t.state, current * factor, local, t.full, vp)
-        self._set_view(new, interactive=True)
+        self._set_view(t.key, new, interactive=True)
 
-    def set_scale(self, scale: float | None, pos: QPointF | None = None) -> None:
-        hit = (self.tile_at(pos) if pos is not None else None) or self._focus_tile()
-        if hit is None:
-            return
-        _i, t = hit
+    def _scale_tile(self, t: _Tile, scale: float | None, pos: QPointF | None) -> None:
         vp = (t.rect.width(), t.rect.height())
         if scale is None:
-            self._set_view(replace(self.session.view, scale=None))  # type: ignore[union-attr]
+            self._set_view(t.key, replace(t.state, scale=None))
             return
         anchor = (pos.x() - t.rect.x(), pos.y() - t.rect.y()) if pos is not None else (vp[0] / 2, vp[1] / 2)
         if t.state.scale is None:
@@ -373,34 +415,56 @@ class CompareView(QWidget):
             new = centred_on(t.state, scale, anchor, t.full, vp)
         else:
             new = zoom_to(t.state, scale, None, t.full, vp)
-        self._set_view(new)
+        self._set_view(t.key, new)
+
+    def set_scale(self, scale: float | None, pos: QPointF | None = None) -> None:
+        """The focused photo (``pos`` anchors when it is over it)."""
+        hit, pos = self._focus_or(pos)
+        if hit is not None:
+            self._scale_tile(hit[1], scale, pos)
 
     def toggle_zoom(self, pos: QPointF | None = None) -> None:
-        hit = (self.tile_at(pos) if pos is not None else None) or self._focus_tile()
+        """Z: the focused photo, fit ↔ 100 %."""
+        hit, pos = self._focus_or(pos)
+        if hit is None:
+            return
+        t = hit[1]
+        self._scale_tile(t, toggle(t.state.scale, fit_scale(t.full, (t.rect.width(), t.rect.height()))), pos)
+
+    def toggle_zoom_at(self, pos: QPointF) -> None:
+        """Double-click: the photo under the pointer, fit ↔ 100 % at the point."""
+        hit = self.tile_at(pos)
         if hit is None or self.session is None:
             return
-        _i, t = hit
-        target = toggle(self.session.view.scale, fit_scale(t.full, (t.rect.width(), t.rect.height())))
-        self.set_scale(target, pos)
+        i, t = hit
+        self.session.focus = self.session.first + i  # a double-click is a click too
+        self._scale_tile(t, toggle(t.state.scale, fit_scale(t.full, (t.rect.width(), t.rect.height()))), pos)
 
     def step_zoom(self, direction: int) -> None:
         hit = self._focus_tile()
-        if hit is None or self.session is None:
+        if hit is None:
             return
-        _i, t = hit
+        t = hit[1]
         fit = fit_scale(t.full, (t.rect.width(), t.rect.height()))
-        self.set_scale(next_stop(self.session.view.scale, fit, 1 if direction > 0 else -1))
+        self._scale_tile(t, next_stop(t.state.scale, fit, 1 if direction > 0 else -1), None)
 
-    def pan_pixels(self, dx: float, dy: float) -> None:
-        hit = self._focus_tile()
-        if hit is None or self.session is None or self.session.view.scale is None:
+    def pan_pixels(self, dx: float, dy: float, pos: QPointF | None = None) -> None:
+        """Pan the photo under ``pos`` (the focused one without a position)."""
+        hit = (self.tile_at(pos) if pos is not None else None) or self._focus_tile()
+        if hit is None or hit[1].state.scale is None:
             return
-        _i, t = hit
-        s = self.session.view.scale
+        t = hit[1]
+        s = t.state.scale
+        assert s is not None
         fw, fh = t.full
-        cx, cy = self.session.view.center
+        cx, cy = t.state.center
         center = clamp_center((cx - dx / (fw * s), cy - dy / (fh * s)), s, t.full, (t.rect.width(), t.rect.height()))
-        self._set_view(replace(self.session.view, center=center))
+        self._set_view(t.key, replace(t.state, center=center))
+
+    def set_linked(self, on: bool) -> None:
+        if self.session is not None:
+            self.session.set_linked(on)
+            self.changed()
 
     def slide(self, step: int) -> None:
         if self.session is not None and self.session.page(step):
@@ -428,8 +492,8 @@ class CompareView(QWidget):
                 dx, dy = a.x() / 120 * NO_PIXEL_PAN_PX, a.y() / 120 * NO_PIXEL_PAN_PX
             else:
                 dx, dy = float(px.x()), float(px.y())
-            if self.zoomed:
-                self.pan_pixels(dx, dy)
+            if self.zoomed_at(event.position()):
+                self.pan_pixels(dx, dy, event.position())
                 return
             # At fit a swipe slides: one page per SWIPE_PAGE_PX in either direction.
             self._swipe += dx if abs(dx) >= abs(dy) else dy
@@ -465,7 +529,7 @@ class CompareView(QWidget):
             if self.session.first + i != self.session.focus:
                 self.session.focus = self.session.first + i
                 self.changed()
-        if self.zoomed:
+        if self.zoomed_at(event.position()):
             self._drag_from = event.position()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
@@ -474,14 +538,14 @@ class CompareView(QWidget):
             return
         delta = event.position() - self._drag_from
         self._drag_from = event.position()
-        self.pan_pixels(delta.x(), delta.y())
+        self.pan_pixels(delta.x(), delta.y())  # the pressed photo is the focused one
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self._drag_from = None
         self.unsetCursor()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        self.toggle_zoom(event.position())
+        self.toggle_zoom_at(event.position())
 
     # -- painting ----------------------------------------------------------------------------
 
@@ -505,6 +569,8 @@ class CompareView(QWidget):
         p.save()
         p.setPen(QColor(theme.TEXT_DIM))
         level = "Fit" if s.view.scale is None else zoom_percent(s.view.scale)
+        if s.linked:
+            level += " (linked)"
         rule = {Source.SELECTION: "selection", Source.STARS: f"≥ {s.threshold}★", Source.KEPT: "kept",
                 Source.ALL: "all photos"}[s.source]
         text = f"{self.title}   ·   {s.counter()}   ·   {rule}   ·   {level}"

@@ -21,3 +21,11 @@ def find_unmarked(marks: Sequence[Mark], start: int, direction: Literal[-1, 1]) 
         if marks[i] is Mark.NONE:
             return i
     return None
+
+
+def next_undecided(marks: Sequence[Mark], start: int) -> int | None:
+    """Auto-advance target (feature 009, research R6): the next photo after ``start`` that is
+    neither kept nor rejected, wrapping to an earlier one; never ``start`` itself. ``None`` when
+    every other photo is decided."""
+    i = find_unmarked(marks, start, 1)
+    return None if i is None or i == start else i

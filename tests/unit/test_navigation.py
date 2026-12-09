@@ -33,3 +33,17 @@ def test_none_left() -> None:
 def test_start_outside_range() -> None:
     assert find_unmarked([K, N], -1, +1) == 1  # nothing selected yet
     assert find_unmarked([N, K], 5, -1) == 0
+
+
+# -- feature 009: auto-advance to the next undecided photo ----------------------------------------
+
+
+def test_next_undecided_skips_decided_and_wraps() -> None:
+    from laica.core.navigation import next_undecided
+
+    K, X, N = Mark.KEEP, Mark.REJECT, Mark.NONE
+    assert next_undecided([N, K, X, N], 0) == 3
+    assert next_undecided([N, K, N, K], 2) == 0  # wraps to an earlier undecided photo
+    assert next_undecided([N, K, X], 0) is None  # the current one is never the target
+    assert next_undecided([K, K], 0) is None
+    assert next_undecided([], 0) is None

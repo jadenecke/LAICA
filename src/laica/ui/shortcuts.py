@@ -1,7 +1,7 @@
 """Central, context-routed action registry (contracts/keyboard-shortcuts.md, research R13).
 
-* Contexts: ``G`` gallery, ``L`` large view, ``C`` comparison (feature 003), ``F`` finalize
-  overview, ``E`` export overview (feature 003), ``R`` restore banner.
+* Contexts: ``G`` gallery, ``L`` large view, ``C`` comparison (feature 003), ``F`` Finish
+  overview (feature 009: export + Trash; it replaced the export overview ``E``), ``R`` restore banner.
 * Each chord has exactly one meaning per context; registering a clash raises.
 * Number keys are matched by *physical* key (main row and numpad), so Shift+1 works on US, DE and
   FR layouts.
@@ -32,12 +32,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-G, L, C, F, E, R = "G", "L", "C", "F", "E", "R"
+G, L, C, F, R = "G", "L", "C", "F", "R"
 P, B = "P", "B"  # feature 005: the sidebar's People list, the person library dialog
 S = "S"  # feature 005: the "Sort people" board
-ALL_CONTEXTS = (G, L, C, F, E, R, P, B, S)
-CONTEXT_TITLES = {G: "Gallery", L: "Large view", C: "Comparison", F: "Finalize overview",
-                  E: "Export overview", R: "Restore banner", P: "People list", B: "Person library",
+ALL_CONTEXTS = (G, L, C, F, R, P, B, S)
+CONTEXT_TITLES = {G: "Gallery", L: "Large view", C: "Comparison", F: "Finish overview",
+                  R: "Restore banner", P: "People list", B: "Person library",
                   S: "Sort people"}
 
 IS_MAC = sys.platform == "darwin"

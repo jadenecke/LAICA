@@ -243,29 +243,33 @@ def test_wheel_slides_at_fit_and_zoomed(cmp: CompareView) -> None:
     assert cmp.session.first == 4
 
 
-def test_mod_wheel_and_pinch_zoom_all_tiles_together(cmp: CompareView) -> None:
+def _scales(w: CompareView) -> list[float | None]:
+    return [t.state.scale for t in w.tiles()]
+
+
+def test_mod_wheel_and_pinch_zoom_the_photo_under_the_pointer(cmp: CompareView) -> None:
+    """Feature 009: each photo zooms on its own (contracts/comparison-zoom.md)."""
     _wheel(cmp, _tile_center(cmp, 1), 240, MOD)
-    scale = cmp.session.view.scale
-    assert scale is not None
-    assert {round(cmp.tile_scale(i), 4) for i in range(4)} == {round(scale, 4)}
-    rel = [cmp.tile_relative_center(i) for i in range(4)]
-    assert all(abs(r[0] - rel[0][0]) < 1e-6 and abs(r[1] - rel[0][1]) < 1e-6 for r in rel)
+    scales = _scales(cmp)
+    assert scales[1] is not None and scales[0] is None and scales[2] is None and scales[3] is None
     ev = QNativeGestureEvent(Qt.NativeGestureType.ZoomNativeGesture, QPointingDevice.primaryPointingDevice(), 2,
                              _tile_center(cmp, 2), _tile_center(cmp, 2), cmp.mapToGlobal(_tile_center(cmp, 2)),
                              0.3, QPointF(), 0)
     QApplication.sendEvent(cmp, ev)
-    assert cmp.session.view.scale is not None and cmp.session.view.scale > scale
+    after = _scales(cmp)
+    assert after[2] is not None and after[1] == scales[1]  # the other zoomed photo keeps its zoom
 
 
 def test_swipe_slides_at_fit_and_pans_when_zoomed(cmp: CompareView) -> None:
     for _ in range(3):
         _wheel(cmp, _tile_center(cmp, 0), 0, trackpad=True, dx=-50)
     assert cmp.session.first == 4  # ≥ 120 px swiped: one page
-    cmp.session.first = 0
+    cmp.session.first = cmp.session.focus = 0
     cmp.toggle_zoom(_tile_center(cmp, 0))
-    before = cmp.session.view.center
+    before = cmp.tiles()[0].state.center
     _wheel(cmp, _tile_center(cmp, 0), -40, trackpad=True, dx=-40)
-    assert cmp.session.view.center != before and cmp.session.first == 0
+    assert cmp.tiles()[0].state.center != before and cmp.session.first == 0
+    assert cmp.tiles()[1].state.scale is None  # the photo next to it was not touched
 
 
 def test_click_focuses_and_double_click_toggles_zoom(cmp: CompareView) -> None:

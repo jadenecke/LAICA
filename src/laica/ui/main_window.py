@@ -78,7 +78,7 @@ from laica.ui.rejects import RejectsController
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcut_reference import ShortcutReference
-from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, E, G, L, P, R
+from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, G, L, P, R
 from laica.ui.sidebar import Sidebar
 from laica.ui.status_items import StatusPanel, TaskTracker
 from laica.ui.subjects import SubjectsController
@@ -124,10 +124,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.history: DecisionHistory | None = None
         self.restore_banner: RestoreBanner | None = None
         self.trash_factory: Callable[[], object] | None = None  # tests inject a recording trash
-        self._finalize_dialog: object | None = None
-        self._export_dialog: Any = None
+        self._finish_dialog: Any = None
         self.last_finalize_result: object | None = None
-        self.show_finalize_results = True
         self._generation = 0
         self._pending_meta: set[str] = set()
         self._meta_batches: dict[str, list[str]] = {}  # first item key → batch item keys
@@ -475,32 +473,32 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         r.register("restore.dismiss", "Dismiss banner (ask next time)", ["Escape"], [R],
                    self.restore_dismiss, group="Restore", enabled=self._banner_shown)
 
-        # Export (feature 003 US4): actions in context E are routed to the open export overview.
-        r.register("file.export", "Export kept photos by group…", ["Mod+E"], [G, L], self.open_export, group="File")
-        exp = partial(partial, self._export_call)  # exp(name) → a callable running self._export_call(name)
-        r.register("export.move", "Move the photos (when confirmed)", ["Mod+Enter", "Enter"], [E], exp("move_photos"),
-                   group="Export")
-        r.register("export.cancel", "Cancel (nothing is moved)", ["Escape"], [E], exp("cancel"), group="Export")
-        r.register("export.rename", "Rename the selected folder (and group)", ["F2"], [E], exp("rename_current"),
-                   group="Export")
-        r.register("export.show_unmarked", "Show unmarked photos instead", ["Mod+U"], [E], exp("show_unmarked"),
-                   group="Export")
-
-        # Finalize (US5): actions in context F are routed to the open overview dialog.
-        r.register("cull.finalize", "Finalize: review and remove rejected files…", ["Mod+Enter"], [G, L],
+        # Finish (feature 009): export + Trash in one overview; actions in context F are routed to it.
+        r.register("file.export", "Finish: export kept photos…", ["Mod+E"], [G, L], self.open_export, group="File")
+        r.register("cull.finalize", "Finish: export kept, trash rejected…", ["Mod+Enter"], [G, L],
                    self.open_finalize, group="Cull")
-        fin = partial(partial, self._finalize_call)  # fin(name) → a callable running self._finalize_call(name)
-        r.register("finalize.rows", "Move between rows", ["Down", "Up"], ["F"], group="Finalize")
+        fin = partial(partial, self._finish_call)  # fin(name) → a callable running self._finish_call(name)
+        r.register("finalize.rows", "Move between rows", ["Down", "Up"], ["F"], group="Finish")
         r.register("finalize.toggle", "Tick / untick file (photo row: all its images)", ["Space"], ["F"],
-                   fin("toggle_current"), group="Finalize")
-        r.register("finalize.take_out", "Take photo out of removal set", ["U", "Delete", "Backspace"], ["F"],
-                   fin("take_out_current"), group="Finalize")
-        r.register("finalize.confirm", "Confirm: move ticked files to Trash / finish culling", ["Mod+Enter"], ["F"],
-                   fin("confirm"), group="Finalize")
+                   fin("toggle_current"), group="Finish")
+        r.register("finalize.take_out", "Take photo out of the Trash part", ["U", "Delete", "Backspace"], ["F"],
+                   fin("take_out_current"), group="Finish")
+        r.register("finalize.confirm", "Finish (when confirmed)", ["Mod+Enter"], ["F"], fin("confirm"), group="Finish")
         r.register("finalize.review_suggestions", "Review open suggestions", ["R"], ["F"],
-                   fin("review_suggestions"), group="Finalize")
-        r.register("finalize.cancel", "Cancel (no change on disk)", ["Escape"], ["F"], fin("reject"),
-                   group="Finalize")
+                   fin("review_suggestions"), group="Finish")
+        r.register("finalize.cancel", "Cancel (no change on disk)", ["Escape"], ["F"], fin("cancel"), group="Finish")
+        r.register("finish.export_toggle", "Export part on / off", ["Alt+E"], ["F"], fin("toggle_export"),
+                   group="Finish")
+        r.register("finish.trash_toggle", "Trash part on / off", ["Alt+T"], ["F"], fin("toggle_trash"),
+                   group="Finish")
+        r.register("finish.prefix_toggle", "Date and number names on / off", ["Alt+N"], ["F"], fin("toggle_prefix"),
+                   group="Finish")
+        r.register("finish.choose_target", "Choose export folder…", ["Mod+O"], ["F"], fin("choose_target"),
+                   group="Finish")
+        r.register("finish.rename", "Rename the selected folder (and group)", ["F2"], ["F"], fin("rename_current"),
+                   group="Finish")
+        r.register("finish.show_unmarked", "Show unmarked photos instead", ["Mod+U"], ["F"], fin("show_unmarked"),
+                   group="Finish")
 
         # Large view (US3)
         r.register("loupe.toggle", "Large view on / off", ["Enter", "Space"], [G, L], self.toggle_loupe,
@@ -690,12 +688,14 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                        [str(n)], [C], partial(self._compare_rate, n), group="Comparison")
             r.register(f"compare.threshold_{n}", f"Compare photos with ≥ {n}★" if n else "Compare all photos",
                        [f"Shift+{n}"], [C], partial(self.compare_threshold, n), group="Comparison")
-        r.register("compare.zoom_toggle", "Zoom: fit ↔ 100% (all photos)", ["Z"], [C],
+        r.register("compare.zoom_toggle", "Zoom: fit ↔ 100% (focused photo)", ["Z"], [C],
                    lambda: self.compare.toggle_zoom(self._compare_pointer()), group="Comparison")
-        r.register("compare.zoom_in", "Zoom in (all photos)", ["Plus"], [C], lambda: self.compare.step_zoom(+1),
+        r.register("compare.zoom_in", "Zoom in (focused photo)", ["Plus"], [C], lambda: self.compare.step_zoom(+1),
                    group="Comparison")
-        r.register("compare.zoom_out", "Zoom out (all photos)", ["Minus"], [C], lambda: self.compare.step_zoom(-1),
+        r.register("compare.zoom_out", "Zoom out (focused photo)", ["Minus"], [C], lambda: self.compare.step_zoom(-1),
                    group="Comparison")
+        r.register("compare.link_zoom", "Link zoom on / off (all photos together)", ["L"], [C],
+                   self.toggle_link_zoom, group="Comparison")  # feature 009
         r.register("compare.finish", "Done: keep the remaining photos", ["Enter"], [C], self.compare_finish,
                    group="Comparison")
         r.register("compare.close", "Leave comparison (no further mark)", ["Escape"], [C], self.close_compare,
@@ -739,6 +739,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                     "view.faces_enabled"):
             self.add_menu_action("People", aid)
         self.add_menu_action("Group", "compare.open")
+        self.add_menu_action("Group", "compare.link_zoom")
         self.menus["Group"].addSeparator()
         self.add_menu_action("Group", "group.regroup")
         self.add_menu_action("Edit", "edit.undo")
@@ -812,8 +813,12 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         except ValueError:
             data = {}
         if isinstance(data, dict) and data:
-            self.registry.apply_overrides({str(k): [str(x) for x in v] for k, v in data.items()
-                                           if isinstance(v, list)})
+            skipped = self.registry.apply_overrides({str(k): [str(x) for x in v] for k, v in data.items()
+                                                     if isinstance(v, list)})
+            if any(aid.startswith("export.") for aid in skipped):  # feature 009: context E retired
+                QTimer.singleShot(0, lambda: self.notify(
+                    "Custom keys of the old Export window were dropped: its actions are now in the Finish overview",
+                    6000))
 
     def _on_bindings_changed(self) -> None:
         """Keys changed (Help ▸ Keyboard Shortcuts): save them and refresh every label."""

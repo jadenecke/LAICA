@@ -11,7 +11,6 @@ from laica.ui.shortcuts import (
     ActionRegistry,
     B,
     C,
-    E,
     F,
     G,
     L,
@@ -93,10 +92,8 @@ CONTRACT = [
     (C, "Mod+Z", "edit.undo"), (C, "Mod+Shift+Z", "edit.redo"),
     (C, "I", "view.sidebar"), (C, "Tab", "view.chrome"), (C, "F", "view.fullscreen"),
     (C, "Mod+Slash", "help.reference"),
-    # Export (context E: the export overview)
+    # Export: since feature 009 Mod+E opens the Finish overview (context F) with the export part first
     (G, "Mod+E", "file.export"), (L, "Mod+E", "file.export"),
-    (E, "Mod+Enter", "export.move"), (E, "Enter", "export.move"), (E, "Escape", "export.cancel"),
-    (E, "F2", "export.rename"), (E, "Mod+U", "export.show_unmarked"), (E, "Mod+Slash", "help.reference"),
     # Feature 004 (specs/004-image-type-recognition/contracts/keyboard-shortcuts.md)
     (G, "E", "stack.toggle"),
     (G, "Shift+E", "stack.cover"), (L, "Shift+E", "stack.cover"),
@@ -141,6 +138,11 @@ CONTRACT = [
     # Feature 008 (specs/008-cleanup-polish/contracts/keyboard-shortcuts.md)
     *[(ctx, spec, aid) for ctx in (G, L) for spec, aid in (
         ("Mod+Shift+V", "status.view"), ("Mod+Shift+K", "status.filters"))],
+    # Feature 009 (specs/009-finish-and-export/contracts/keyboard-shortcuts.md): the Finish overview
+    (F, "Alt+E", "finish.export_toggle"), (F, "Alt+T", "finish.trash_toggle"), (F, "Alt+N", "finish.prefix_toggle"),
+    (F, "Mod+O", "finish.choose_target"), (F, "F2", "finish.rename"), (F, "Mod+U", "finish.show_unmarked"),
+    (F, "Mod+Slash", "help.reference"),
+    (C, "L", "compare.link_zoom"),
     # Feature 007 (specs/007-object-recognition/contracts/keyboard-shortcuts.md): same keys, new labels
     (L, "Shift+F", "people.frames"), (G, "Mod+F", "people.find"), (L, "Mod+F", "people.find"),
     (G, "Mod+9", "people.filter_toggle"), (L, "Mod+9", "people.filter_toggle"),
@@ -153,6 +155,25 @@ LABELS_007 = {
     "people.filter_toggle": "Person / object filter on / off",
     "view.subjects_enabled": "Subject and object recognition on / off",
 }
+# Feature 009: changed labels (contracts/keyboard-shortcuts.md)
+LABELS_009 = {
+    "cull.finalize": "Finish: export kept, trash rejected…",
+    "file.export": "Finish: export kept photos…",
+    "finalize.confirm": "Finish (when confirmed)",
+    "compare.zoom_toggle": "Zoom: fit ↔ 100% (focused photo)",
+    "compare.zoom_in": "Zoom in (focused photo)",
+    "compare.zoom_out": "Zoom out (focused photo)",
+}
+
+
+def test_feature_009_labels_and_no_export_context(window: MainWindow) -> None:
+    for aid, title in LABELS_009.items():
+        assert window.registry.action(aid).title == title
+    ids = {a.id for a in window.registry.actions()}
+    assert not {i for i in ids if i.startswith("export.")}
+    assert all("E" not in a.contexts for a in window.registry.actions())
+
+
 # Rows handled natively by the gallery list (listed in the overlay, not dispatched by LAICA).
 NATIVE = [(G, "Right"), (G, "Left"), (G, "Down"), (G, "Up"), (G, "Home"), (G, "End"),
           (G, "PageDown"), (G, "PageUp"), (G, "Shift+Right"), (G, "Mod+A")]

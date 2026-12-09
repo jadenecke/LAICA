@@ -135,17 +135,17 @@ def test_filter_and_jump(qtbot, window: MainWindow, tmp_path: Path) -> None:  # 
 
 
 def test_finalize_leaves_open_suggestions_alone(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
-    from laica.ui.finalize_dialog import FinalizeDialog
-
     folder = photos(tmp_path, 4)
     keys = seed(window, folder, {1: "blurred", 2: "black"})
     opened(qtbot, window, folder)
     select(qtbot, window, keys[2])
     press(qtbot, window, Qt.Key.Key_X)
     assert window.session is not None and window.history is not None
-    dialog = FinalizeDialog(window, window.session, window.history, lambda: None, lambda _k: None, window.bridge,
-                            open_suggestions=1)
-    assert {e.item_key for e in dialog.plan.entries} == {keys[2]}  # only the rejected one
+    qtbot.waitUntil(lambda: window.grouping is not None, timeout=10000)
+    dialog = window.finish_dialog()  # feature 009: the Finish overview's Trash part
+    assert dialog is not None and dialog.plan.removal is not None
+    assert {e.item_key for e in dialog.plan.removal.entries} == {keys[2]}  # only the rejected one
+    assert dialog.open_suggestions == 1
     assert not dialog.suggestions.isHidden() and "1 suggestion" in dialog.suggestions.text()
     dialog.review_suggestions()
     assert dialog.review_requested

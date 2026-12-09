@@ -194,6 +194,11 @@ SETTING_DEFAULTS: dict[str, str] = {
     "ai.accelerator": "auto",  # auto: AI models on the GPU when available; cpu: never
     # Feature 003 (specs/003-photo-groups/data-model.md, Preferences)
     "view.groups": "true",
+    # Feature 009 (specs/009-finish-and-export/data-model.md, Preferences)
+    "finish.prefix": "true",  # exported files named <date>_<number>_<name>
+    "finish.export_on": "true",
+    "finish.trash_on": "true",
+    "compare.link_zoom": "false",
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each
     "view.key_hints": "true",  # US7: key hints in the bottom-left corner
     # Feature 004 (specs/004-image-type-recognition/data-model.md, Preferences)

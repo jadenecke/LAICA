@@ -99,7 +99,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
 
 **Independent test**: quickstart W1, W2; tests/ui/test_finish_dialog.py.
 
-- [ ] T007 [US1] Move the body of `ExportDialog` into `ExportPanel(QWidget)` in
+- [X] T007 [US1] Move the body of `ExportDialog` into `ExportPanel(QWidget)` in
   src/laica/ui/export_panel.py:
   - target field + Choose…, problems line, folder tree with inline rename (F2), unmarked line;
   - signals `changed` (plan inputs changed) and `problems_changed`;
@@ -107,11 +107,11 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
     `show(plan)`;
   - expanding a folder lists each photo's final file names (contracts/finish-overview.md
     Layout 2).
-- [ ] T008 [US1] Move the body of `FinalizeDialog` into `RemovalPanel(QWidget)` in
+- [X] T008 [US1] Move the body of `FinalizeDialog` into `RemovalPanel(QWidget)` in
   src/laica/ui/removal_panel.py:
   - file tree with ticks, take out, totals, history listener, "Review open suggestions";
   - API: `unticked()`, `toggle_current()`, `take_out_current()`, `show(plan)`.
-- [ ] T009 [US1] Create `FinishDialog(QDialog)` in src/laica/ui/finish_dialog.py, context F
+- [X] T009 [US1] Create `FinishDialog(QDialog)` in src/laica/ui/finish_dialog.py, context F
   (`shortcut_context = F`), laid out as contracts/finish-overview.md Layout 1–6:
   - switches for the export / Trash parts, stored in the preferences `finish.export_on` /
     `finish.trash_on` (data-model.md Preferences);
@@ -121,7 +121,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
   - `replan()` builds a new `FinishPlan` on every change, off the GUI thread when the session
     has more than 500 photos (plan.md Performance Goals);
   - `focus_part("export" | "trash")`.
-- [ ] T010 [US1] Run and summary in src/laica/ui/finish_dialog.py (contracts/finish-overview.md
+- [X] T010 [US1] Run and summary in src/laica/ui/finish_dialog.py (contracts/finish-overview.md
   Running):
   - `confirm()` runs `finish.execute` on a worker through `GuiBridge`, with one progress bar and
     `Esc` = cancel between photos;
@@ -129,14 +129,14 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
   - the summary lists exported / trashed / skipped / failed / stayed;
   - Show export folder and Close;
   - attributes `finish_result`, `plan`; `suppress_result_dialog` for tests.
-- [ ] T011 [US1] Window integration in src/laica/ui/window/decisions.py and
+- [X] T011 [US1] Window integration in src/laica/ui/window/decisions.py and
   src/laica/ui/window/groups.py:
   - `open_finish(scope=None, focus="trash")` replaces `open_finalize` and `open_export`;
   - after the run: `store.apply_export_result`, then `store.apply_finalize_result`, rescan,
     refresh counts and groups, focus the main view;
   - remove `_offer_export` and the feature-008 "Finish culling → offer export" path;
   - keep `open_finalize` / `open_export` as thin aliases only if tests or menus still call them.
-- [ ] T012 [US1] Actions in src/laica/ui/main_window.py (contracts/keyboard-shortcuts.md):
+- [X] T012 [US1] Actions in src/laica/ui/main_window.py (contracts/keyboard-shortcuts.md):
   - `cull.finalize` (Mod+Enter) → `open_finish(focus="trash")`;
   - `file.export` (Mod+E) → `open_finish(focus="export")`;
   - in F: `finalize.confirm`, `finish.export_toggle` (Alt+E), `finish.trash_toggle` (Alt+T),
@@ -145,10 +145,10 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
   - remove context E and the `export.*` actions;
   - drop stored custom bindings for removed ids with a one-time note
     (`ActionRegistry.apply_overrides`).
-- [ ] T013 [US1] Delete src/laica/ui/export_dialog.py and src/laica/ui/finalize_dialog.py once
+- [X] T013 [US1] Delete src/laica/ui/export_dialog.py and src/laica/ui/finalize_dialog.py once
   nothing imports them. Regenerate src/laica/ui/window/base.py with
   `python -m tests.tools.window_base`.
-- [ ] T014 [P] [US1] UI tests in tests/ui/test_finish_dialog.py, porting the relevant cases of
+- [X] T014 [P] [US1] UI tests in tests/ui/test_finish_dialog.py, porting the relevant cases of
   tests/ui/test_finalize_dialog.py, tests/ui/test_finalize.py and tests/ui/test_export_dialog.py,
   then removing those files:
   - three sections shown with the right counts;
@@ -160,7 +160,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
     folder and its group;
   - the target inside the source is refused;
   - the summary text.
-- [ ] T015 [US1] Update tests/ui/test_shortcut_contract.py with the 009 rows of
+- [X] T015 [US1] Update tests/ui/test_shortcut_contract.py with the 009 rows of
   contracts/keyboard-shortcuts.md (changed, new, moved, removed).
 
 **Checkpoint**: MVP — the whole folder finishes in one step.
@@ -200,7 +200,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
 
 **Independent test**: quickstart W4; tests/unit/test_export_names.py.
 
-- [ ] T020 [US3] In src/laica/core/export.py:
+- [X] T020 [US3] In src/laica/core/export.py:
   - `plan_export(..., prefix: bool = False)` fills data-model.md ExportPlan.prefix,
     ExportPlan.first_number and ExportEntry.number;
   - `highest_number(target)` scans the target and two folder levels below it for
@@ -210,7 +210,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
   - `target_names` become `<date>_<number>_<name>`, with the date from `capture_time`
     (the fallback is already the file time);
   - the existing ` (n)` clash rule applies to the prefixed names.
-- [ ] T021 [US3] Pass `prefix` from `plan_finish` (src/laica/core/finish.py) and add the switch
+- [X] T021 [US3] Pass `prefix` from `plan_finish` (src/laica/core/finish.py) and add the switch
   "Add date and number to file names" (Alt+N, `finish.prefix_toggle`) to
   src/laica/ui/finish_dialog.py, stored in the preference `finish.prefix` (data-model.md
   Preferences); the export panel shows the final names.
@@ -224,7 +224,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
   - a foreign clashing file gets ` (2)`;
   - `prefix=False` keeps today's names;
   - files in the source are never renamed.
-- [ ] T023 [P] [US3] Update the export layout notes in the overview's "How it works" text
+- [X] T023 [P] [US3] Update the export layout notes in the overview's "How it works" text
   (src/laica/ui/export_panel.py) to mention the prefix.
 
 ---
@@ -235,10 +235,10 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
 
 **Independent test**: quickstart W5; tests/ui/test_auto_advance.py.
 
-- [ ] T024 [P] [US4] Add `next_undecided(marks, start) -> int | None` to
+- [X] T024 [P] [US4] Add `next_undecided(marks, start) -> int | None` to
   src/laica/core/navigation.py (forward, wrapping, never `start` itself), with tests in
   tests/unit/test_navigation.py.
-- [ ] T025 [US4] Use it in `after_decision` in src/laica/ui/window/decisions.py:
+- [X] T025 [US4] Use it in `after_decision` in src/laica/ui/window/decisions.py:
   - gallery and group gallery: the marks in proxy order (a closed stack's tile is decided when
     all frames are), select the found row;
   - large view: show the found row instead of `loupe_step(+1)`;
@@ -246,7 +246,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
     src/laica/ui/window/analysis.py);
   - `None` → `notify("All photos are decided")` and stay;
   - rating never advances; the group-reject path is unchanged.
-- [ ] T026 [P] [US4] UI tests in tests/ui/test_auto_advance.py:
+- [X] T026 [P] [US4] UI tests in tests/ui/test_auto_advance.py:
   - skips kept and rejected photos;
   - stars do not count;
   - wraps to an earlier undecided photo;
@@ -264,7 +264,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
 
 **Independent test**: quickstart W6; tests/ui/test_compare_zoom.py.
 
-- [ ] T027 [US5] In src/laica/ui/compare_view.py:
+- [X] T027 [US5] In src/laica/ui/compare_view.py:
   - replace `ComparisonSession.view` with data-model.md ComparisonSession.views and
     ComparisonSession.linked;
   - `_tile_state` uses the tile's own state, or the focused key's state when linked;
@@ -273,14 +273,14 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
   - `set_linked(on)` copies the focused state to all when switched on;
   - a candidate without an entry is at fit;
   - update the module docstring.
-- [ ] T028 [US5] Register `compare.link_zoom` (L, C) and a menu entry in
+- [X] T028 [US5] Register `compare.link_zoom` (L, C) and a menu entry in
   src/laica/ui/main_window.py, with the preference `compare.link_zoom` (data-model.md
   Preferences) loaded when a comparison starts. The zoom actions' labels read "(focused
   photo)". Add the rows to tests/ui/test_shortcut_contract.py.
-- [ ] T029 [US5] Fix the other users of `session.view` (sharpness mask, frames overlay,
+- [X] T029 [US5] Fix the other users of `session.view` (sharpness mask, frames overlay,
   prefetch of full previews for zoomed tiles) in src/laica/ui/window/groups.py and
   src/laica/ui/window/viewer.py.
-- [ ] T030 [P] [US5] UI tests in tests/ui/test_compare_zoom.py, plus updates of
+- [X] T030 [P] [US5] UI tests in tests/ui/test_compare_zoom.py, plus updates of
   tests/ui/test_compare.py where they assumed the shared zoom:
   - wheel / pinch / double-click zoom only the tile under the pointer;
   - drag pans one tile;
