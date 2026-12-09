@@ -173,20 +173,20 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
 
 **Independent test**: quickstart W3; tests/ui/test_finish_group.py.
 
-- [ ] T016 [US2] `finish_group()` in src/laica/ui/window/groups.py:
+- [X] T016 [US2] `finish_group()` in src/laica/ui/window/groups.py:
   - the current photo's group (in the comparison: the compared group);
   - with undecided photos: `notify("N photos of this group are still undecided")` and select the
     first one (catches `UndecidedPhotosError`);
   - otherwise `open_finish(FinishScope.group(...), focus="export")`;
   - the title "Finish group “<name>”"; no "stay" line for a group scope.
-- [ ] T017 [US2] Register `cull.finish_group` (Mod+Shift+Enter; G, L, C) in
+- [X] T017 [US2] Register `cull.finish_group` (Mod+Shift+Enter; G, L, C) in
   src/laica/ui/main_window.py, add it to the Group menu and to the gallery right-click menu
   (disabled with undecided photos). Add the row to tests/ui/test_shortcut_contract.py.
-- [ ] T018 [US2] After a group finish, in src/laica/ui/window/groups.py:
+- [X] T018 [US2] After a group finish, in src/laica/ui/window/groups.py:
   - the group disappears when empty;
   - the comparison closes if it showed that group;
   - the selection goes to the first photo of the next group.
-- [ ] T019 [P] [US2] UI tests in tests/ui/test_finish_group.py:
+- [X] T019 [P] [US2] UI tests in tests/ui/test_finish_group.py:
   - only the group's photos are handled; the other group is unchanged;
   - an undecided group does not open the overview, gives the message and selects the photo;
   - a closed stack's frames count;

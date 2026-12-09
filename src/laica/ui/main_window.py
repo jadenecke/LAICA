@@ -477,6 +477,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         r.register("file.export", "Finish: export kept photos…", ["Mod+E"], [G, L], self.open_export, group="File")
         r.register("cull.finalize", "Finish: export kept, trash rejected…", ["Mod+Enter"], [G, L],
                    self.open_finalize, group="Cull")
+        r.register("cull.finish_group", "Finish this group…", ["Mod+Shift+Enter"], [G, L, C], self.finish_group,
+                   group="Group")
         fin = partial(partial, self._finish_call)  # fin(name) → a callable running self._finish_call(name)
         r.register("finalize.rows", "Move between rows", ["Down", "Up"], ["F"], group="Finish")
         r.register("finalize.toggle", "Tick / untick file (photo row: all its images)", ["Space"], ["F"],
@@ -740,6 +742,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             self.add_menu_action("People", aid)
         self.add_menu_action("Group", "compare.open")
         self.add_menu_action("Group", "compare.link_zoom")
+        self.add_menu_action("Group", "cull.finish_group")
         self.menus["Group"].addSeparator()
         self.add_menu_action("Group", "group.regroup")
         self.add_menu_action("Edit", "edit.undo")

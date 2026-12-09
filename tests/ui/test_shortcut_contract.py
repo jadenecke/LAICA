@@ -143,6 +143,7 @@ CONTRACT = [
     (F, "Mod+O", "finish.choose_target"), (F, "F2", "finish.rename"), (F, "Mod+U", "finish.show_unmarked"),
     (F, "Mod+Slash", "help.reference"),
     (C, "L", "compare.link_zoom"),
+    *[(ctx, "Mod+Shift+Enter", "cull.finish_group") for ctx in (G, L, C)],
     # Feature 007 (specs/007-object-recognition/contracts/keyboard-shortcuts.md): same keys, new labels
     (L, "Shift+F", "people.frames"), (G, "Mod+F", "people.find"), (L, "Mod+F", "people.find"),
     (G, "Mod+9", "people.filter_toggle"), (L, "Mod+9", "people.filter_toggle"),

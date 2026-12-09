@@ -367,10 +367,11 @@ class DecisionsMixin(WindowBase):
         dialog.finished.connect(lambda _code: setattr(self, "_finish_dialog", None))
         return dialog
 
-    def open_finish(self, scope: Any = None, focus: str = "trash", title: str = "Finish") -> None:
+    def open_finish(self, scope: Any = None, focus: str = "trash", title: str = "Finish") -> Any:
+        """Run the Finish overview; returns the closed dialog (None if it could not open)."""
         dialog = self.finish_dialog(scope, focus, title)
         if dialog is None:
-            return
+            return None
         try:
             dialog.exec()
         finally:
@@ -384,6 +385,7 @@ class DecisionsMixin(WindowBase):
             self.jump_to_suggestions()
         elif dialog.show_unmarked_requested:
             self.set_mark_filter(Mark.NONE)
+        return dialog
 
     def open_finalize(self) -> None:
         """Mod+Enter: Finish, with the Trash part focused."""

@@ -489,6 +489,8 @@ class GroupsMixin(WindowBase):
         menu.addSeparator()
         add(menu, "group.reject_rest", g is not None)
         add(menu, "group.reject_all", g is not None)
+        add(menu, "cull.finish_group", g is not None and self.session is not None
+            and not self.group_finish_scope(g.id).undecided(self.session))  # feature 009
         # Feature 006: weaker near-duplicates of this group, and the photo's suggestion
         dup_on = g is not None and g.id in self.rejects.dup_groups
         add(menu, "rejects.group_duplicates", g is not None,
@@ -866,6 +868,68 @@ class GroupsMixin(WindowBase):
             else:
                 changed |= s.restore(key)
         self.compare.changed() if changed else self.compare.update()
+
+    # -- finish one group (feature 009 US2) --------------------------------------------------
+
+    def _current_group_id(self) -> str | None:
+        if self.stack.currentIndex() == COMPARE_PAGE and self.compare.session is not None:
+            return self.compare.session.group_id
+        key = self.loupe.key if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
+        g = self.grouping.group_of(key) if key and self.grouping is not None else None
+        return g.id if g is not None else None
+
+    def group_finish_scope(self, group_id: str) -> Any:
+        """The group's photos plus the other frames of its closed stacks (research R4)."""
+        from laica.core.finish import FinishScope
+
+        assert self.session is not None and self.grouping is not None
+        closed = [st for st in self.stacks if st.id not in self.model.open_stacks]
+        return FinishScope.group(self.session, self.grouping, group_id, closed)
+
+    def finish_group(self) -> None:
+        """Mod+Shift+Enter: export and trash one group whose photos are all decided."""
+        if self.session is None or self.grouping is None:
+            self.notify("Groups are not ready yet", 2500)
+            return
+        gid = self._current_group_id()
+        g = self.grouping.by_id(gid) if gid else None
+        if g is None:
+            return
+        scope = self.group_finish_scope(g.id)
+        undecided = scope.undecided(self.session)
+        if undecided:
+            n = len(undecided)
+            self.notify(f"{n} photo{'s' if n != 1 else ''} of this group {'is' if n == 1 else 'are'} still "
+                        "undecided — decide them first", 4000)
+            if self.stack.currentIndex() == COMPARE_PAGE:
+                self.close_compare()
+            row = self.proxy.row_of(undecided[0])
+            if row is not None:
+                self._go_to_row(row)
+            return
+        name = self.grouping.display_name(g)
+        following = self._first_key_after_group(g.id)
+        dialog = self.open_finish(scope, focus="export", title=f"Finish group “{name}”")
+        if dialog is None or dialog.finish_result is None:
+            return
+        # T018: the group's photos are gone; carry on with the next group.
+        if self.stack.currentIndex() == COMPARE_PAGE:
+            self.close_compare()
+        if following is not None and (row := self.proxy.row_of(following)) is not None:
+            self._go_to_row(row)
+
+    def _first_key_after_group(self, group_id: str) -> str | None:
+        keys = self.proxy.visible_keys()
+        inside = [i for i, k in enumerate(keys) if self._group_id(k) == group_id]
+        if not inside:
+            return None
+        return next((k for k in keys[inside[-1] + 1:] if self._group_id(k) != group_id), None)
+
+    def can_finish_group(self) -> bool:
+        if self.session is None or self.grouping is None:
+            return False
+        gid = self._current_group_id()
+        return gid is not None and not self.group_finish_scope(gid).undecided(self.session)
 
     def toggle_link_zoom(self) -> None:
         """L in the comparison: all photos zoom together, or each on its own (feature 009)."""
