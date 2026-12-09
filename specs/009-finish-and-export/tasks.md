@@ -304,13 +304,13 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
   - `core/finish.py`, the panels, the retired context E;
   - the auto-advance rule, the comparison zoom;
   - remove the feature-008 "Finish culling" rule.
-- [ ] T033 Performance in tests/perf/test_budgets.py:
+- [X] T033 Performance in tests/perf/test_budgets.py:
   - add "009 finish overview, 1,000 photos" (plan built, ≤ 1 s);
   - add "009 comparison zoom one tile p95";
   - run the perf suite with the analysis off; key → mark must stay within budget.
 
   Record the results in specs/009-finish-and-export/checklists/validation.md.
-- [ ] T034 Full checks: `ruff check .`, `mypy` (0 findings), `pytest` three times in a row
+- [X] T034 Full checks: `ruff check .`, `mypy` (0 findings), `pytest` three times in a row
   clean. Record the results in specs/009-finish-and-export/checklists/validation.md.
 - [ ] T035 Walk through quickstart.md W1–W6 with the user (on a copy of testdata only). Record
   the outcome and tick the tasks.
