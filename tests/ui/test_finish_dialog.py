@@ -352,3 +352,21 @@ def test_default_target(culled: MainWindow) -> None:
     src = culled.session.folder_path
     assert d.target == src.parent / f"{src.name} — export"
     d.reject()
+
+
+def test_custom_keys_of_the_old_export_window_are_dropped_with_a_note(qtbot, tmp_path: Path) -> None:  # noqa: ANN001
+    """Feature 009: context E is gone; its stored custom keys are dropped once, with a note."""
+    import json
+
+    from laica.core.session_store import SessionStore
+    from laica.ui.shortcuts import ActionRegistry
+
+    store = SessionStore(tmp_path / "keys.sqlite3")
+    store.set_setting("keys.custom", json.dumps({"export.move": ["Mod+M"], "cull.keep": ["K"]}))
+    w = MainWindow(store, ActionRegistry())
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitUntil(lambda: "old Export window" in w.statusBar().currentMessage(), timeout=2000)
+    assert [c.key for c in w.registry.action("cull.keep").chords] == ["K"]  # other custom keys stay
+    w.shutdown()
+    store.close()
