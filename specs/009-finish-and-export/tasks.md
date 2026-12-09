@@ -34,7 +34,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
 
 ## Phase 1: Setup
 
-- [ ] T001 Record the baseline on branch `009-finish-and-export` in
+- [X] T001 Record the baseline on branch `009-finish-and-export` in
   specs/009-finish-and-export/checklists/validation.md:
   - `ruff check .`, `mypy`, `pytest` (counts);
   - the list of existing finalize / export tests that the new overview must keep passing in
@@ -45,16 +45,16 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
 
 ## Phase 2: Foundational (blocks US1, US2, US3)
 
-- [ ] T002 Add a scope filter to the planners; no behaviour change without it:
+- [X] T002 Add a scope filter to the planners; no behaviour change without it:
   - `plan_export(..., keys: frozenset[str] | None = None)` in src/laica/core/export.py;
   - `plan_removal(..., keys: frozenset[str] | None = None)` in src/laica/core/finalize.py;
   - `None` = today's behaviour; otherwise only those items are planned, and
     `ExportPlan.unmarked_count` counts only unmarked items in `keys`.
-- [ ] T003 [P] Unit tests for the scope filter in tests/unit/test_export.py and
+- [X] T003 [P] Unit tests for the scope filter in tests/unit/test_export.py and
   tests/unit/test_finalize_plan.py:
   - a two-group session planned with one group's keys contains only that group;
   - `None` gives today's plans.
-- [ ] T004 Create src/laica/core/finish.py (no Qt; research R1, R3):
+- [X] T004 Create src/laica/core/finish.py (no Qt; research R1, R3):
   - `FinishScope` (data-model.md FinishScope.group_id, FinishScope.keys) with
     `FinishScope.whole(session)` and `FinishScope.group(session, grouping, group_id, stacks)`;
     the group scope adds the other frames of closed stacks; `undecided(session)` lists keys whose
@@ -76,10 +76,10 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
     - unless cancelled, runs `finalize.execute` with `RemovalConfirmation.from_user(plan.removal)`;
     - progress counts both parts.
   - `finish.py` must not import `os`/`shutil` file operations or `platform.fs_move`.
-- [ ] T005 [P] Keep the removal isolation intact: extend tests/unit/test_removal_isolation.py so
+- [X] T005 [P] Keep the removal isolation intact: extend tests/unit/test_removal_isolation.py so
   that `core/finish.py` is checked like any other module (it must not call file move / remove
   APIs).
-- [ ] T006 [P] Unit tests in tests/unit/test_finish.py (synthetic RAW fixtures, tmp folders only):
+- [X] T006 [P] Unit tests in tests/unit/test_finish.py (synthetic RAW fixtures, tmp folders only):
   - kept → target, rejected → fake trash, unmarked untouched;
   - a part switched off is `None` and not run;
   - an empty plan raises nothing and does nothing;
@@ -214,7 +214,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
   "Add date and number to file names" (Alt+N, `finish.prefix_toggle`) to
   src/laica/ui/finish_dialog.py, stored in the preference `finish.prefix` (data-model.md
   Preferences); the export panel shows the final names.
-- [ ] T022 [P] [US3] Unit tests in tests/unit/test_export_names.py:
+- [X] T022 [P] [US3] Unit tests in tests/unit/test_export_names.py:
   - JPG + RAW + `.xmp` share one prefix;
   - capture order across two days with one running number (no restart);
   - continuation after the highest number in the target, including group and stack

@@ -254,3 +254,19 @@ def test_store_records_the_export(shoot, store: SessionStore, tmp_path: Path) ->
     assert log["a"][3] is Mark.KEEP
     groups = {g.id: g.members for g in store.load_groups(session.folder_path)}
     assert groups == {"g1": ("c",), "g2": ("e",), "g4": ("g",)}  # g3 (only f) is gone
+
+
+# -- feature 009: scope ------------------------------------------------------------------------
+
+
+def test_plan_limited_to_one_group(shoot, tmp_path: Path) -> None:  # noqa: ANN001
+    session, grouping = shoot
+    plan = plan_export(session, grouping, tmp_path / "out", only=frozenset({"d", "e"}))
+    assert _folders(plan) == {"Duck": ["d"]}
+    assert plan.unmarked_count == 1  # e only; the other groups' unmarked photos are out of scope
+
+
+def test_plan_without_scope_is_unchanged(shoot, tmp_path: Path) -> None:  # noqa: ANN001
+    session, grouping = shoot
+    assert _folders(plan_export(session, grouping, tmp_path / "out", only=None)) == _folders(
+        plan_export(session, grouping, tmp_path / "out"))

@@ -33,6 +33,8 @@ from laica.core.models import (
 )
 from laica.platform.trash import SystemTrash, TrashBackend, TrashUnavailableError
 
+Trash = TrashBackend  # for feature 009's finish module, which may not import the backend itself
+
 
 class ConfirmationMismatchError(RuntimeError):
     """The confirmation belongs to a different plan (e.g. the plan changed after confirming)."""
@@ -84,17 +86,22 @@ def _split_entry(files: Iterable[ImageFile], unticked: frozenset[str]) -> tuple[
     return remove, keep
 
 
-def plan_removal(session: FolderSession, unticked: frozenset[str] = frozenset()) -> RemovalPlan:
-    """Files to remove: the ticked files of every rejected item (pure, no disk writes)."""
+def plan_removal(session: FolderSession, unticked: frozenset[str] = frozenset(),
+                 only: frozenset[str] | None = None) -> RemovalPlan:
+    """Files to remove: the ticked files of every rejected item (pure, no disk writes).
+
+    ``only`` (feature 009) limits the plan to those items, e.g. one group; ``None`` = all.
+    """
     entries: list[RemovalEntry] = []
-    for it in session.items:
+    scoped = [it for it in session.items if only is None or it.base_key in only]
+    for it in scoped:
         if it.mark is not Mark.REJECT:
             continue
         if not any(f.name not in unticked for f in it.image_files):
             continue  # all image files unticked: the item leaves the removal set
         remove, keep = _split_entry(it.files, unticked)
         entries.append(RemovalEntry(it.base_key, it.display_name, tuple(remove), tuple(keep)))
-    unmarked = sum(1 for it in session.items if it.mark is Mark.NONE and not it.missing)
+    unmarked = sum(1 for it in scoped if it.mark is Mark.NONE and not it.missing)
     return RemovalPlan(
         id=uuid.uuid4().hex,
         folder_path=session.folder_path,
@@ -136,13 +143,20 @@ def execute(
     confirmation: RemovalConfirmation,
     trash: TrashBackend,
     on_trash_unavailable: Callable[[list[Path]], bool],
+    progress: Callable[[int, int], None] | None = None,
 ) -> RemovalResult:
-    """Remove exactly the files in ``entry.remove`` of each entry; never anything else."""
+    """Remove exactly the files in ``entry.remove`` of each entry; never anything else.
+
+    ``progress(done, total)`` is called after each file moved to the trash (feature 009).
+    """
     if not isinstance(confirmation, RemovalConfirmation) or confirmation.plan_id != plan.id:
         raise ConfirmationMismatchError("the confirmation does not belong to this plan")
     result = RemovalResult()
     no_trash: list[tuple[Path, ImageFile]] = []
-    for _entry, f in plan.files_to_remove():
+    files = plan.files_to_remove()
+    for done, (_entry, f) in enumerate(files, 1):
+        if progress is not None:
+            progress(done - 1, len(files))
         path = plan.folder_path / f.name
         problem = _unchanged(path, f)
         if problem is not None:

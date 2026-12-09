@@ -79,3 +79,12 @@ def test_only_export_may_import_fs_move() -> None:
     assert proc.returncode != 0 and "TID251" in proc.stdout
     importers = [p for p in SRC.rglob("*.py") if "fs_move" in p.read_text() and p.name != "fs_move.py"]
     assert importers == [SRC / "core" / "export.py"]
+
+
+def test_finish_module_only_delegates() -> None:
+    """Feature 009: ``core/finish.py`` runs export and finalize; it moves or removes nothing itself."""
+    finish = SRC / "core" / "finish.py"
+    assert finish not in ALLOWED
+    text = finish.read_text()
+    for word in ("fs_move", "laica.platform.trash", "import os", "import shutil"):
+        assert word not in text, word

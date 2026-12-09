@@ -79,3 +79,12 @@ def test_planning_is_pure(store: SessionStore, photo_dir: Path) -> None:
     plan_removal(s)
     plan_removal(s, frozenset({"A.CR3"}))
     assert hash_tree(photo_dir) == before
+
+
+def test_plan_limited_to_keys(store: SessionStore, photo_dir: Path) -> None:
+    """Feature 009: a group's finish plans only that group's rejects."""
+    s = _session(store, photo_dir, ["A.JPG", "B.JPG", "C.JPG", "D.JPG"], rejects=["a", "c"])
+    plan = plan_removal(s, only=frozenset({"c", "d"}))
+    assert [e.item_key for e in plan.entries] == ["c"]
+    assert plan.unmarked_count == 1
+    assert [e.item_key for e in plan_removal(s, only=None).entries] == ["a", "c"]

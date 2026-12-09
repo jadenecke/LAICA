@@ -24,14 +24,14 @@ import shutil
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from pathlib import Path
 
 from laica.core.finalize import ConfirmationMismatchError
 from laica.core.grouping import Grouping
 from laica.core.imagetypes import stack_name
-from laica.core.models import FileRole, FolderSession, ImageFile, Mark, Stack
+from laica.core.models import FileRole, FolderSession, ImageFile, Item, Mark, Stack
 from laica.platform import fs_move
 
 SINGLES = "Singles"
@@ -42,7 +42,7 @@ _RESERVED = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.IGNOR
 __all__ = [
     "SINGLES", "ConfirmationMismatchError", "ExportConfirmation", "ExportEntry", "ExportFolder", "ExportPlan",
     "ExportResult", "ExportTargetError", "PhotoResult", "PhotoStatus", "check_target", "default_target",
-    "execute", "plan_export", "sanitise_folder_name",
+    "execute", "highest_number", "plan_export", "prefixed", "sanitise_folder_name",
 ]
 
 
@@ -68,6 +68,7 @@ class ExportEntry:
     mark: Mark
     rating: int
     stack_folder: str | None = None  # feature 004: sub-folder of its stack inside the group folder
+    number: int | None = None  # feature 009: its running number when the names carry the prefix
 
     @property
     def size_bytes(self) -> int:
@@ -115,6 +116,8 @@ class ExportPlan:
     folders: tuple[ExportFolder, ...]
     unmarked_count: int
     created_at: datetime
+    prefix: bool = False  # feature 009: "<date>_<number>_<name>" (contracts/export-names.md)
+    first_number: int = 1  # 1 + the highest number already in the target
 
     @property
     def entries(self) -> list[tuple[ExportFolder, ExportEntry]]:
@@ -205,6 +208,45 @@ def _with_suffix(name: str, n: int) -> str:
     return f"{name} ({n})" if i <= 0 else f"{name[:i]} ({n}){name[i:]}"
 
 
+_NUMBERED = re.compile(r"^\d{4}-\d{2}-\d{2}_(\d{4,})_")
+
+
+def prefixed(name: str, day: date, number: int) -> str:
+    """``DSCF1234.RAF`` → ``2026-06-01_0001_DSCF1234.RAF`` (contracts/export-names.md)."""
+    return f"{day:%Y-%m-%d}_{number:04d}_{name}"
+
+
+def highest_number(target: Path) -> int:
+    """The highest prefix number in ``target`` and two folder levels below it (0 if none).
+
+    Read only. Levels: the export folder, its group folders, their stack sub-folders.
+    """
+    best = 0
+    level = [target]
+    for _depth in range(3):
+        below: list[Path] = []
+        for folder in level:
+            try:
+                with os.scandir(folder) as it:
+                    for e in it:
+                        m = _NUMBERED.match(e.name)
+                        if m is not None:
+                            best = max(best, int(m.group(1)))
+                        if e.is_dir(follow_symlinks=False):
+                            below.append(Path(e.path))
+            except OSError:
+                continue
+        level = below
+    return best
+
+
+def _capture_day(it: Item) -> date:
+    if it.capture_time is not None:
+        return it.capture_time.date()
+    newest = max((f.mtime_ns for f in it.files), default=0)
+    return datetime.fromtimestamp(newest / 1e9).date()
+
+
 def default_target(source: Path, parent: Path | None = None) -> Path:
     """``<parent of source>/<source name> — export`` (or below the parent used last)."""
     return (parent or source.parent) / f"{source.name} — export"
@@ -286,19 +328,28 @@ def _stack_folder_names(stacks: Sequence[Stack], session: FolderSession, kept: s
 
 def plan_export(session: FolderSession, grouping: Grouping, target: Path,
                 names: Mapping[str, str] | None = None, *, stacks: Sequence[Stack] = (),
-                stack_names: Mapping[str, str] | None = None) -> ExportPlan:
+                stack_names: Mapping[str, str] | None = None, only: frozenset[str] | None = None,
+                prefix: bool = False) -> ExportPlan:
     """Which kept photo goes where (contracts/export-layout.md). Reads the target, writes nothing.
 
     ``names`` overrides group names by group id (edited in the overview). ``stacks`` (feature 004)
     puts each stack with two or more kept frames into a sub-folder of its group's folder;
     ``stack_names`` overrides the kind part of a stack's sub-folder name by stack id.
+    ``only`` (feature 009) limits the plan to those items, e.g. one group; ``None`` = all.
+    ``prefix`` (feature 009) names the files ``<date>_<number>_<name>``: one running number for
+    the export folder, in capture order, after the highest number already there.
     """
     target = Path(target)
     if _inside(target, session.folder_path):
         raise ExportTargetError("the export folder must not be the source folder or inside it")
     names = names or {}
-    items = {it.base_key: it for it in session.items if not it.missing}
+    items = {it.base_key: it for it in session.items
+             if not it.missing and (only is None or it.base_key in only)}
     kept = {k for k, it in items.items() if it.mark is Mark.KEEP}
+    first_number = highest_number(target) + 1 if prefix else 1
+    order = sorted(kept, key=lambda k: (items[k].capture_time is None, items[k].capture_time or datetime.min,
+                                        items[k].display_name.lower(), k))
+    number_of = {k: first_number + i for i, k in enumerate(order)} if prefix else {}
 
     # Group the kept photos: own folder for groups of two or more members, Singles otherwise.
     buckets: list[tuple[str, str | None, list[str], list[str]]] = []  # (name, group id, ids, keys)
@@ -351,13 +402,17 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
                 taken_by_sub[sub] = _existing_names(path / sub) if (path / sub).is_dir() else set()
             taken = taken_by_sub[sub]
             files = _ordered_files(it.files)
+            number = number_of.get(key)
+            day = _capture_day(it) if number is not None else None
+            base = [prefixed(f.name, day, number) if day is not None and number is not None else f.name
+                    for f in files]
             n = 1
-            while any(_with_suffix(f.name, n).lower() in taken for f in files):
+            while any(_with_suffix(b, n).lower() in taken for b in base):
                 n += 1
-            target_names = tuple(_with_suffix(f.name, n) for f in files)
+            target_names = tuple(_with_suffix(b, n) for b in base)
             taken.update(t.lower() for t in target_names)
             entries.append(ExportEntry(key, it.display_name, files, target_names, group_name, it.mark, it.rating,
-                                       sub or None))
+                                       sub or None, number))
         folders.append(ExportFolder(final, tuple(ids), tuple(entries), exists, final != name))
 
     for name, _gid, ids, keys in buckets:
@@ -373,7 +428,8 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
         make_folder(SINGLES, SINGLES, single_ids, singles, SINGLES)
 
     unmarked = sum(1 for it in items.values() if it.mark is Mark.NONE)
-    return ExportPlan(uuid.uuid4().hex, session.folder_path, target, tuple(folders), unmarked, datetime.now(UTC))
+    return ExportPlan(uuid.uuid4().hex, session.folder_path, target, tuple(folders), unmarked, datetime.now(UTC),
+                      prefix, first_number)
 
 
 # --------------------------------------------------------------------------------------------
