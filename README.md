@@ -6,7 +6,8 @@ look alike.
 
 - You keep, reject and rate photos entirely from the keyboard.
 - You compare the candidates of a series side by side.
-- You export the keepers into one folder per series.
+- You finish a shoot in one step: the keepers go into one folder per series, the rejects to the
+  Trash.
 
 Along the way LAICA can recognise people, main subjects and objects, and it suggests obvious
 failures to remove. Suggestions only: the decision is always yours. Files you reject leave the
@@ -19,15 +20,17 @@ folder only after you have reviewed and confirmed a list of them.
   socket.
 - **You decide.** LAICA never marks, rates or removes anything on its own.
 - **No silent deletion.** Reject is only a mark.
-  - Files are removed only in **Finalize**, after an overview of every file involved (JPG, RAW and
+  - Files are removed only in **Finish**, after an overview of every file involved (JPG, RAW and
     `.xmp` sidecars) and an explicit confirmation.
   - They go to the system Trash / Recycle Bin. Permanent deletion needs a second confirmation.
-  - With nothing rejected, Finalize offers **Finish culling**, which touches no file.
-- **Export never overwrites.** **Export** moves only the kept photos, after an overview and an
-  explicit confirmation.
+  - Unmarked photos are never touched.
+- **Export never overwrites.** **Finish** moves only the kept photos, after the same overview and
+  confirmation.
   - An existing file is never replaced (a clash gets ` (2)`).
   - A move to another drive is copied and checked (SHA-256) before the original is removed.
   - A photo is never left split between source and target.
+  - Exported files get a date and running number in front of their name
+    (`2026-06-01_0001_DSCF1234.RAF`); files in the shoot folder are never renamed.
 - **Only two modules move or remove files**: `src/laica/core/finalize.py` and
   `src/laica/core/export.py`, with its file operations in `src/laica/platform/fs_move.py`. A lint
   rule and a test enforce it.
@@ -49,7 +52,9 @@ folder only after you have reviewed and confirmed a list of them.
 **Culling**
 - Keep, reject, rate and filter from the keyboard; undo everything.
 - The **large view** with zoom to 100 % and 200 %.
-- A **comparison** of a group's candidates, four at a time.
+- A **comparison** of a group's candidates, four at a time; each photo zooms on its own, or all
+  together with Link zoom.
+- **Auto-advance** moves on to the next photo you have not kept or rejected yet.
 
 **Groups and stacks**
 - Series are grouped automatically by time, look and subject. Your corrections are never
@@ -68,10 +73,10 @@ folder only after you have reviewed and confirmed a list of them.
 - Obvious failures with their reason. "Show why" outlines what was judged.
 - A **sharpness mask** shows the sharp areas of any photo.
 
-**Export and Finalize**
-- **Export** moves the kept photos into one folder per group.
-- **Finalize** moves the rejected files to the Trash, or finishes the culling when nothing is
-  rejected.
+**Finish**
+- One overview for the end of culling: kept photos are moved into one folder per group, rejected
+  files go to the Trash, unmarked photos stay. One confirmation runs both parts.
+- Works for the whole folder or for one group whose photos are all decided.
 
 ## Licences
 
@@ -162,8 +167,10 @@ The most important keys:
 | Not a reject, reject all suggested | D / Ctrl/⌘+Shift+B |
 | Show why, sharpness mask (large view) | Shift+D / Shift+S |
 | Filter: suggested to remove | Alt+B |
-| Export kept photos by group | Ctrl/⌘+E |
-| Finalize: remove rejected files, or finish culling | Ctrl/⌘+Enter |
+| Finish: export kept, trash rejected (Trash part first / export part first) | Ctrl/⌘+Enter / Ctrl/⌘+E |
+| Finish this group (all its photos decided) | Ctrl/⌘+Shift+Enter |
+| In Finish: export part, Trash part, date + number names on / off | Alt+E / Alt+T / Alt+N |
+| Link zoom in the comparison | L |
 
 Every shortcut can be changed in **Help ▸ Keyboard Shortcuts**: select an action, choose
 **Change…** and press the new keys. **Reset** and **Reset all** go back. **Settings ▸ Reset
@@ -196,17 +203,20 @@ A small panel in the bottom-left corner shows the keys for the current mode (H h
 3. otherwise kept photos;
 4. otherwise all.
 
-Rejecting one (X) closes the gap. Zoom is shared by all four photos. Enter keeps the photos that
-are left.
+Rejecting one (X) closes the gap. Each photo zooms on its own (the wheel with Ctrl/⌘, a pinch or a
+double-click over it; Z, + and − for the focused one); L links the zoom so that all four move
+together. Enter keeps the photos that are left.
 
-**Export** (Ctrl/⌘+E) creates its folders in the folder you choose (default: `<folder> — export`
-next to the shoot):
+**Finish** (Ctrl/⌘+Enter or Ctrl/⌘+E; one group: Ctrl/⌘+Shift+Enter) exports into the folder you
+choose (default: `<folder> — export` next to the shoot):
 - one sub-folder per group of two or more photos, named after the group;
 - one `Singles` folder for photos that are alone in their group.
 
-Only kept photos move, with their RAW, JPG and sidecars; rejected and unmarked photos stay. Folder
-names are made safe for Windows, macOS and Linux, and an existing folder of the same name is added
-to. Undo cannot move exported files back.
+Only kept photos move, with their RAW, JPG and sidecars. Their names get the capture date and a
+running number in front, in shooting order; a later finish into the same folder continues after
+the highest number there (Alt+N keeps the original names). In the same step the rejected photos go
+to the Trash; unmarked photos stay. Folder names are made safe for Windows, macOS and Linux, and an
+existing folder of the same name is added to. Undo cannot move files back.
 
 ### Background analysis
 
@@ -291,5 +301,5 @@ The app uses one term per concept:
 | **Subject** | What a photo is about, outlined |
 | **Objects** | Everyday things LAICA can name |
 | **Background work** | The analysis running while you cull |
-| **Finalize** | Remove the rejected files after an overview |
-| **Finish culling** | Finalize with nothing to remove |
+| **Finish** | Export the kept photos and move the rejected ones to the Trash, after one overview |
+| **Undecided** | Neither kept nor rejected (stars do not count) |

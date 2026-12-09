@@ -11,8 +11,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 `specs/003-photo-groups/`) and 004 (image types and stacks: HDR, composites, brackets, panoramas;
 `specs/004-image-type-recognition/`), 005 (face recognition and person search;
 `specs/005-face-recognition/`), 006 (suggested rejects and the sharpness mask;
-`specs/006-reject-suggestions/`), 007 (subjects and objects; `specs/007-object-recognition/`) and
-008 (cleanup and polish; `specs/008-cleanup-polish/`) are implemented.
+`specs/006-reject-suggestions/`), 007 (subjects and objects; `specs/007-object-recognition/`),
+008 (cleanup and polish; `specs/008-cleanup-polish/`) and 009 (finish and export;
+`specs/009-finish-and-export/`) are implemented.
 
 ## Environment and commands
 
@@ -43,7 +44,7 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   - `groups.py`: groups, correcting, group gallery, right-click menu, comparison, export, sorting;
   - `stacks.py`;
   - `viewer.py`: large view, zoom, full RAW, sharpness mask;
-  - `decisions.py`: decisions, filters, finalize;
+  - `decisions.py`: decisions, filters, auto-advance, Finish;
   - `sidebar.py`;
   - `people.py`;
   - `analysis.py`: suggestions, subjects, background work.
@@ -55,7 +56,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 - Background jobs return `(generation, result)` via `prefetch.tagged(gen, fn, *args)`. Do not use
   default-argument lambdas: mypy cannot type them.
 - `core/zoom.py`: the large view's zoom is a float (`ViewerState.scale`, `None` = fit, max 200 %);
-  keys step through `ZOOM_STOPS`. `core/navigation.py` (next unmarked), `core/recent.py`.
+  keys step through `ZOOM_STOPS`. `core/navigation.py` (next unmarked; `next_undecided` for
+  auto-advance: after Keep / Reject the next photo that is neither kept nor rejected, stars do not
+  count), `core/recent.py`.
 - `platform/reveal.py`: show a file in Finder / Explorer / the freedesktop file manager.
 - `ui/status_items.py`: folder-wide information in the status bar's right side. Each item has a
   detail box (click or key):
@@ -74,7 +77,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 - Feature 003: `core/similarity.py` (CPU descriptors: pHash, Lab grid, HSV histogram),
   `core/grouping.py` (`suggest`, `Grouping`, merge/split/move/rename/regroup), `core/export.py`
   (plan → `ExportConfirmation` → execute) with `platform/fs_move.py` (no-clobber, verified moves),
-  `ui/compare_view.py` (2×2 comparison, context C), `ui/export_dialog.py` (context E),
+  `ui/compare_view.py` (2×2 comparison, context C; feature 009: a zoom per photo in
+  `ComparisonSession.views`, `linked` = Link zoom, key L, preference `compare.link_zoom`),
   `ui/key_hints.py` (bottom-left key panel). Custom shortcuts: `ActionRegistry.rebind` /
   `overrides` / `apply_overrides`, stored in the preference `keys.custom`; the contract tests check
   the defaults. The group gallery (G) is a mode of `GalleryList`
@@ -141,6 +145,15 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   draws subject outline and object frames. UI tests run with `subjects.enabled = false` unless a
   test stores results (`tests/ui/test_subjects.py`); `tests/tools/subject_report.py` calibrates
   (testdata only).
+- Feature 009: **Finish** replaces Finalize and Export. `core/finish.py` (`FinishScope` whole folder
+  or one group incl. closed-stack frames, `plan_finish`, `FinishConfirmation`, `execute`: export
+  first, then the Trash; it only calls `export.execute` / `finalize.execute`). `plan_export(...,
+  only=, prefix=)` names files `<date>_<number>_<name>` (one running number per export folder,
+  continuing after `highest_number(target)`); `plan_removal(..., only=)`. `ui/finish_dialog.py`
+  (context F) hosts `ui/export_panel.py` and `ui/removal_panel.py`; the window's `open_finish` /
+  `finish_dialog` / `_on_finished` (decisions.py) and `finish_group` (groups.py, Mod+Shift+Enter,
+  only when every photo of the group is decided). Context E is retired. Preferences
+  `finish.prefix`, `finish.export_on`, `finish.trash_on`.
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.
@@ -152,7 +165,7 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   `tests/unit/test_removal_isolation.py`). Never write into the user's photo folders; the export
   writes only into the target the user confirmed.
 - Every user action needs a shortcut registered in `ui/shortcuts.py`'s registry (one meaning per
-  context; contexts G, L, C comparison, F finalize, E export, R restore). `tests/ui/test_shortcut_contract.py`
+  context; contexts G, L, C comparison, F Finish, R restore). `tests/ui/test_shortcut_contract.py`
   mirrors the features' `contracts/keyboard-shortcuts.md`. The Quick Start text refers to keys as `{key:<action id>}`.
 - The registry filters key presses on the native windows of the main window and its modal
   dialogs (`ActionRegistry.attach`), never app-wide (an app-wide Python event filter crashed
@@ -161,8 +174,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 - Garbage collection runs on the GUI thread only (`ui/gc_guard.py`, installed in `create_app`);
   collecting on worker threads crashed PySide now and then.
 - User feedback goes through `MainWindow.notify()` (status bar, or a toast while it is hidden).
-- Finalize with nothing rejected offers **Finish culling** (`FinalizeDialog.finished_without_removal`).
-  It touches no file and never calls `apply_finalize_result`; the window then offers the export.
+- Finish (feature 009) needs the confirmation tick box; a part with nothing in it is skipped. With
+  both parts empty it says "Nothing to do". Exported names never change files in the shoot folder.
 - The active context counts only modal dialogs owned by this window (`MainWindow._owns`).
 - Similarity descriptors are computed only after `metadata_settled`, in `decode_pool`
   (`descriptor_batch_task`, `Priority.ANALYSIS`), and cached in the catalog by file signature.

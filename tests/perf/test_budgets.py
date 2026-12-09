@@ -541,6 +541,57 @@ def test_007_p13_subjects(tmp_path: Path) -> None:
     assert derive <= 0.05
 
 
+# -- feature 009 (specs/009-finish-and-export/plan.md, Performance Goals) --------------------
+
+
+def test_009_p14_finish_overview_and_comparison_zoom(qtbot, perf_window: MainWindow, big_folder: Path,  # noqa: ANN001
+                                                     tmp_path: Path) -> None:
+    """009: the Finish overview for 1,000 photos opens ≤ 1 s; one comparison photo zooms ≤ 100 ms (p95)."""
+    from laica.core.history import mark_change
+    from tests.helpers.trash import RecordingTrash
+
+    w = perf_window
+    _open_grouped(w, big_folder)
+    _wait_until(lambda: w.grouping_settled, timeout=300)
+    assert w.session is not None and w.history is not None
+    keys = [it.base_key for it in w.session.items]
+    w.history.apply(mark_change(w.session, keys[0::2], Mark.KEEP))
+    w.history.apply(mark_change(w.session, keys[1::4], Mark.REJECT))
+    w.trash_factory = RecordingTrash
+    w.store.set_setting("export.last_target_parent", str(tmp_path))
+    t0 = time.perf_counter()
+    d = w.finish_dialog()
+    assert d is not None
+    d.show()
+    QApplication.processEvents()
+    opened = (time.perf_counter() - t0) * 1000
+    assert d.plan is not None and d.plan.export_count == len(keys[0::2])
+    d.reject()
+    RESULTS["009 finish overview, 1,000"] = f"{opened:.0f} ms"
+
+    w.gallery.list.select_row(0)
+    w.gallery.list.setFocus()
+    send_key(qtbot, w, Qt.Key.Key_0, Qt.KeyboardModifier.ShiftModifier)
+    send_key(qtbot, w, Qt.Key.Key_C)
+    if w.compare.session is None:
+        pytest.skip("comparison did not open")
+    # The first zoom step requests the full-size previews (as with the shared zoom before 009):
+    # one warm-up step, then the budget is measured with them loaded, as in 003-P9.
+    send_key(qtbot, w, Qt.Key.Key_Plus)
+    send_key(qtbot, w, Qt.Key.Key_Minus)
+    w.jobs.wait_idle(30)
+    QApplication.processEvents()
+    samples = []
+    for i in range(20):
+        t1 = time.perf_counter()
+        send_key(qtbot, w, Qt.Key.Key_Plus if i % 4 < 2 else Qt.Key.Key_Minus)
+        w.compare.repaint()
+        samples.append((time.perf_counter() - t1) * 1000)
+    RESULTS["009 comparison zoom, one photo p95"] = f"{_p95(samples):.0f} ms"
+    assert opened <= 1000
+    assert _p95(samples) <= 100
+
+
 def test_zz_report() -> None:
     """Print the measured values (run last)."""
     for name, value in RESULTS.items():

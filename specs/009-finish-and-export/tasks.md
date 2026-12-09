@@ -293,13 +293,13 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
 
 ## Phase 8: Polish & cross-cutting
 
-- [ ] T031 [P] Quick Start and About in src/laica/ui/help_content.py:
+- [X] T031 [P] Quick Start and About in src/laica/ui/help_content.py:
   - Finish (`{key:cull.finalize}`, `{key:file.export}`), Finish this group
     (`{key:cull.finish_group}`), the name prefix, auto-advance to undecided photos, Link zoom
     (`{key:compare.link_zoom}`);
   - remove the "Finish culling → export" text;
   - tests/ui/test_help.py must pass.
-- [ ] T032 [P] Update README.md (features list, key table, glossary "Finish") and CLAUDE.md:
+- [X] T032 [P] Update README.md (features list, key table, glossary "Finish") and CLAUDE.md:
   - features 009;
   - `core/finish.py`, the panels, the retired context E;
   - the auto-advance rule, the comparison zoom;

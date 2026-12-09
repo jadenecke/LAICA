@@ -91,7 +91,8 @@ photo you have not decided on yet.</p>
 <h3>3. Decide</h3>
 <p>{key:cull.keep} keeps, {key:cull.reject} rejects, {key:cull.clear} clears the mark.
 {key:rate.1} … {key:rate.5} set a star rating, {key:rate.0} clears it. Rejecting changes no
-file. {key:edit.undo} undoes any decision.</p>
+file. {key:edit.undo} undoes any decision. With auto-advance on ({key:cull.auto_advance}), Keep and
+Reject move on to the next photo you have not kept or rejected yet — stars do not count.</p>
 
 <h3>4. Look closer</h3>
 <p>{key:loupe.toggle} opens the large view. Turn the mouse wheel or pinch on the trackpad to
@@ -118,8 +119,8 @@ gets its own row (or rows), with the same thumbnail zoom. Keep the best frames w
 {key:cull.keep}; {key:group.reject_rest} rejects the group's photos you have not marked and moves
 on to the next group, {key:group.reject_all} rejects the whole group. For a closer look,
 {key:compare.open} compares the group four at a time: {key:compare.remove} rejects the weaker one
-and the grid closes the gap, zooming one photo zooms them all, {key:compare.finish} keeps the
-photos that are left. The panel in the bottom-left corner shows the keys for where you are;
+and the grid closes the gap, {key:compare.finish} keeps the photos that are left. Each photo
+zooms on its own; {key:compare.link_zoom} links the zoom so that all photos move together. The panel in the bottom-left corner shows the keys for where you are;
 {key:view.key_hints} hides it.</p>
 
 <h3>7. HDRs, brackets and panoramas</h3>
@@ -182,13 +183,16 @@ as well as persons (“dog”). The settings or the View menu switch it off — 
 works as before.</p>
 
 <h3>10. Finish</h3>
-<p>{key:file.export} moves the kept photos into one folder per group (singles together in
-“Singles”, each stack in its own folder inside its group) after an overview; rejected and
-unmarked photos stay. {key:filter.mark_unmarked} and
-{key:filter.unrated} show what is still undecided. {key:cull.finalize} opens the overview of the
-rejected files that will go to the trash. You can take photos or single files out of it before
-confirming. With nothing rejected it offers <b>Finish culling</b> instead — no file is touched —
-and then asks whether to export the kept photos.</p>
+<p>{key:filter.mark_unmarked} and {key:filter.unrated} show what is still undecided.
+{key:cull.finalize} (or {key:file.export}) opens <b>Finish</b>, one overview for the end of
+culling: the kept photos are moved into one folder per group (singles together in “Singles”, each
+stack in its own folder inside its group), the rejected photos go to the Trash, and unmarked
+photos stay where they are. Exported files are named with the date and a running number in front
+(“2026-06-01_0001_DSCF1234.RAF”), so they sort in shooting order; {key:finish.prefix_toggle} keeps
+the original names. You can take photos or single files out of the Trash part,
+{key:finish.export_toggle} / {key:finish.trash_toggle} switch a part off, and one confirmation runs
+both. {key:cull.finish_group} finishes just the current group once all its photos are kept or
+rejected — handy when you cull group by group.</p>
 
 <p>All shortcuts: {key:help.reference} (searchable) or {key:help.shortcuts} (quick sheet).</p>
 """
