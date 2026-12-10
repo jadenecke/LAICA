@@ -52,8 +52,8 @@ folder only after you have reviewed and confirmed a list of them.
 **Culling**
 - Keep, reject, rate and filter from the keyboard; undo everything.
 - The **large view** with zoom to 100 % and 200 %.
-- A **comparison** of a group's candidates, four at a time; each photo zooms on its own, or all
-  together with Link zoom.
+- A **comparison** of a group's candidates, four at a time; zooming moves all of them together,
+  or each on its own with Link zoom off.
 - **Auto-advance** moves on to the next photo you have not kept or rejected yet.
 
 **Groups and stacks**
@@ -203,9 +203,9 @@ A small panel in the bottom-left corner shows the keys for the current mode (H h
 3. otherwise kept photos;
 4. otherwise all.
 
-Rejecting one (X) closes the gap. Each photo zooms on its own (the wheel with Ctrl/⌘, a pinch or a
-double-click over it; Z, + and − for the focused one); L links the zoom so that all four move
-together. Enter keeps the photos that are left.
+Rejecting one (X) closes the gap. Zooming (the wheel with Ctrl/⌘, a pinch, a double-click, Z, +
+and −) moves all four together; L unlinks them so that each photo zooms on its own (the one under
+the pointer, or the focused one for the keys). Enter keeps the photos that are left.
 
 **Finish** (Ctrl/⌘+Enter or Ctrl/⌘+E; one group: Ctrl/⌘+Shift+Enter) exports into the folder you
 choose (default: `<folder> — export` next to the shoot):

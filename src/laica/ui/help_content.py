@@ -119,8 +119,8 @@ gets its own row (or rows), with the same thumbnail zoom. Keep the best frames w
 {key:cull.keep}; {key:group.reject_rest} rejects the group's photos you have not marked and moves
 on to the next group, {key:group.reject_all} rejects the whole group. For a closer look,
 {key:compare.open} compares the group four at a time: {key:compare.remove} rejects the weaker one
-and the grid closes the gap, {key:compare.finish} keeps the photos that are left. Each photo
-zooms on its own; {key:compare.link_zoom} links the zoom so that all photos move together. The panel in the bottom-left corner shows the keys for where you are;
+and the grid closes the gap, {key:compare.finish} keeps the photos that are left. Zooming moves
+all photos together; {key:compare.link_zoom} unlinks them so that each photo zooms on its own. The panel in the bottom-left corner shows the keys for where you are;
 {key:view.key_hints} hides it.</p>
 
 <h3>7. HDRs, brackets and panoramas</h3>

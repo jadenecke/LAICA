@@ -227,6 +227,7 @@ def cmp(qtbot, window: MainWindow, tmp_path: Path) -> CompareView:  # noqa: ANN0
     """As ``rated``, with photos large enough to zoom into (fit < 100 % in a tile)."""
     rated = _rate(qtbot, window, compare_folder(tmp_path, size=(1800, 1200)))
     rated.resize(1200 + rated.sidebar.width(), 800)
+    rated.store.set_setting("compare.link_zoom", "false")  # per photo; tests that need it link it
     view = open_compare(qtbot, rated)
     qtbot.waitUntil(lambda: all(view.image_for(k) is not None for k in view.shown_keys()), timeout=10000)
     return view

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 
@@ -81,3 +83,17 @@ def test_a_photo_that_slides_in_starts_at_fit(cmp: CompareView) -> None:  # noqa
     assert all(s is None for s in _scales(cmp))
     cmp.slide(-1)
     assert _scales(cmp)[0] is not None  # its own zoom is kept while it stays a candidate
+
+
+def test_zoom_is_linked_by_default(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    """After the walkthrough: by default zooming moves all four photos together."""
+    from tests.ui.test_compare import _rate, compare_folder, open_compare
+
+    rated = _rate(qtbot, window, compare_folder(tmp_path, size=(1800, 1200)))
+    rated.resize(1200 + rated.sidebar.width(), 800)
+    view = open_compare(qtbot, rated)
+    assert view.session is not None and view.session.linked
+    qtbot.waitUntil(lambda: all(view.image_for(k) is not None for k in view.shown_keys()), timeout=10000)
+    _wheel(view, _tile_center(view, 0), 240, MOD)
+    scales = _scales(view)
+    assert scales[0] is not None and len({round(s or 0, 4) for s in scales}) == 1

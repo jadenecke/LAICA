@@ -161,9 +161,9 @@ LABELS_009 = {
     "cull.finalize": "Finish: export kept, trash rejected…",
     "file.export": "Finish: export kept photos…",
     "finalize.confirm": "Finish (when confirmed)",
-    "compare.zoom_toggle": "Zoom: fit ↔ 100% (focused photo)",
-    "compare.zoom_in": "Zoom in (focused photo)",
-    "compare.zoom_out": "Zoom out (focused photo)",
+    "compare.zoom_toggle": "Zoom: fit ↔ 100%",
+    "compare.zoom_in": "Zoom in",
+    "compare.zoom_out": "Zoom out",
 }
 
 

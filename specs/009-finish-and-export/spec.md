@@ -315,7 +315,8 @@ and pan it; the other three keep their view.
 - The prefix is applied only to exported files; the existing folder and clash rules (group
   folders, `Singles`, stack sub-folders, ` (n)` on clashes) stay.
 - "Decided" means kept or rejected. A closed stack counts as decided when all its frames are.
-- "Link zoom" off is the default because the user asked for each photo to zoom on its own.
+- "Link zoom" on is the default: after the walkthrough the user asked to keep zooming all photos
+  together; per-photo zoom is one key (`L`) away and the choice is remembered.
 - A finish cannot be undone; this is stated in the overview (as for finalize today).
 - Constitution III: the per-group finish is a separate, explicit finalize step for that group,
   with the full overview and confirmation; it runs only on decided photos.

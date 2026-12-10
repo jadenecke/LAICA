@@ -690,11 +690,11 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                        [str(n)], [C], partial(self._compare_rate, n), group="Comparison")
             r.register(f"compare.threshold_{n}", f"Compare photos with ≥ {n}★" if n else "Compare all photos",
                        [f"Shift+{n}"], [C], partial(self.compare_threshold, n), group="Comparison")
-        r.register("compare.zoom_toggle", "Zoom: fit ↔ 100% (focused photo)", ["Z"], [C],
+        r.register("compare.zoom_toggle", "Zoom: fit ↔ 100%", ["Z"], [C],
                    lambda: self.compare.toggle_zoom(self._compare_pointer()), group="Comparison")
-        r.register("compare.zoom_in", "Zoom in (focused photo)", ["Plus"], [C], lambda: self.compare.step_zoom(+1),
+        r.register("compare.zoom_in", "Zoom in", ["Plus"], [C], lambda: self.compare.step_zoom(+1),
                    group="Comparison")
-        r.register("compare.zoom_out", "Zoom out (focused photo)", ["Minus"], [C], lambda: self.compare.step_zoom(-1),
+        r.register("compare.zoom_out", "Zoom out", ["Minus"], [C], lambda: self.compare.step_zoom(-1),
                    group="Comparison")
         r.register("compare.link_zoom", "Link zoom on / off (all photos together)", ["L"], [C],
                    self.toggle_link_zoom, group="Comparison")  # feature 009

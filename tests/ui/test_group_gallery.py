@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -153,3 +153,16 @@ def test_rename_in_the_group_gallery_and_from_the_large_view(qtbot, grouped: Mai
         qtbot.keyClick(lst.name_editor, ch)
     qtbot.keyClick(lst.name_editor, Qt.Key.Key_Return)
     assert grouped.grouping.group_of("b_0001").name == "Person"
+
+
+def test_double_click_on_a_header_renames_the_group(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001, F811
+    to_group_gallery(qtbot, grouped)
+    lst = grouped.gallery.list
+    lst.viewport().repaint()
+    gid = grouped.grouping.group_of("b_0000").id
+    header = next(h for h in lst.header_rects() if h.group_id == gid)
+    r = header.rect.translated(-lst.horizontalOffset(), -lst.verticalOffset())
+    QTest.mouseDClick(lst.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(r.left() + 30, r.center().y()))
+    assert lst.name_editor.isVisible() and lst.name_editor.group_id == gid
+    qtbot.keyClick(lst.name_editor, Qt.Key.Key_Escape)

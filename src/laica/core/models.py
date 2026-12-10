@@ -198,7 +198,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "finish.prefix": "true",  # exported files named <date>_<number>_<name>
     "finish.export_on": "true",
     "finish.trash_on": "true",
-    "compare.link_zoom": "false",
+    "compare.link_zoom": "true",
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each
     "view.key_hints": "true",  # US7: key hints in the bottom-left corner
     # Feature 004 (specs/004-image-type-recognition/data-model.md, Preferences)

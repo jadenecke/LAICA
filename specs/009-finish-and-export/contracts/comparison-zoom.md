@@ -3,7 +3,7 @@
 Replaces the "Comparison view" zoom rows of
 `specs/003-photo-groups/contracts/pointer-input.md`. Sliding, clicking and focus are unchanged.
 
-## Link zoom off (default)
+## Link zoom off
 
 | Input | Result |
 |-------|--------|
@@ -16,12 +16,12 @@ Replaces the "Comparison view" zoom rows of
 Each photo keeps its own zoom while it stays among the candidates. A photo that slides into a
 slot starts at fit.
 
-## Link zoom on (`L`, menu "Link zoom")
+## Link zoom on (default; `L`, menu "Link zoom")
 
 - Today's behaviour: one scale (relative to full size) and one relative centre for all photos,
   each clamped to its own photo.
 - Switching it on gives all photos the focused photo's zoom.
 - The choice is remembered (preference `compare.link_zoom`).
 
-The key labels in the shortcut reference read "(focused photo)" or "(all photos)" according to
-the switch.
+The key labels read "Zoom in", "Zoom out", "Zoom: fit ↔ 100%"; with Link zoom off they act on
+the focused photo.

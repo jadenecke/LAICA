@@ -561,7 +561,24 @@ class GalleryList(QListView):
         if event.button() != Qt.MouseButton.LeftButton:
             super().mouseDoubleClickEvent(event)
             return
-        idx = self.indexAt(event.position().toPoint())
+        pos = event.position().toPoint()
+        if self.group_rows:  # group gallery: a double-click on a header's name renames the group
+            header, action = self._header_at(pos)
+            if header is not None:
+                if action is None:
+                    self.select_row(header.first_row)
+                    self.rename_requested.emit(str(self.model().index(header.first_row, 0).data(KeyRole)))
+                event.accept()
+                return
+        elif self.group_name_at(pos) is not None:  # a band title outside the photo's cell
+            key = next(k for k, r in self.delegate.pill_rects.items() if r.contains(event.position()))
+            row = self._key_row(key)
+            if row is not None:
+                self.select_row(row)
+            self.rename_requested.emit(key)
+            event.accept()
+            return
+        idx = self.indexAt(pos)
         if not idx.isValid():
             super().mouseDoubleClickEvent(event)
             return
