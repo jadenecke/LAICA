@@ -135,10 +135,10 @@ one, switch content names off (spec US3, quickstart D7).
 ## Phase 7: Polish & Cross-Cutting Concerns
 
 - [X] T038 Settings ▸ AI and people: "Describe photos (search by text)" and "Name groups by their content" in src/laica/ui/settings_dialog.py, applied at once through `MainWindow.apply_setting`; tests in tests/ui/test_settings.py
-- [ ] T039 [P] Calibration tool tests/tools/description_report.py (testdata only): captions per photo, the top 10 for a list of search terms, the content names per group; run it on `testdata/mixed` and adjust `T_MATCH`, `T_RAW`, `T_SIMILAR` and the name rule with the user (SC-001, SC-003a, SC-004); record the values in specs/010-image-descriptions/checklists/validation.md
-- [ ] T040 Perf budget P15 in tests/perf/test_budgets.py: description per photo in one process (target ≈ 1 s, ≤ 1.8 s → 1,000 photos ≤ 30 min, SC-003), search and similar over 1,000 photos ≤ 1 s (SC-002), the selected photo first within 3 s; record results in specs/010-image-descriptions/checklists/validation.md; if the description is too slow apply research R2's fallback (512 px input or two jobs)
-- [ ] T041 [P] Docs: Quick Start section in src/laica/ui/help_content.py (search by text, description line, similar photos, content names), README.md (feature list, keys, models and sizes), CLAUDE.md (feature 010 architecture: modules, schema v6, lane order, test switches)
-- [ ] T042 Full checks: `ruff check .`, `mypy`, `pytest` three times in a row, `pytest -m models`, `pytest -m perf`; record in specs/010-image-descriptions/checklists/validation.md
+- [X] T039 [P] Calibration tool tests/tools/description_report.py (testdata only): captions per photo, the top 10 for a list of search terms, the content names per group; run it on `testdata/mixed` and adjust `T_MATCH`, `T_RAW`, `T_SIMILAR` and the name rule with the user (SC-001, SC-003a, SC-004); record the values in specs/010-image-descriptions/checklists/validation.md
+- [X] T040 Perf budget P15 in tests/perf/test_budgets.py: description per photo in one process (target ≈ 1 s, ≤ 1.8 s → 1,000 photos ≤ 30 min, SC-003), search and similar over 1,000 photos ≤ 1 s (SC-002), the selected photo first within 3 s; record results in specs/010-image-descriptions/checklists/validation.md; if the description is too slow apply research R2's fallback (512 px input or two jobs)
+- [X] T041 [P] Docs: Quick Start section in src/laica/ui/help_content.py (search by text, description line, similar photos, content names), README.md (feature list, keys, models and sizes), CLAUDE.md (feature 010 architecture: modules, schema v6, lane order, test switches)
+- [X] T042 Full checks: `ruff check .`, `mypy`, `pytest` three times in a row, `pytest -m models`, `pytest -m perf`; record in specs/010-image-descriptions/checklists/validation.md
 - [ ] T043 Walk through quickstart.md D1–D8 with the user (on a copy of testdata only); record the outcome and tick the tasks
 
 ---

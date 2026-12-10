@@ -25,8 +25,8 @@ Starting values; *calibrate* on `testdata/` only (research R6, R7).
 
 ## Similar photos (Alt+S)
 
-- Query = the selected photo's vector; matches `v · p ≥ T_SIMILAR` (0.80), the photo itself first,
-  then by similarity. Same view, chip `Similar to {name} · {n} photos`.
+- Query = the selected photo's vector; matches `v · p ≥ T_SIMILAR` (0.90, calibrated T039), the
+  photo itself first, then by similarity, at most 100. Same view, chip `Similar to {name} · {n} photos`.
 - A photo without a description: "This photo is not described yet".
 
 ## Description line (sidebar)

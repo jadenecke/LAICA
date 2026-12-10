@@ -67,8 +67,8 @@ def test_empty_index() -> None:
 
 def test_similar_photos() -> None:
     base = axis(50)
-    idx = _index({"me": (base, ""), "twin": (toward(base, 0.95, 60), ""), "close": (toward(base, 0.85, 61), ""),
-                  "other": (toward(base, 0.5, 62), "")})
+    idx = _index({"me": (base, ""), "twin": (toward(base, 0.97, 60), ""), "close": (toward(base, 0.92, 61), ""),
+                  "other": (toward(base, 0.85, 62), "")})
     s = similar_matches(idx, "me")
     assert s is not None and s.kind is SearchKind.SIMILAR and s.keys == ["me", "twin", "close"]
     assert similar_matches(idx, "missing") is None

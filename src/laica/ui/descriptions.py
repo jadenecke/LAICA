@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from laica.ui.main_window import MainWindow
 
 RESULT_DELAY_MS = 500
-BATCH = 2  # about two seconds of work per job: the lane stays responsive
+BATCH = 1  # ≈ 1.5 s per job: the selected photo waits at most one job (≤ 3 s, SC-003)
 
 
 def _models_available() -> bool:

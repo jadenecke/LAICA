@@ -59,6 +59,8 @@ def perf_window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
         store.set_setting("rejects.level", "off")
     if not os.environ.get("LAICA_PERF_SUBJECTS"):  # feature 007: its own cost is budget P13
         store.set_setting("subjects.enabled", "false")
+    if not os.environ.get("LAICA_PERF_DESCRIPTIONS"):  # feature 010: its own cost is budget P15
+        store.set_setting("descriptions.enabled", "false")
     registry = ActionRegistry()
     w = MainWindow(store, registry)
     w._consent_override = False  # feature 005: no face analysis unless a test asks for it

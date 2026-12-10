@@ -17,8 +17,9 @@ from laica.core.descriptions import DescriptionIndex, Vec, normalise
 T_MATCH = 0.03  # score: query similarity minus the neutral prompt's
 T_RAW = 0.20  # raw query similarity
 B_CAPTION = 0.02  # every query word (3+ letters) is in the caption
-T_SIMILAR = 0.80  # similar photos: image-to-image cosine
+T_SIMILAR = 0.90  # similar photos: image-to-image cosine (testdata/mixed: nearest photo p50 0.99)
 MAX_RESULTS = 500
+MAX_SIMILAR = 100
 NEUTRAL_PROMPT = "a photo"
 SHORT_QUERY_WORDS = 3
 
@@ -83,7 +84,7 @@ def similar_matches(index: DescriptionIndex, key: str, order: Mapping[str, int] 
     pos = order or {}
     found = [(index.keys[i], float(sims[i])) for i in np.flatnonzero(sims >= T_SIMILAR) if index.keys[i] != key]
     found.sort(key=lambda m: (-m[1], pos.get(m[0], 1 << 30), m[0]))
-    return Search(SearchKind.SIMILAR, key, ((key, 1.0), *found[:MAX_RESULTS - 1]), pending)
+    return Search(SearchKind.SIMILAR, key, ((key, 1.0), *found[:MAX_SIMILAR - 1]), pending)
 
 
 @dataclass
