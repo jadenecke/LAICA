@@ -312,7 +312,7 @@ US4 and US5 do not depend on US1–US3 and can be done in any order.
   Record the results in specs/009-finish-and-export/checklists/validation.md.
 - [X] T034 Full checks: `ruff check .`, `mypy` (0 findings), `pytest` three times in a row
   clean. Record the results in specs/009-finish-and-export/checklists/validation.md.
-- [ ] T035 Walk through quickstart.md W1–W6 with the user (on a copy of testdata only). Record
+- [X] T035 Walk through quickstart.md W1–W6 with the user (on a copy of testdata only). Record
   the outcome and tick the tasks.
 
 ---

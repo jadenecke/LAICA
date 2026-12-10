@@ -33,4 +33,11 @@ runs on this machine).
 
 ## Walkthrough W1–W6 (T035)
 
-Open: waiting for the user (on a copy of `testdata/mixed` only).
+Done by the user (2026-12-10). Changes from the feedback:
+
+- A double-click on a group's name renames it, in the group gallery too.
+- The comparison zoom is linked by default (all photos together); `L` switches to per photo.
+- "Suggest weaker duplicates in this group" compares the whole group with its sharpest photo.
+- Settings in pages with every switch and default, applied at once.
+
+After these: ruff and mypy clean, `pytest` 1191 passed, 2 skipped.
