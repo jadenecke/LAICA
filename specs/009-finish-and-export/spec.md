@@ -315,6 +315,9 @@ and pan it; the other three keep their view.
 - The prefix is applied only to exported files; the existing folder and clash rules (group
   folders, `Singles`, stack sub-folders, ` (n)` on clashes) stay.
 - "Decided" means kept or rejected. A closed stack counts as decided when all its frames are.
+- "Suggest weaker duplicates in this group" (feature 006) now compares the **whole group** with its
+  sharpest photo, not only frames of a burst seconds apart (user request after the walkthrough).
+  The setting for every group keeps the burst rule.
 - "Link zoom" on is the default: after the walkthrough the user asked to keep zooming all photos
   together; per-photo zoom is one key (`L`) away and the choice is remembered.
 - A finish cannot be undone; this is stated in the overview (as for finalize today).

@@ -167,8 +167,9 @@ until you say so: {key:rejects.reject_all} rejects all of them (they stay in tha
 puts a photo back into its group — a single stays a single — and it is not suggested again.
 {key:rejects.jump} goes to the section, {key:rejects.next} to the next suggestion,
 {key:rejects.details} in the large view shows why. {key:view.sharpness_mask} colours the sharp
-areas of any photo in the large view and the comparison. For bursts, {key:rejects.group_duplicates}
-marks the weaker near-duplicates of a group in place; {key:rejects.group_reject_marked} rejects them.
+areas of any photo in the large view and the comparison. {key:rejects.group_duplicates}
+marks the clearly softer photos of a group in place (dashed orange frame, “Weaker than …”, compared
+with the group's sharpest photo); {key:rejects.group_reject_marked} rejects them.
 How eager LAICA is, and which reasons it uses, is in the settings.</p>
 
 <h3>9a. Subjects and objects</h3>

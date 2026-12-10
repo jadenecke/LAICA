@@ -149,7 +149,7 @@ class SettingsDialog(QDialog):
             grid.addWidget(box, i // 2, i % 2)
             self.reasons[reason.value] = box
         lay.addLayout(grid)
-        self.duplicates = QCheckBox("Weaker near-duplicates in every group (otherwise per group: ⌘⇧D / Ctrl+Shift+D)")
+        self.duplicates = QCheckBox("Weaker near-duplicates of bursts in every group (a whole group: ⌘⇧D / Ctrl+Shift+D)")
         self.duplicates.toggled.connect(lambda v: self._set("rejects.duplicates", "true" if v else "false"))
         lay.addWidget(self.duplicates)
         self.mask_contrast = QCheckBox("Sharpness mask in magenta (easier to see on bright, green photos)")

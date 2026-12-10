@@ -283,3 +283,22 @@ def test_duplicate_switch_follows_group_edits(qtbot, window: MainWindow, tmp_pat
     merged = Group("g9", old[0].folder, "M", GroupOrigin.USER, old[0].members + old[1].members, None)
     window.rejects.groups_changed(old, [merged])
     assert "g9" in window.rejects.dup_groups
+
+
+def test_group_switch_covers_the_whole_group(qtbot, window: MainWindow, tmp_path: Path,  # noqa: ANN001
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """Feature 009: switched on for a group, every clearly softer photo of it is marked, not
+    only frames of a burst seconds apart."""
+    folder = photos(tmp_path, 3)  # a minute apart
+    keys = seed(window, folder, {1: "soft"}, groups=[[0, 1, 2]])
+    monkeypatch.setattr("laica.ui.rejects.similarity", lambda _a, _b: 0.2)  # not alike either
+    opened(qtbot, window, folder)
+    for k in keys:
+        window.descriptors.setdefault(k, object())  # type: ignore[arg-type]
+    window.rejects.duplicates_everywhere = True  # the setting for all groups keeps the burst rule
+    window.rejects.recompute()
+    assert window.rejects.dup_of == {}
+    window.rejects.duplicates_everywhere = False
+    select(qtbot, window, keys[0])
+    press(qtbot, window, Qt.Key.Key_D, MOD | SHIFT)
+    assert set(window.rejects.dup_of) == {keys[1]}

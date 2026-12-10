@@ -363,7 +363,10 @@ class RejectsController:
                 faces = [f for f in self.faces_of(k) if f.box[2] >= 0.04]
                 sharp = max((m.area_max(f.box) for f in faces), default=m.peak)
                 members.append(DupMember(k, it.capture_time, sharp, it.mark is Mark.KEEP))
-            for weak, ref in duplicate_marks(members, sim, self.level).items():
+            # Switched on for this group: the whole group counts; the setting for all groups
+            # stays with bursts (frames seconds apart that look alike).
+            whole = g.id in self.dup_groups
+            for weak, ref in duplicate_marks(members, sim, self.level, whole_group=whole).items():
                 it = model.item(weak)
                 if it is not None and it.mark is Mark.NONE:
                     out[weak] = ref

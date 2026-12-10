@@ -279,6 +279,10 @@ def test_weaker_near_duplicates() -> None:
     assert marks == {"b": "a"}
     assert duplicate_marks(ms, lambda _a, _b: 0.5) == {}  # not alike enough
     assert duplicate_marks(ms, lambda _a, _b: 0.97, Level.OFF) == {}
+    # Switched on for one group: the whole group, regardless of time or likeness (feature 009).
+    whole = duplicate_marks(ms, lambda _a, _b: 0.1, whole_group=True)
+    assert whole == {"b": "a", "e": "a"}
+    assert duplicate_marks(ms, lambda _a, _b: 0.1, Level.OFF, whole_group=True) == {}
 
 
 @pytest.mark.parametrize("n", [1, 0])

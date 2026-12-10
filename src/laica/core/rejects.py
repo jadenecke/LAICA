@@ -331,16 +331,19 @@ class DupMember:
 
 
 def duplicate_marks(members: Sequence[DupMember], similar: Callable[[str, str], float | None],
-                    level: Level = Level.CAUTIOUS) -> dict[str, str]:
+                    level: Level = Level.CAUTIOUS, *, whole_group: bool = False) -> dict[str, str]:
     """``weaker frame → the sharper frame it lost to`` within one group.
 
     Duplicate sets: neighbours in time ≤ ``dup_gap`` apart whose descriptor similarity is
-    ≥ ``dup_sim`` (chained). In each set the sharpest frame is the reference and never marked;
-    frames ≤ ``dup_ratio`` × its sharpness are marked, except frames marked keep.
+    ≥ ``dup_sim`` (chained); with ``whole_group`` the whole group is one set (the user switched
+    it on for this group, feature 009). In each set the sharpest frame is the reference and never
+    marked; frames ≤ ``dup_ratio`` × its sharpness are marked, except frames marked keep.
     """
     if level is Level.OFF or len(members) < 2:
         return {}
     lim = LIMITS[level]
+    if whole_group:
+        return _weaker_in(list(members), lim.dup_ratio)
 
     def when(m: DupMember) -> datetime:
         t = m.time or datetime.min
@@ -358,12 +361,14 @@ def duplicate_marks(members: Sequence[DupMember], similar: Callable[[str, str], 
             sets.append([cur])
     out: dict[str, str] = {}
     for group in sets:
-        if len(group) < 2:
-            continue
-        ref = max(group, key=lambda m: (m.sharpness, m.kept, m.key))
-        for m in group:
-            if m is ref or m.kept:
-                continue
-            if m.sharpness <= lim.dup_ratio * ref.sharpness:
-                out[m.key] = ref.key
+        out.update(_weaker_in(group, lim.dup_ratio))
     return out
+
+
+def _weaker_in(group: list[DupMember], ratio: float) -> dict[str, str]:
+    """In one set: frames ≤ ``ratio`` × the sharpest frame's sharpness (keeps never marked)."""
+    if len(group) < 2:
+        return {}
+    ref = max(group, key=lambda m: (m.sharpness, m.kept, m.key))
+    return {m.key: ref.key for m in group
+            if m is not ref and not m.kept and m.sharpness <= ratio * ref.sharpness}
