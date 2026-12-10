@@ -172,6 +172,12 @@ The most important keys:
 | In Finish: export part, Trash part, date + number names on / off | Alt+E / Alt+T / Alt+N |
 | Link zoom in the comparison | L |
 
+**Settings** (Ctrl/⌘+,) holds every switch and default in pages — General (auto-advance,
+reopening the last folder, full RAW, thumbnail size), View (group bands, group gallery, sidebar,
+key hints, type badges, sharpness mask), Comparison (zoom together, star threshold), Finish (which
+parts are on, date + number names, where export folders are created), Suggestions, and AI and
+people. Changes apply at once and are remembered.
+
 Every shortcut can be changed in **Help ▸ Keyboard Shortcuts**: select an action, choose
 **Change…** and press the new keys. **Reset** and **Reset all** go back. **Settings ▸ Reset
 everything to defaults** resets all settings and shortcuts; your culling progress and recent

@@ -152,7 +152,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   continuing after `highest_number(target)`); `plan_removal(..., only=)`. `ui/finish_dialog.py`
   (context F) hosts `ui/export_panel.py` and `ui/removal_panel.py`; the window's `open_finish` /
   `finish_dialog` / `_on_finished` (decisions.py) and `finish_group` (groups.py, Mod+Shift+Enter,
-  only when every photo of the group is decided). Context E is retired. Preferences
+  only when every photo of the group is decided). Context E is retired. `ui/settings_dialog.py`
+  is in pages (`PAGES`); simple switches go through `_switch` and the window's `apply_setting(key)`
+  applies a changed preference at once. Preferences
   `finish.prefix`, `finish.export_on`, `finish.trash_on`.
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.

@@ -318,6 +318,8 @@ and pan it; the other three keep their view.
 - "Suggest weaker duplicates in this group" (feature 006) now compares the **whole group** with its
   sharpest photo, not only frames of a burst seconds apart (user request after the walkthrough).
   The setting for every group keeps the burst rule.
+- Settings are grouped in pages (General, View, Comparison, Finish, Suggestions, AI and people)
+  and hold every switch and default, applied at once (user request after the walkthrough).
 - "Link zoom" on is the default: after the walkthrough the user asked to keep zooming all photos
   together; per-photo zoom is one key (`L`) away and the choice is remembered.
 - A finish cannot be undone; this is stated in the overview (as for finalize today).

@@ -1076,12 +1076,38 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                                 on_clear_people=self.clear_all_people,
                                 on_shortcuts=self.open_shortcut_reference,
                                 on_suggestions=self.suggestion_settings_changed,
-                                on_subjects=self.set_subjects_enabled)
+                                on_subjects=self.set_subjects_enabled,
+                                on_setting=self.apply_setting)
         self.registry.attach(dialog)
         dialog.exec()
         if self.stack.currentIndex() == LOUPE_PAGE:
             self._maybe_develop()
             self.loupe.setFocus()
+
+    def apply_setting(self, key: str) -> None:
+        """A preference changed in the settings (feature 009): apply it to this window at once."""
+        on = self.store.get_bool(key)
+        if key == "thumbnail_size":
+            self.gallery.set_thumb_size(self.store.get_int(key), save=False)
+        elif key == "view.groups":
+            self.show_grouping(self.grouping, enabled=on)
+        elif key == "view.group_gallery":
+            if self.gallery.list.group_rows != on:
+                self.store.set_setting(key, "true" if self.gallery.list.group_rows else "false")
+                self.set_group_gallery(on)  # stores it again when it can switch
+        elif key == "view.sidebar":
+            self.set_sidebar_visible(on)
+        elif key == "view.key_hints":
+            self.update_key_hints()
+        elif key == "view.type_badges":
+            self.gallery.delegate.show_type_badges = on
+            self.gallery.list.viewport().update()
+        elif key == "view.sharpness_mask":
+            self._set_mask_shown(on)
+            self.loupe.update()
+            self.compare.update()
+        elif key == "compare.link_zoom" and self.compare.session is not None:
+            self.compare.set_linked(on)
 
     def set_rating(self, rating: int) -> None:
         """Rate the selected item(s); never auto-advances (FR-012)."""
