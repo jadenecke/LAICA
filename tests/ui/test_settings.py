@@ -84,3 +84,15 @@ def test_reset_shows_the_defaults(qtbot, window: MainWindow) -> None:  # noqa: A
     assert d.finish_trash.isChecked() and d.link_zoom.isChecked()
     assert d.thumb_size.value() == window.store.get_int("thumbnail_size") != 384
     d.close()
+
+
+def test_description_switches(qtbot, window: MainWindow) -> None:  # noqa: ANN001
+    d = _dialog(window)
+    window.store.set_setting("descriptions.enabled", "true")
+    d._reload()  # noqa: SLF001
+    assert d.describe.isChecked() and d.group_names.isChecked()
+    d.describe.setChecked(False)
+    assert not window.store.get_bool("descriptions.enabled") and not window.descriptions.enabled
+    d.group_names.setChecked(False)
+    assert not window.store.get_bool("descriptions.group_names")
+    d.close()

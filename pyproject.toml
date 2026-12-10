@@ -112,6 +112,7 @@ addopts = "--disable-socket --allow-unix-socket -m 'not perf' -ra"
 markers = [
     "perf: performance budget checks (run with `pytest tests/perf -m perf`)",
     "samples: needs the user's sample photos in testdata/ (not committed; skipped without them)",
+    "models: needs the description models of feature 010 (not in git; skipped without them)",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning:exifread.*",

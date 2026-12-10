@@ -248,7 +248,8 @@ class DecisionsMixin(WindowBase):
         if self.proxy.text_matches is not None:  # feature 010: a search's matches
             label = getattr(self, "_search_label", "Search")
             pending = getattr(self, "_search_pending", 0)
-            parts.append(f"{label} · {len(self.proxy.text_matches)} photos"
+            n = len(self.proxy.text_matches)
+            parts.append(f"{label} · {n} photo{'s' if n != 1 else ''}"
                          + (f" · {pending} not described yet" if pending else ""))
         if parts:
             self.status.set_filter(f"{' · '.join(parts)}\n{self.proxy.rowCount()} shown · Esc clears", tuple(chips),
