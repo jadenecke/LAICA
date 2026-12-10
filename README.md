@@ -69,6 +69,11 @@ folder only after you have reviewed and confirmed a list of them.
 - The main subject of each photo and everyday objects ("dog", "bicycle"), shown as frames.
 - Used for "Subject out of focus", for grouping, and to find photos by object ("dog").
 
+**Descriptions and search**
+- One short English sentence per photo in the sidebar ("Two people walking on a beach at sunset").
+- Find photos by describing them (Ctrl/⌘+F: "rings on hands"), or show the photos most like the
+  selected one (Alt+S). Groups are named by what they show unless you named them.
+
 **Suggested to remove**
 - Obvious failures with their reason. "Show why" outlines what was judged.
 - A **sharpness mask** shows the sharp areas of any photo.
@@ -81,17 +86,24 @@ folder only after you have reviewed and confirmed a list of them.
 ## Licences
 
 LAICA uses only open-source components. Their licences are:
-- listed in `specs/005-face-recognition/contracts/licenses.md` and
-  `specs/007-object-recognition/contracts/licenses.md`;
+- listed in `specs/005-face-recognition/contracts/licenses.md`,
+  `specs/007-object-recognition/contracts/licenses.md` and
+  `specs/010-image-descriptions/contracts/licenses.md`;
 - shipped in `src/laica/licenses/` (index in its `README.txt`);
 - shown under Help → About.
 
 The bundled models:
 - faces: YuNet (MIT) and SFace (Apache-2.0);
 - objects: YOLOX-tiny (Apache-2.0);
-- main subject: U²-Net-p (Apache-2.0; ONNX export MIT).
+- main subject: U²-Net-p (Apache-2.0; ONNX export MIT);
+- search and similar photos: OpenCLIP ViT-B/32, DataComp-XL weights (MIT; 8-bit, ≈ 200 MB);
+- descriptions: Florence-2-base (MIT; int8, ≈ 275 MB).
 
-They run with OpenCV (Apache-2.0) and, on macOS, ONNX Runtime with Core ML (MIT).
+They run with OpenCV (Apache-2.0) and ONNX Runtime (MIT; Core ML on macOS).
+
+The two description models are not in git (GitHub refuses files over 100 MB). Make them with
+`tests/tools/export_clip.py` and `tests/tools/fetch_florence2.py` in a separate environment
+(see the scripts); LAICA checks their SHA-256 and switches descriptions off when they are missing.
 
 LAICA's own licence is to be chosen before publication.
 
@@ -171,6 +183,7 @@ The most important keys:
 | Finish this group (all its photos decided) | Ctrl/⌘+Shift+Enter |
 | In Finish: export part, Trash part, date + number names on / off | Alt+E / Alt+T / Alt+N |
 | Link zoom in the comparison | L |
+| Similar photos / search for this photo's description | Alt+S / Alt+D |
 
 **Settings** (Ctrl/⌘+,) holds every switch and default in pages — General (auto-advance,
 reopening the last folder, full RAW, thumbnail size), View (group bands, group gallery, sidebar,
@@ -234,7 +247,8 @@ in order:
 3. panoramas;
 4. faces;
 5. subjects and objects;
-6. sharpness and exposure.
+6. sharpness and exposure;
+7. descriptions (about 1.5 s per photo on one processor core; the selected photo first).
 
 Results are cached, so re-opening a folder is instant. The large view always goes first:
 background work waits while it loads your photo. Subject and object recognition can be switched

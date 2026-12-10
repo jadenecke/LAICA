@@ -193,6 +193,17 @@ next to the face frames; the sidebar's Type section lists them. {key:people.find
 as well as persons (“dog”). The settings or the View menu switch it off — then everything
 works as before.</p>
 
+<h3>9b. Descriptions and search</h3>
+<p>LAICA describes every photo in one short English sentence, on this computer (it takes a while
+in the background; the selected photo comes first). The sentence is in the sidebar's Type section —
+a suggestion, not a label; click a word to search for it, or {key:describe.search_caption} to
+search for the whole sentence. {key:people.find} also takes free text (“rings on hands”,
+“dog jumping into water”): the gallery shows the photos that match, best first, and
+{key:filter.clear} brings all back. {key:describe.similar} shows the photos most like the
+selected one, from any group. Groups without your own name are named by what they show
+(“Beach at sunset”). Searches work in English. The settings switch descriptions and content names
+off.</p>
+
 <h3>10. Finish</h3>
 <p>{key:filter.mark_unmarked} and {key:filter.unrated} show what is still undecided.
 {key:cull.finalize} (or {key:file.export}) opens <b>Finish</b>, one overview for the end of

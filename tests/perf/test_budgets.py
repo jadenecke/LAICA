@@ -592,6 +592,52 @@ def test_009_p14_finish_overview_and_comparison_zoom(qtbot, perf_window: MainWin
     assert _p95(samples) <= 100
 
 
+# -- feature 010 (specs/010-image-descriptions/plan.md, Performance Goals) --------------------
+
+
+def test_010_p15_descriptions_and_search(tmp_path: Path) -> None:
+    """010-P15: vector + sentence of one camera-sized photo ≤ 1.8 s in one process (1,000 photos
+    ≤ 30 min, SC-003); text search and similar photos over 1,000 photos ≤ 1 s (SC-002)."""
+    from datetime import datetime
+
+    import numpy as np
+
+    from laica.core import text_search as ts
+    from laica.core.descriptions import Description, DescriptionIndex, normalise
+    from laica.core.scanner import scan_folder
+    from laica.imaging import description_models as dm
+    from laica.imaging.decode_pool import description_batch_task
+    from tests.helpers import scenes
+    from tests.helpers.makernotes import fuji, fuji_series
+
+    if not dm.available():
+        pytest.skip("description models not installed (not in git)")
+    img = scenes.scene("forest", 3, size=(6000, 4000))
+    folder = fuji_series(tmp_path / "big", [(f"IMG{i:03d}", datetime(2026, 12, 1, 9, 0, i), fuji(), None)
+                                            for i in range(6)], image=img)
+    items = scan_folder(folder)
+    description_batch_task(items[:1], folder)  # load the models once (as a warm worker)
+    t0 = time.perf_counter()
+    rows = description_batch_task(items, folder)
+    per_photo = (time.perf_counter() - t0) / len(items)
+    assert all(blob is not None and caption for _k, _s, blob, caption in rows)
+    rng = np.random.default_rng(1)
+    idx = DescriptionIndex()
+    idx.add(Description(f"k{i}", "", normalise(rng.standard_normal(512)), "A photo.") for i in range(1000))
+    t0 = time.perf_counter()
+    text, neutral = dm.text_vector(ts.prompt_for("dog")), dm.text_vector(ts.NEUTRAL_PROMPT)
+    ts.text_matches(idx, text, neutral, "dog")
+    search = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    ts.similar_matches(idx, "k0")
+    similar = time.perf_counter() - t0
+    RESULTS["010-P15 description per photo"] = f"{per_photo * 1000:.0f} ms → 1,000 photos ≈ {per_photo * 1000 / 60:.0f} min"
+    RESULTS["010-P15 text search, 1,000"] = f"{search * 1000:.0f} ms (text model warm)"
+    RESULTS["010-P15 similar photos, 1,000"] = f"{similar * 1000:.1f} ms"
+    assert per_photo <= 1.8
+    assert search <= 1.0 and similar <= 1.0
+
+
 def test_zz_report() -> None:
     """Print the measured values (run last)."""
     for name, value in RESULTS.items():

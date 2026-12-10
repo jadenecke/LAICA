@@ -12,8 +12,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 `specs/004-image-type-recognition/`), 005 (face recognition and person search;
 `specs/005-face-recognition/`), 006 (suggested rejects and the sharpness mask;
 `specs/006-reject-suggestions/`), 007 (subjects and objects; `specs/007-object-recognition/`),
-008 (cleanup and polish; `specs/008-cleanup-polish/`) and 009 (finish and export;
-`specs/009-finish-and-export/`) are implemented.
+008 (cleanup and polish; `specs/008-cleanup-polish/`), 009 (finish and export;
+`specs/009-finish-and-export/`) and 010 (image descriptions; `specs/010-image-descriptions/`) are
+implemented.
 
 ## Environment and commands
 
@@ -156,6 +157,19 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   is in pages (`PAGES`); simple switches go through `_switch` and the window's `apply_setting(key)`
   applies a changed preference at once. Preferences
   `finish.prefix`, `finish.export_on`, `finish.trash_on`.
+- Feature 010: `imaging/clip_model.py` (OpenCLIP ViT-B/32, 8-bit, image + text vectors) and
+  `imaging/caption_model.py` (Florence-2-base int8, 512 px, greedy decoding) behind
+  `imaging/description_models.py`; pure tokenisers `core/clip_tokens.py`, `core/caption_tokens.py`.
+  **The large ONNX files are not in git** (`.gitignore`; made by `tests/tools/export_clip.py` /
+  `fetch_florence2.py`, SHA-256 checked, feature off without them). `decode_pool.description_batch_task`
+  runs last in the analysis lane (after quality); `ui/descriptions.py` (`DescriptionsController`:
+  cache, queue, selected photo first, searches) over `core/descriptions.DescriptionIndex`;
+  `core/text_search.py` (score minus the neutral prompt "a photo", similar photos); content names
+  (`Grouping.content_names`, set in `show_grouping`; `display_name` = user name → content → time).
+  Catalog schema v6 adds `item_description`. A search is a proxy filter (`set_text_matches`, match
+  order, no group bands); Escape clears it. UI tests run with `descriptions.enabled = false` unless a
+  test stores results (`tests/ui/test_text_search.py` stubs job submission; the models never run
+  there); model tests are marked `models` and skip without the files.
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.
