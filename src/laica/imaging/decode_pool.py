@@ -272,6 +272,31 @@ def subject_batch_task(items: list[Item], folder: Path, gpu: bool = True) -> lis
     return out
 
 
+DESCRIPTION_EDGE = 1024  # long edge of the preview the description models see (feature 010)
+
+
+def description_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, bytes | None, str]]:
+    """Image vector and English sentence of several photos (feature 010, research R4): ``(item key,
+    signature, packed vector, caption)`` per item; vector ``None`` if the photo cannot be read or a
+    model fails. Never raises for one item. Runs in the analysis process."""
+    import laica.imaging.description_models as description_models
+    from laica.core.descriptions import pack
+
+    out: list[tuple[str, str, bytes | None, str]] = []
+    for it in items:
+        try:
+            res = load_preview(it, folder, DESCRIPTION_EDGE)
+            if isinstance(res, PreviewFailure):
+                out.append((it.base_key, it.signature, None, ""))
+                continue
+            vector, caption = description_models.describe(res.image)
+            out.append((it.base_key, it.signature, pack(vector), caption))
+        except Exception:  # noqa: BLE001 - one bad photo must not fail the batch
+            log.debug("description failed for %s", it.base_key, exc_info=True)
+            out.append((it.base_key, it.signature, None, ""))
+    return out
+
+
 def face_focus_task(item: Item, folder: Path, boxes: list[tuple[float, float, float, float]]
                     ) -> tuple[str, str, list[float]] | None:
     """Focus of each face of one photo, measured on the faces (feature 006, "Subject out of focus")."""

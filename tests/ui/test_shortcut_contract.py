@@ -143,6 +143,9 @@ CONTRACT = [
     (F, "Mod+O", "finish.choose_target"), (F, "F2", "finish.rename"), (F, "Mod+U", "finish.show_unmarked"),
     (F, "Mod+Slash", "help.reference"),
     (C, "L", "compare.link_zoom"),
+    # Feature 010 (specs/010-image-descriptions/contracts/keyboard-shortcuts.md)
+    *[(ctx, "Alt+S", "describe.similar") for ctx in (G, L)],
+    *[(ctx, "Alt+D", "describe.search_caption") for ctx in (G, L)],
     *[(ctx, "Mod+Shift+Enter", "cull.finish_group") for ctx in (G, L, C)],
     # Feature 007 (specs/007-object-recognition/contracts/keyboard-shortcuts.md): same keys, new labels
     (L, "Shift+F", "people.frames"), (G, "Mod+F", "people.find"), (L, "Mod+F", "people.find"),
@@ -152,7 +155,7 @@ CONTRACT = [
 # Feature 007: labels and the switch without a default key (contracts/keyboard-shortcuts.md)
 LABELS_007 = {
     "people.frames": "Frames on / off (faces, subjects, objects)",
-    "people.find": "Find person or object…",
+    "people.find": "Find person, object or description…",  # relabelled by feature 010
     "people.filter_toggle": "Person / object filter on / off",
     "view.subjects_enabled": "Subject and object recognition on / off",
 }
@@ -165,6 +168,16 @@ LABELS_009 = {
     "compare.zoom_in": "Zoom in",
     "compare.zoom_out": "Zoom out",
 }
+# Feature 010: new labels
+LABELS_010 = {
+    "describe.similar": "Similar photos",
+    "describe.search_caption": "Search for this photo's description",
+}
+
+
+def test_feature_010_labels(window: MainWindow) -> None:
+    for aid, title in LABELS_010.items():
+        assert window.registry.action(aid).title == title
 
 
 def test_feature_009_labels_and_no_export_context(window: MainWindow) -> None:

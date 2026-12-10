@@ -105,6 +105,7 @@ class SidebarMixin(WindowBase):
         self._update_group_section(it)
         self._update_type_section(it)
         self.sidebar.set_subjects(self.subjects.describe(it.base_key))
+        self.update_sidebar_description()  # feature 010
         self._highlight_people()
         if self.stack.currentIndex() == LOUPE_PAGE:
             self._request_exposure([it.base_key, *self._neighbour_keys(1)])

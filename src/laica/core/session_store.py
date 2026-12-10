@@ -51,7 +51,7 @@ from laica.platform.paths import normalise_folder_path
 if TYPE_CHECKING:
     from laica.core.export import ExportPlan, ExportResult
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Version 1 (features 001, 002). Version 2 (feature 003) only adds tables (_SCHEMA_V2), so a
 # version-1 catalog is upgraded in place by creating them.
@@ -264,7 +264,22 @@ CREATE TABLE IF NOT EXISTS subject_focus (
 );
 """
 
-_SCHEMA = SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4 + _SCHEMA_V5
+# Feature 010 (specs/010-image-descriptions/data-model.md Description): the image vector for text
+# search and the generated sentence per photo. Only a new table, so v5 → v6 is additive.
+_SCHEMA_V6 = """
+CREATE TABLE IF NOT EXISTS item_description (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    signature    TEXT NOT NULL,
+    model        TEXT NOT NULL,
+    vector       BLOB NOT NULL,
+    caption      TEXT NOT NULL,
+    PRIMARY KEY (folder_path, base_key),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+"""
+
+_SCHEMA = SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4 + _SCHEMA_V5 + _SCHEMA_V6
 
 
 def _migrate_v4(conn: sqlite3.Connection) -> None:
@@ -1018,6 +1033,28 @@ class SessionStore:
             c.executemany(
                 "INSERT OR REPLACE INTO item_subjects(folder_path, base_key, signature, version, data) "
                 "VALUES (?,?,?,?,?)", [(fkey, k, sig, v, data) for k, sig, v, data in rows if k in known])
+
+    # -- descriptions (feature 010, data-model.md Description) ----------------------------------------
+
+    def load_descriptions(self, folder: Path) -> dict[str, tuple[str, str, bytes, str]]:
+        """``item key → (signature, model, packed vector, caption)``."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT base_key, signature, model, vector, caption FROM item_description WHERE folder_path=?",
+                (fkey,)).fetchall()
+        return {r["base_key"]: (r["signature"], r["model"], bytes(r["vector"]), r["caption"]) for r in rows}
+
+    def save_descriptions(self, folder: Path, rows: Sequence[tuple[str, str, str, bytes, str]]) -> None:
+        """Store ``(item key, signature, model, packed vector, caption)`` rows in one transaction."""
+        if not rows:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            known = {r["base_key"] for r in c.execute("SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            c.executemany(
+                "INSERT OR REPLACE INTO item_description(folder_path, base_key, signature, model, vector, caption) "
+                "VALUES (?,?,?,?,?,?)", [(fkey, *r) for r in rows if r[0] in known])
 
     def load_subject_focus(self, folder: Path) -> dict[str, tuple[str, float]]:
         """``item key → (signature, focus)``; NaN focus: too few edges to judge."""

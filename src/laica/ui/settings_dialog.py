@@ -321,6 +321,13 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.subjects)
         lay.addWidget(_hint("Used for “Subject out of focus”, for grouping, for the frames and to find photos by object."))
 
+        # Feature 010: descriptions (search by text) and content names of groups
+        self.describe = self._switch(
+            lay, "descriptions.enabled", "Describe photos (search by text, similar photos)",
+            "One English sentence per photo in the sidebar; Mod+F also searches the descriptions.")
+        self.group_names = self._switch(lay, "descriptions.group_names", "Name groups by their content",
+                                        "Your own group names always stay.")
+
         # The graphics card for the AI models (constitution V)
         from laica.imaging import accelerator
 

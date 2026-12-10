@@ -73,7 +73,7 @@ class InfoBanner(QFrame):
 # Model analyses and measurements share one lane: together at most ANALYSIS_JOBS run at a time,
 # so previews and thumbnails keep the CPU while browsing (feature 007 perf). Descriptors and
 # panorama shifts stay in the background lane (grouping needs them first).
-ANALYSIS_KINDS = ("face", "focus", "quality", "subjects", "subject_focus")
+ANALYSIS_KINDS = ("face", "focus", "quality", "subjects", "subject_focus", "describe")
 ANALYSIS_JOBS = 1
 
 

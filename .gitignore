@@ -19,3 +19,8 @@ Thumbs.db
 .vscode/
 .idea/
 testdata/
+
+# Feature 010: the large description models (> 50 MB each) are not in git; they are made by
+# tests/tools/fetch_description_models.py and checked by SHA-256 (contracts/licenses.md).
+src/laica/models/clip_vitb32_*.onnx
+src/laica/models/florence2_*.onnx

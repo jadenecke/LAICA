@@ -38,13 +38,13 @@ def _store(tmp_path: Path) -> tuple[SessionStore, Path]:
 
 def test_v4_catalog_is_upgraded_in_place(tmp_path: Path) -> None:
     store, folder = _store(tmp_path)
-    assert SCHEMA_VERSION == 5 and not store.read_only
+    assert SCHEMA_VERSION >= 5 and not store.read_only
     assert store.stored_marks(folder) == {"a": (Mark.KEEP, 4), "b": (Mark.NONE, 0)}
     assert store.load_qualities(folder) == {"a": ("sig", 2, b"q")}
     assert store.load_subjects(folder) == {} and store.load_subject_focus(folder) == {}
     store.close()
     conn = sqlite3.connect(tmp_path / "s.sqlite3")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     conn.close()
 
 

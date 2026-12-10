@@ -10,9 +10,10 @@ closed stack is one tile and an opened stack shows its frames in place.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Any
 
 from PySide6.QtCore import (
     QAbstractListModel,
@@ -423,13 +424,42 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         self.type_filter: str | None = None  # feature 004: a key of TYPE_FILTERS
         self.person_filter: PersonFilter | None = None  # feature 005
         self.suggested_only = False  # feature 006: only the "Suggested to remove" section
+        self.text_matches: list[str] | None = None  # feature 010: a search's matches, best first
+        self._rank: dict[str, int] = {}
         self.persons_of: Callable[[str], set[str]] = lambda _key: set()
         self.setDynamicSortFilter(False)
 
     @property
     def active(self) -> bool:
         return (self.mark_filter is not None or self.min_rating > 0 or self.unrated_only
-                or self.type_filter is not None or self.person_filter is not None or self.suggested_only)
+                or self.type_filter is not None or self.person_filter is not None or self.suggested_only
+                or self.text_matches is not None)
+
+    def set_text_matches(self, keys: Sequence[str] | None) -> None:
+        """Feature 010: only ``keys``, in that order (None: no search). Group bands are hidden
+        while a search is shown (its order is the match order, not the groups')."""
+        def apply() -> None:
+            self.text_matches = list(keys) if keys is not None else None
+            self._rank = {k: i for i, k in enumerate(keys)} if keys is not None else {}
+
+        self._refilter(apply)
+        if keys is not None:
+            self.sort(0)
+        else:
+            self.sort(-1)  # back to the gallery's own order
+
+    def lessThan(self, left: QModelIndex | QPersistentModelIndex,  # noqa: N802
+                 right: QModelIndex | QPersistentModelIndex) -> bool:
+        if not self._rank:
+            return left.row() < right.row()
+        big = len(self._rank)
+        return (self._rank.get(str(left.data(KeyRole)), big), left.row()) < \
+            (self._rank.get(str(right.data(KeyRole)), big), right.row())
+
+    def data(self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if role == GroupRole and self.text_matches is not None:
+            return None  # no group bands in a search's order
+        return super().data(index, role)
 
     def set_person_filter(self, flt: PersonFilter | None) -> None:
         self._refilter(lambda: setattr(self, "person_filter", flt))
@@ -479,8 +509,11 @@ class GalleryFilterProxy(QSortFilterProxyModel):
             self.type_filter = None
             self.person_filter = None
             self.suggested_only = False
+            self.text_matches = None
+            self._rank = {}
 
         self._refilter(apply)
+        self.sort(-1)
 
     def accepts(self, it: Item) -> bool:
         if self.mark_filter is not None and it.mark is not self.mark_filter:
@@ -500,6 +533,8 @@ class GalleryFilterProxy(QSortFilterProxyModel):
         if self.person_filter is not None and not self.person_filter.matches(self.persons_of(it.base_key)):
             return False
         if self.suggested_only and not model.in_section(it.base_key):
+            return False
+        if self.text_matches is not None and it.base_key not in self._rank:
             return False
         return self.accepts(it)
 

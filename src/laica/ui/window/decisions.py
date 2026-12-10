@@ -171,6 +171,7 @@ class DecisionsMixin(WindowBase):
             if st is not None:  # Escape without a filter closes the open stack
                 self.close_stack(st)
             return
+        self.descriptions.clear_search()  # feature 010
         self._apply_filter(self.proxy.clear_filters)
 
     def on_filter_chip(self, name: str) -> None:
@@ -244,6 +245,11 @@ class DecisionsMixin(WindowBase):
         if self.proxy.suggested_only:
             parts.append("Suggested to remove")
             chips.append("Suggested")
+        if self.proxy.text_matches is not None:  # feature 010: a search's matches
+            label = getattr(self, "_search_label", "Search")
+            pending = getattr(self, "_search_pending", 0)
+            parts.append(f"{label} · {len(self.proxy.text_matches)} photos"
+                         + (f" · {pending} not described yet" if pending else ""))
         if parts:
             self.status.set_filter(f"{' · '.join(parts)}\n{self.proxy.rowCount()} shown · Esc clears", tuple(chips),
                                    short=" · ".join(parts))

@@ -416,10 +416,12 @@ class ViewerMixin(WindowBase):
         self._desc_defer_timer.stop()
         self._task_timer.stop()
         self.subjects.stop()
+        self.descriptions.stop()
         self.rejects._result_timer.stop()  # noqa: SLF001
         self._flush_descriptors()
         self.rejects.flush()
         self.subjects.flush()
+        self.descriptions.flush()
         self._persist_queue.shutdown(wait=True)  # a suggestion still being saved finishes first
         self.gallery.flush_pending_save()
         self.flush_metadata(background=False)

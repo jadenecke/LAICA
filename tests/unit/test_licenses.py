@@ -12,6 +12,7 @@ from laica.ui import help_content
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "specs/005-face-recognition/contracts/licenses.md"
 CONTRACT_007 = ROOT / "specs/007-object-recognition/contracts/licenses.md"
+CONTRACT_010 = ROOT / "specs/010-image-descriptions/contracts/licenses.md"
 
 
 def _dependencies() -> list[str]:
@@ -31,12 +32,16 @@ def test_every_dependency_is_in_the_about_dialog_and_the_contract() -> None:
 
 
 def test_every_bundled_model_is_listed() -> None:
-    files = sorted(p.name for p in resources.files("laica.models").iterdir() if p.name.endswith(".onnx"))
-    assert files == sorted(help_content.MODELS.values())
-    contract = CONTRACT.read_text() + CONTRACT_007.read_text()
+    files = {p.name for p in resources.files("laica.models").iterdir() if p.name.endswith(".onnx")}
+    described = {f for fs in help_content.DESCRIPTION_MODELS.values() for f in fs}
+    assert set(help_content.MODELS.values()) <= files  # in git
+    assert files <= set(help_content.MODELS.values()) | described  # feature 010's may be missing (not in git)
+    contract = CONTRACT.read_text() + CONTRACT_007.read_text() + CONTRACT_010.read_text()
     names = {n for n, _lic in help_content.LICENCES}
     for component, file in help_content.MODELS.items():
         assert component in names and file in contract
+    for component, fs in help_content.DESCRIPTION_MODELS.items():
+        assert component in names and all(f in contract for f in fs)
 
 
 def test_every_named_licence_text_is_shipped() -> None:
@@ -50,7 +55,8 @@ def test_every_named_licence_text_is_shipped() -> None:
             if key in licence:
                 assert file_part in joined, f"no text for {licence}"
     readme = texts["README.txt"]
-    for component in ("OpenCV", "FFmpeg", "YuNet", "SFace", "Qt", "LibRaw", "YOLOX", "U2-Net", "rembg"):
+    for component in ("OpenCV", "FFmpeg", "YuNet", "SFace", "Qt", "LibRaw", "YOLOX", "U2-Net", "rembg",
+                      "OpenCLIP", "Florence-2"):
         assert component in readme
-    for file in help_content.MODELS.values():
+    for file in [*help_content.MODELS.values(), *(f for fs in help_content.DESCRIPTION_MODELS.values() for f in fs)]:
         assert file in readme, f"{file} missing from licenses/README.txt"

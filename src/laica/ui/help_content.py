@@ -36,6 +36,9 @@ LICENCES: list[tuple[str, str]] = [
     ("ONNX Runtime (AI models on the GPU)", "MIT"),
     ("YOLOX-tiny object detector (model)", "Apache-2.0"),
     ("U²-Net-p main subject (model; ONNX export by rembg, MIT)", "Apache-2.0"),
+    # Feature 010 (specs/010-image-descriptions/contracts/licenses.md)
+    ("OpenCLIP ViT-B/32 image and text (model)", "MIT"),
+    ("Florence-2-base captions (model)", "MIT"),
 ]
 _DISTRIBUTIONS = {
     "Qt / PySide6": "PySide6",
@@ -55,6 +58,13 @@ MODELS = {
     "SFace face recognition (model)": "face_recognition_sface_2021dec_int8.onnx",
     "YOLOX-tiny object detector (model)": "object_detection_yolox_tiny.onnx",
     "U²-Net-p main subject (model; ONNX export by rembg, MIT)": "salient_u2netp.onnx",
+}
+# Feature 010: the description models, several files each (not in git; made by
+# tests/tools/export_clip.py and tests/tools/fetch_florence2.py)
+DESCRIPTION_MODELS = {
+    "OpenCLIP ViT-B/32 image and text (model)": ("clip_vitb32_image.onnx", "clip_vitb32_text.onnx"),
+    "Florence-2-base captions (model)": ("florence2_base_vision.onnx", "florence2_base_embed.onnx",
+                                         "florence2_base_encoder.onnx", "florence2_base_decoder.onnx"),
 }
 
 

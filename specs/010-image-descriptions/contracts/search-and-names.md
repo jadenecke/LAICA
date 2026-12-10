@@ -39,8 +39,8 @@ Starting values; *calibrate* on `testdata/` only (research R6, R7).
 
 - `name_from(caption)`:
   1. strip; drop a leading "a", "an", "the", "there is", "there are";
-  2. cut before ", " and before " is " / " are " / " that " / " while ";
-  3. drop "standing", "sitting", "looking", "posing" (with a following "on/in/at" kept);
+  2. cut before ", " and before " that " / " while " / " which " / " who ";
+  3. drop "is", "are", "standing", "sitting", "looking", "posing", "smiling", "holding";
   4. keep at most 4 words that are not articles; drop trailing prepositions and articles;
   5. first letter upper-case. Empty result → no content name.
 - Neighbouring groups (same day) with equal names get the start time appended: `Beach 18-40`.

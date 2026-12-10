@@ -197,6 +197,7 @@ class Sidebar(QScrollArea):
     dragged heights (title → px) for the preferences; ``restore_layout`` applies them."""
 
     sizes_changed = Signal(dict)
+    description_word = Signal(str)  # feature 010: a word of the description was clicked
 
     def __init__(self) -> None:
         super().__init__()
@@ -250,7 +251,16 @@ class Sidebar(QScrollArea):
         self.subjects_line.setObjectName("subjects")
         self.subjects_line.setWordWrap(True)
         self.subjects_line.setVisible(False)
-        for w in (self.type_title, self.type_origin, self.type_evidence, self.subjects_line):
+        # Feature 010: the photo's description, one sentence, visibly a suggestion; words are links
+        self.description_line = QLabel("")
+        self.description_line.setObjectName("dim")
+        self.description_line.setWordWrap(True)
+        self.description_line.setTextFormat(Qt.TextFormat.RichText)
+        self.description_line.setVisible(False)
+        self.description_line.setToolTip("LAICA's description (a suggestion). Click a word to search for it.")
+        self.description_line.linkActivated.connect(lambda word: self.description_word.emit(word))
+        self.description_text = ""
+        for w in (self.type_title, self.type_origin, self.type_evidence, self.subjects_line, self.description_line):
             lay.addWidget(w)
 
         # Histogram of the current photo (feature 006 change request)
@@ -355,6 +365,26 @@ class Sidebar(QScrollArea):
         self.type_origin.setVisible(bool(origin))
         self.type_evidence.setText("\n".join(evidence))
         self.type_evidence.setVisible(bool(evidence))
+
+    def set_description(self, text: str | None, pending: bool = False) -> None:
+        """Feature 010: the sentence (None: hidden; ``pending``: "Describing…")."""
+        import html
+        import re
+
+        shown = "Describing…" if pending and not text else (text or "")
+        if shown == self.description_text and bool(shown) == self.description_line.isVisibleTo(self):
+            return
+        self.description_text = shown
+        if text:
+            colour = theme.TEXT_DIM
+            parts = re.split(r"([^\W\d_]+)", text)
+            body = "".join(
+                f'<a href="{html.escape(p.lower())}" style="color:{colour}; text-decoration:none">{html.escape(p)}</a>'
+                if i % 2 else html.escape(p) for i, p in enumerate(parts))
+            self.description_line.setText(f"<i>{body}</i>")
+        else:
+            self.description_line.setText(f"<i>{html.escape(shown)}</i>")
+        self.description_line.setVisible(bool(shown))
 
     def set_subjects(self, text: str | None) -> None:
         """Feature 007: "Subject: dog · Objects: dog, 2 × person" (None: hidden)."""

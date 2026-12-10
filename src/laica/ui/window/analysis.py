@@ -1,9 +1,11 @@
-"""Suggested rejects (006), subjects (007) and the background work in the status bar — part of the main window (split from main_window.py, feature 008)."""
+"""Suggested rejects (006), subjects (007), descriptions and text search (010) and the background
+work in the status bar — part of the main window (split from main_window.py, feature 008)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
+from laica.core.grouping import Grouping
 from laica.core.models import (
     Item,
     SuggestionChange,
@@ -51,6 +53,96 @@ class AnalysisMixin(WindowBase):
 
     def _unanalysed(self, done: Callable[[Item], bool]) -> bool:
         return any(not it.missing and not done(it) for it in self.model.items)
+
+    def _descriptions_waiting(self) -> bool:
+        dc = self.descriptions
+        if not self._analysis_open() or not dc.enabled or dc.models_ok is False:
+            return False
+        return self._unanalysed(lambda it: self.model.is_hidden_frame(it.base_key) or dc.described(it.base_key)
+                                or it.base_key in dc._pending)  # noqa: SLF001
+
+    # -- descriptions and text search (feature 010) ----------------------------------------------
+
+    def on_descriptions_changed(self) -> None:
+        """New descriptions (DescriptionsController, debounced): the sidebar line and the content
+        names of groups."""
+        self.update_sidebar_description()
+        self.refresh_content_names()
+
+    def update_sidebar_description(self) -> None:
+        it = self.shown_item()
+        dc = self.descriptions
+        if it is None or not dc.enabled or dc.models_ok is False and it.base_key not in dc.index:
+            self.sidebar.set_description(None)
+            return
+        caption = dc.caption(it.base_key)
+        if caption is None and not it.missing:
+            dc.prioritise(it.base_key)
+        self.sidebar.set_description(caption, pending=caption is None and not it.missing
+                                     and it.base_key not in dc.unreadable)
+
+    def refresh_content_names(self) -> None:
+        """Feature 010 (US3): group names follow the descriptions (no user name, preference on)."""
+        if self.grouping is None:
+            return
+        if self.content_names(self.grouping) != self.grouping.content_names:
+            self.show_grouping(self.grouping)  # sets the names
+            self.gallery.list.viewport().update()
+
+    def content_names(self, grouping: Grouping) -> dict[str, str]:
+        from laica.core.descriptions import GroupRef, content_names
+
+        if not self.descriptions.enabled or not self.store.get_bool("descriptions.group_names"):
+            return {}
+        refs = []
+        for g in grouping.groups:
+            if g.name:  # the user's name wins
+                continue
+            first = self.model.item(g.members[0])  # members are in capture order
+            t = first.capture_time if first is not None else None
+            members = tuple(k for k in g.members if not self.model.is_hidden_frame(k))
+            refs.append(GroupRef(g.id, members, t.strftime("%Y-%m-%d") if t else "",
+                                 t.strftime("%H-%M") if t else ""))
+        return {gid: name for gid, (name, _src) in content_names(refs, self.descriptions.index).items()}
+
+    def text_search(self, query: str) -> None:
+        self.descriptions.search_text(query)
+
+    def similar_photos(self) -> None:
+        """Alt+S: the photos most like the selected one (US4)."""
+        self.descriptions.search_similar(self._current_key())
+
+    def search_caption(self) -> None:
+        """Alt+D: a search for the selected photo's whole description (US2)."""
+        key = self._current_key()
+        caption = self.descriptions.caption(key) if key else None
+        if not caption:
+            self.notify("This photo is not described yet", 2000)
+            return
+        self.text_search(caption.rstrip("."))
+
+    def show_search(self, search: object, message: str) -> None:
+        """A search's result (DescriptionsController.on_search): the matches as a gallery filter,
+        best first; or a note when nothing matches."""
+        from laica.core.text_search import Search, SearchKind
+
+        if not isinstance(search, Search):
+            if message:
+                self.notify(message, 3000)
+            return
+        if self.stack.currentIndex() != LOUPE_PAGE and self.gallery.list.group_rows:
+            self.set_group_gallery(False)  # a search is one list in match order
+        if search.kind is SearchKind.TEXT:
+            label = f"“{search.query}”"
+        else:
+            it = self.model.item(search.query)
+            label = f"Similar to {it.display_name if it is not None else search.query}"
+        self._search_label = label
+        self._search_pending = search.pending
+        self._apply_filter(lambda: self.proxy.set_text_matches(search.keys))
+        if self.stack.currentIndex() != LOUPE_PAGE and self.proxy.rowCount():
+            self.gallery.list.select_row(0)
+            self.gallery.list.scrollToTop()
 
     def _faces_waiting(self) -> bool:
         pc = self.people

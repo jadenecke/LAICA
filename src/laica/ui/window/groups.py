@@ -113,6 +113,7 @@ class GroupsMixin(WindowBase):
             self.people.start()  # feature 005: faces after the analysis
             self.subjects.start()  # feature 007: subjects first — the suggestions judge them
             self.rejects.start()  # feature 006: quality measurements
+            self.descriptions.start()  # feature 010: descriptions last in the analysis lane
 
     def descriptors_missing(self) -> list[Item]:
         return [it for it in self.model.items
@@ -160,6 +161,7 @@ class GroupsMixin(WindowBase):
             self.people.start()  # feature 005: faces after the descriptors
             self.subjects.start()  # feature 007: subjects first — the suggestions judge them
             self.rejects.start()  # feature 006: quality measurements after the subjects
+            self.descriptions.start()  # feature 010: descriptions last in the analysis lane
 
     def _flush_descriptors(self) -> None:
         rows, self._desc_buffer = self._desc_buffer, []
@@ -258,6 +260,7 @@ class GroupsMixin(WindowBase):
         self.grouping = grouping
         if grouping is not None:
             self.rejects.groups_changed(old_groups, grouping.groups)  # feature 006: duplicate switch
+            grouping.content_names = self.content_names(grouping)  # feature 010
         self.model.set_grouping(grouping, enabled)
         self._sync_band_titles()
         lst_free = self.gallery.list.group_flow or self.gallery.list.group_rows

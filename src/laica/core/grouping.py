@@ -102,6 +102,8 @@ class Grouping:
         self._of: dict[str, str] = {}
         self._index = {g.id: i for i, g in enumerate(ordered)}
         self._day_index: dict[str, int] = {}  # 1-based position among the day's groups
+        # Feature 010: group id → content name from the descriptions (set by the window)
+        self.content_names: dict[str, str] = {}
         per_day: dict[date | None, int] = {}
         for g in ordered:
             for k in g.members:
@@ -160,7 +162,8 @@ class Grouping:
         return f"{start.strftime('%Y-%m-%d %H-%M')} Series {self.index_in_day(group)}"
 
     def display_name(self, group: Group) -> str:
-        return group.name or self.suggested_name(group)
+        """The user's name, else the content name (feature 010), else date and time."""
+        return group.name or self.content_names.get(group.id) or self.suggested_name(group)
 
     def same_as(self, other: Grouping | None) -> bool:
         return other is not None and other.groups == self.groups

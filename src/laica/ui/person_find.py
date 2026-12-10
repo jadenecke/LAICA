@@ -37,22 +37,26 @@ def match_first(text: str, persons: dict[str, str], objects: dict[str, str]) -> 
 
 class PersonFindDialog(QDialog):
     def __init__(self, parent: QWidget | None, choices: dict[str, str],
-                 objects: dict[str, str] | None = None) -> None:
+                 objects: dict[str, str] | None = None, describe: bool = False) -> None:
         super().__init__(parent)
         self.choices = choices  # key → label ("Anna", "Unnamed person 2")
         self.objects = objects or {}  # "obj:dog" → "dog — 12 photos"
         self.result_key: str | None = None
         self.mode: FilterMode | None = None
-        self.setWindowTitle("Find person or object" if self.objects else "Find person")
+        self.describe = describe  # feature 010: free text searches the photos' descriptions
+        self.setWindowTitle("Find person, object or description" if describe
+                            else "Find person or object" if self.objects else "Find person")
         lay = QVBoxLayout(self)
         self.edit = QLineEdit()
-        self.edit.setPlaceholderText("Name or object …" if self.objects else "Name …")
+        self.edit.setPlaceholderText("Person, object, or describe the photo (English)" if describe
+                                     else "Name or object …" if self.objects else "Name …")
         completer = QCompleter(sorted(choices.values(), key=str.casefold) + list(self.objects.values()))
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completer.setFilterMode(Qt.MatchFlag.MatchContains)
         self.edit.setCompleter(completer)
-        hint = QLabel("Enter: show this person · Shift+Enter: together with the current filter · "
-                      "Alt+Enter: either · Esc: cancel")
+        hint = QLabel(("Enter: show this person or object, otherwise search the photos' descriptions · "
+                       if describe else "Enter: show this person · ")
+                      + "Shift+Enter: together with the current filter · Alt+Enter: either · Esc: cancel")
         hint.setObjectName("dim")
         hint.setWordWrap(True)
         lay.addWidget(self.edit)
@@ -65,7 +69,7 @@ class PersonFindDialog(QDialog):
             self.mode = (FilterMode.ALL if mods & Qt.KeyboardModifier.ShiftModifier
                          else FilterMode.ANY if mods & Qt.KeyboardModifier.AltModifier else None)
             self.result_key = match_first(self.edit.text(), self.choices, self.objects)
-            if self.result_key is not None:
-                self.accept()
+            if self.result_key is not None or (self.describe and self.edit.text().strip()):
+                self.accept()  # no person or object: the text is searched in the descriptions
             return
         super().keyPressEvent(event)

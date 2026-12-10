@@ -86,6 +86,7 @@ class FolderMixin(WindowBase):
         people = self.people
         rejects = self.rejects
         subjects = self.subjects
+        descriptions = self.descriptions
 
         def work() -> FolderSession:
             pending_saves.result()  # groups saved for the previous folder are in the catalog first
@@ -101,6 +102,7 @@ class FolderMixin(WindowBase):
             extra["people"] = people.load(SessionStore.key(folder), session.items)
             extra["rejects"] = rejects.load(folder)
             extra["subjects"] = subjects.load(folder)
+            extra["descriptions"] = descriptions.load(folder)
             if stored:
                 extra["grouping"] = suggest(session.items, descs, keep=extra["stored"],
                                             folder=SessionStore.key(folder), stacks=extra["stacks"])
@@ -175,6 +177,8 @@ class FolderMixin(WindowBase):
         self.people.folder_loaded(SessionStore.key(session.folder_path), extra.get("people"))
         self.subjects.folder_loaded(SessionStore.key(session.folder_path), session.items, extra.get("subjects"))
         self.rejects.folder_loaded(SessionStore.key(session.folder_path), session.items, extra.get("rejects"))
+        self.descriptions.folder_loaded(session.items, extra.get("descriptions"))  # feature 010
+        self.proxy.set_text_matches(None)
         if self._pending_person_filter is not None:
             self.proxy.person_filter = PersonFilter(frozenset({self._pending_person_filter}))
             self._last_person_filter = self.proxy.person_filter

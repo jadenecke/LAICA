@@ -40,6 +40,7 @@ def window(qtbot, tmp_path: Path) -> Iterator[MainWindow]:  # noqa: ANN001
     store.set_setting("rejects.level", "off")
     # Feature 007: no subject analysis unless a test asks (tests store synthetic results instead).
     store.set_setting("subjects.enabled", "false")
+    store.set_setting("descriptions.enabled", "false")  # feature 010: tests that need it store results
     gc_guard.install(app)  # as in laica.app.create_app
     registry = ActionRegistry()
     w = MainWindow(store, registry)

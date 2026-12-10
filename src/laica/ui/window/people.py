@@ -345,10 +345,12 @@ class PeopleMixin(WindowBase):
         choices = {k: self.people.label(k) for keys in self.people.item_persons.values() for k in keys}
         choices.update({pid: p.name for pid, p in self.people.persons.items()})
         objects = self.object_choices()
-        if not choices and not objects:
+        describe = self.descriptions.enabled  # feature 010: free text searches the descriptions
+        if not choices and not objects and not describe:
             self.notify("No people or objects found in this folder yet", 2500)
             return
         override = getattr(self, "_find_override", None)
+        text = ""
         if override is not None:
             from laica.ui.person_find import match_first
 
@@ -357,12 +359,15 @@ class PeopleMixin(WindowBase):
         else:
             from laica.ui.person_find import PersonFindDialog
 
-            dialog = PersonFindDialog(self, choices, objects)
+            dialog = PersonFindDialog(self, choices, objects, describe=describe)
             if dialog.exec() != PersonFindDialog.DialogCode.Accepted:
                 return
-            key, mode = dialog.result_key, dialog.mode
+            key, mode, text = dialog.result_key, dialog.mode, dialog.edit.text()
         if key is None:
-            self.notify("No person or object with that name", 2000)
+            if " ".join(text.split()):
+                self.text_search(text)  # Enter on free text: a text search (feature 010)
+            else:
+                self.notify("No person or object with that name", 2000)
             return
         self.filter_by_person(key, mode)
 
@@ -422,6 +427,19 @@ class PeopleMixin(WindowBase):
         if on:
             self.subjects.start()
         self.notify("Subject and object recognition " + ("on" if on else "off"), 2000)
+
+    def set_descriptions_enabled(self, on: bool) -> None:
+        """Feature 010: describing photos on / off (Settings ▸ AI and people)."""
+        self.store.set_setting("descriptions.enabled", "true" if on else "false")
+        self.descriptions.reload_settings()
+        if not on and self.proxy.text_matches is not None:
+            self._apply_filter(lambda: self.proxy.set_text_matches(None))
+            self.descriptions.clear_search()
+        if self.grouping is not None:
+            self.show_grouping(self.grouping)
+        self.update_sidebar_description()
+        if on:
+            self.descriptions.start()
 
     def open_person_library(self) -> None:
         """Mod+Shift+P: the People window on "All folders" (the person library)."""

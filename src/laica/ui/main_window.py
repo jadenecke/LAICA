@@ -59,6 +59,7 @@ from laica.imaging.thumbnail_cache import DEFAULT_MEMORY_BYTES, ByteLRU, cache_k
 from laica.platform import reveal
 from laica.platform.paths import app_cache_dir
 from laica.ui.compare_view import CompareView
+from laica.ui.descriptions import DescriptionsController
 from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import (
     TYPE_FILTERS,
@@ -156,6 +157,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             "focus": lambda key, result: self.rejects.on_focus(key, result),
             "subjects": lambda key, result: self.subjects.on_result(key, result),
             "subject_focus": lambda key, result: self.subjects.on_focus(key, result),
+            "describe": lambda key, result: self.descriptions.on_result(key, result),
+            "describe_text": lambda key, result: self.descriptions.on_text_vector(key, result),
             "pano": self._on_pano_result,
             "mask": self._on_mask_result,
         }
@@ -278,6 +281,13 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.subjects = SubjectsController(self)
         self.subjects.on_changed = self.on_subjects_changed
         self.model.suggestion_of = self._suggestion_info
+        # Feature 010: descriptions (vector + sentence per photo), text search, content names
+        self.descriptions = DescriptionsController(self)
+        self.descriptions.on_changed = self.on_descriptions_changed
+        self.descriptions.on_search = self.show_search
+        self._search_label = ""  # the active search, for the filter item
+        self._search_pending = 0
+        self.sidebar.description_word.connect(self.text_search)
         self._mask_cache: OrderedDict[str, QImage] = OrderedDict()
         # Folder-wide information and background work in the status bar (change request)
         self.status = StatusPanel(self, lambda aid: self.registry.action(aid).shortcut_label())
@@ -295,12 +305,14 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             "Checking sharpness and exposure": lambda: len(self.rejects._pending),  # noqa: SLF001
             "Checking faces for focus": lambda: len(self.rejects._focus_pending),  # noqa: SLF001
             "Checking subjects for focus": lambda: len(self.subjects._focus_pending),  # noqa: SLF001
+            "Describing photos": lambda: len(self.descriptions._pending),  # noqa: SLF001
         }, waiting={
             "Reading photo details": lambda: self._analysis_open() and not self.metadata_settled,
             "Grouping similar photos": lambda: self._analysis_open() and bool(self.descriptors_missing()),
             "Finding faces": self._faces_waiting,
             "Recognising subjects and objects": self._subjects_waiting,
             "Checking sharpness and exposure": self._quality_waiting,
+            "Describing photos": self._descriptions_waiting,
         })
         self._task_timer = QTimer(self)
         self._task_timer.setInterval(300)
@@ -562,7 +574,12 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         r.register("people.ignore", "Ignore these faces", ["Delete", "Backspace"], [P], self.ignore_person_row,
                    group="People")
         r.register("people.leave", "Back to the photos", ["Escape"], [P], self.leave_people, group="People")
-        r.register("people.find", "Find person or object…", ["Mod+F"], [G, L], self.find_person, group="People")
+        r.register("people.find", "Find person, object or description…", ["Mod+F"], [G, L], self.find_person,
+                   group="People")
+        # Feature 010: describing photos (contracts/keyboard-shortcuts.md)
+        r.register("describe.similar", "Similar photos", ["Alt+S"], [G, L], self.similar_photos, group="View")
+        r.register("describe.search_caption", "Search for this photo's description", ["Alt+D"], [G, L],
+                   self.search_caption, group="View")
         r.register("people.filter_toggle", "Person / object filter on / off", ["Mod+9"], [G, L], self.toggle_person_filter,
                    group="People")
         r.register("people.confirm", "Confirm the suggested names in this photo", ["Y"], [G, L],
@@ -721,6 +738,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.add_menu_action("View", "view.key_hints")
         self.add_menu_action("View", "view.sharpness_mask")
         self.add_menu_action("View", "view.subjects_enabled")
+        self.add_menu_action("View", "describe.similar")
+        self.add_menu_action("View", "describe.search_caption")
         self.add_menu_action("View", "view.type_badges")
         self.menus["View"].addSeparator()
         self.add_menu_action("Group", "group.next")
@@ -1108,6 +1127,10 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             self.compare.update()
         elif key == "compare.link_zoom" and self.compare.session is not None:
             self.compare.set_linked(on)
+        elif key == "descriptions.enabled":
+            self.set_descriptions_enabled(on)
+        elif key == "descriptions.group_names" and self.grouping is not None:
+            self.show_grouping(self.grouping)
 
     def set_rating(self, rating: int) -> None:
         """Rate the selected item(s); never auto-advances (FR-012)."""
