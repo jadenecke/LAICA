@@ -208,6 +208,10 @@ _PLAIN = {
     "perspective", "angle", "close", "background", "foreground", "overall", "look", "looking", "giving",
     "creating", "made", "set", "slightly", "very", "both", "can", "could", "may", "might", "her", "his",
     "out", "not", "all", "any", "more", "most", "than", "then", "what", "where", "who", "whose",
+    "composed", "consists", "consisting", "featuring", "features", "feature", "include", "includes",
+    "including", "arranged", "placed", "covered", "filled", "shades", "tones", "colors", "colours",
+    "color", "colour", "colored", "coloured", "design", "piece", "part", "area", "surface", "texture",
+    "scene", "setting", "atmosphere", "effect", "unique", "interesting", "beautiful", "nice",
 }
 
 
