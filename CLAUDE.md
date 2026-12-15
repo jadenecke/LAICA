@@ -171,7 +171,7 @@ implemented.
   cache, queue, selected photo first, searches) over `core/descriptions.DescriptionIndex`;
   `core/text_search.py` (score minus the neutral prompt "a photo", similar photos); content names
   (`Grouping.content_names`, set in `show_grouping`; `display_name` = user name → content → time).
-  Catalog schema v6 adds `item_description`. A search is a proxy filter (`set_text_matches`, match
+  Catalog schema v6 adds `item_description` (v7: `detail`, the `<DETAILED_CAPTION>` shown in the sidebar; the short caption names groups). Content names are unique per folder (distinguishing word → time → number). A search is a proxy filter (`set_text_matches`, match
   order, no group bands); Escape clears it. UI tests run with `descriptions.enabled = false` unless a
   test stores results (`tests/ui/test_text_search.py` stubs job submission; the models never run
   there); model tests are marked `models` and skip without the files.

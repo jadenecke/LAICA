@@ -251,7 +251,8 @@ class Sidebar(QScrollArea):
         self.subjects_line.setObjectName("subjects")
         self.subjects_line.setWordWrap(True)
         self.subjects_line.setVisible(False)
-        # Feature 010: the photo's description, one sentence, visibly a suggestion; words are links
+        # Feature 010: the photo's description (the detailed one when there is one), visibly a
+        # suggestion; words are links
         self.description_line = QLabel("")
         self.description_line.setObjectName("dim")
         self.description_line.setWordWrap(True)
@@ -367,7 +368,7 @@ class Sidebar(QScrollArea):
         self.type_evidence.setVisible(bool(evidence))
 
     def set_description(self, text: str | None, pending: bool = False) -> None:
-        """Feature 010: the sentence (None: hidden; ``pending``: "Describing…")."""
+        """Feature 010: the description (None: hidden; ``pending``: "Describing…")."""
         import html
         import re
 

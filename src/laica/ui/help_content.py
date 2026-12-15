@@ -197,14 +197,15 @@ as well as persons (“dog”). The settings or the View menu switch it off — 
 works as before.</p>
 
 <h3>9b. Descriptions and search</h3>
-<p>LAICA describes every photo in one short English sentence, on this computer (it takes a while
-in the background; the selected photo comes first). The sentence is in the sidebar's Type section —
-a suggestion, not a label; click a word to search for it, or {key:describe.search_caption} to
-search for the whole sentence. {key:people.find} also takes free text (“rings on hands”,
+<p>LAICA describes every photo in a few English sentences, on this computer (it takes a while
+in the background; the selected photo comes first). The description is in the sidebar's Type
+section — a suggestion, not a label; click a word to search for it, or
+{key:describe.search_caption} to search for its short summary. {key:people.find} also takes free text (“rings on hands”,
 “dog jumping into water”): the gallery shows the photos that match, best first, and
 {key:filter.clear} brings all back. {key:describe.similar} shows the photos most like the
 selected one, from any group. Groups without your own name are named by what they show
-(“Beach at sunset”). Searches work in English. The settings switch descriptions and content names
+(“Beach at sunset”); when two groups would get the same name, a telling word or the start time is
+added (“Rug on a wooden floor · checkered”). Searches work in English. The settings switch descriptions and content names
 off. The two description models (about 475 MB) are downloaded once, only when you agree: LAICA
 asks at start-up when they are missing (View ▸ “Download description models…” asks again);
 nothing about your photos is sent.</p>

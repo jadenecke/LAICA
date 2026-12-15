@@ -329,3 +329,19 @@ def test_no_content_name_until_every_photo_is_described(qtbot, window: MainWindo
     window.descriptions.store_results([(keys[3], BEACH, "A beach.")])
     g = window.grouping
     assert g is not None and g.display_name(g.groups[1]) == "Beach"
+
+
+def test_sidebar_shows_the_detailed_description_when_there_is_one(qtbot, window: MainWindow,  # noqa: ANN001
+                                                                  tmp_path: Path) -> None:
+    folder = photos(tmp_path, 2)
+    keys = seed(window, folder, {0: (photo(DOG, 0.3, 0.2), "A dog."), 1: (photo(BEACH, 0.3, 0.2), "A beach.")})
+    opened(qtbot, window, folder)
+    window.descriptions.store_results([(keys[0], photo(DOG, 0.3, 0.2), "A dog.", "A brown dog lying on grass.")])
+    window.gallery.list.select_row(window.proxy.row_of(keys[0]) or 0)
+    window.update_sidebar()
+    assert window.sidebar.description_text == "A brown dog lying on grass."
+    window.gallery.list.select_row(window.proxy.row_of(keys[1]) or 0)
+    window.update_sidebar()
+    assert window.sidebar.description_text == "A beach."  # no detail: the sentence
+    stored = window.store.load_descriptions(folder)
+    assert stored[keys[0]][4] == "A brown dog lying on grass."

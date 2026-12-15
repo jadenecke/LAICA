@@ -275,25 +275,26 @@ def subject_batch_task(items: list[Item], folder: Path, gpu: bool = True) -> lis
 DESCRIPTION_EDGE = 1024  # long edge of the preview the description models see (feature 010)
 
 
-def description_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, bytes | None, str]]:
-    """Image vector and English sentence of several photos (feature 010, research R4): ``(item key,
-    signature, packed vector, caption)`` per item; vector ``None`` if the photo cannot be read or a
-    model fails. Never raises for one item. Runs in the analysis process."""
+def description_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, bytes | None, str, str]]:
+    """Image vector, English sentence and detailed description of several photos (feature 010,
+    research R4): ``(item key, signature, packed vector, caption, detail)`` per item; vector
+    ``None`` if the photo cannot be read or a model fails. Never raises for one item. Runs in the
+    analysis process."""
     import laica.imaging.description_models as description_models
     from laica.core.descriptions import pack
 
-    out: list[tuple[str, str, bytes | None, str]] = []
+    out: list[tuple[str, str, bytes | None, str, str]] = []
     for it in items:
         try:
             res = load_preview(it, folder, DESCRIPTION_EDGE)
             if isinstance(res, PreviewFailure):
-                out.append((it.base_key, it.signature, None, ""))
+                out.append((it.base_key, it.signature, None, "", ""))
                 continue
-            vector, caption = description_models.describe(res.image)
-            out.append((it.base_key, it.signature, pack(vector), caption))
+            vector, caption, detail = description_models.describe(res.image)
+            out.append((it.base_key, it.signature, pack(vector), caption, detail))
         except Exception:  # noqa: BLE001 - one bad photo must not fail the batch
             log.debug("description failed for %s", it.base_key, exc_info=True)
-            out.append((it.base_key, it.signature, None, ""))
+            out.append((it.base_key, it.signature, None, "", ""))
     return out
 
 

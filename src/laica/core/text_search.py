@@ -16,7 +16,7 @@ from laica.core.descriptions import DescriptionIndex, Vec, normalise
 # Starting values; calibrated on testdata only (T039).
 T_MATCH = 0.03  # score: query similarity minus the neutral prompt's
 T_RAW = 0.20  # raw query similarity
-B_CAPTION = 0.02  # every query word (3+ letters) is in the caption
+B_CAPTION = 0.02  # every query word (3+ letters) is in the caption or the detailed description
 T_SIMILAR = 0.90  # similar photos: image-to-image cosine (testdata/mixed: nearest photo p50 0.99)
 MAX_RESULTS = 500
 MAX_SIMILAR = 100
@@ -54,6 +54,12 @@ def _words(text: str) -> list[str]:
     return [w for w in re.findall(r"[^\W\d_]+", text.lower()) if len(w) >= 3]
 
 
+def _all_in(words: list[str], text: str) -> bool:
+    """Every query word starts a word of the text ("dog" in "dogs", not "car" in "carpet")."""
+    have = set(_words(text))
+    return all(any(h.startswith(w) and len(h) - len(w) <= 2 for h in have) for w in words)
+
+
 def text_matches(index: DescriptionIndex, text_vec: Vec, neutral_vec: Vec, query: str,
                  order: Mapping[str, int] | None = None, pending: int = 0) -> Search:
     """Matches for ``query`` (contracts/search-and-names.md "Text search")."""
@@ -64,8 +70,8 @@ def text_matches(index: DescriptionIndex, text_vec: Vec, neutral_vec: Vec, query
     score = raw - index.matrix @ n
     words = _words(query)
     if words:
-        bonus = np.array([B_CAPTION if all(w in (index.captions.get(k) or "").lower() for w in words) else 0.0
-                          for k in index.keys], dtype=np.float32)
+        bonus = np.array([B_CAPTION if _all_in(words, index.text_of(k)) else 0.0 for k in index.keys],
+                         dtype=np.float32)
         score = score + bonus
     ok = (score >= T_MATCH) & (raw >= T_RAW)
     pos = order or {}

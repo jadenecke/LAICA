@@ -53,4 +53,4 @@ class FakeTextEncoder:
 def store_descriptions(store: SessionStore, folder: Path, rows: Mapping[str, tuple[str, Vec, str]],
                        model: str = MODEL_ID) -> None:
     """``key → (signature, vector, caption)`` straight into the catalog (items must exist)."""
-    store.save_descriptions(folder, [(k, sig, model, pack(v), cap) for k, (sig, v, cap) in rows.items()])
+    store.save_descriptions(folder, [(k, sig, model, pack(v), cap, "") for k, (sig, v, cap) in rows.items()])

@@ -51,7 +51,7 @@ from laica.platform.paths import normalise_folder_path
 if TYPE_CHECKING:
     from laica.core.export import ExportPlan, ExportResult
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Version 1 (features 001, 002). Version 2 (feature 003) only adds tables (_SCHEMA_V2), so a
 # version-1 catalog is upgraded in place by creating them.
@@ -274,12 +274,21 @@ CREATE TABLE IF NOT EXISTS item_description (
     model        TEXT NOT NULL,
     vector       BLOB NOT NULL,
     caption      TEXT NOT NULL,
+    detail       TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (folder_path, base_key),
     FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
 );
 """
 
 _SCHEMA = SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4 + _SCHEMA_V5 + _SCHEMA_V6
+
+
+def _migrate_v7(conn: sqlite3.Connection) -> None:
+    """item_description.detail (feature 010, data-model.md Description.detail): v6 rows get ""
+    and are described again (their model id is older)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(item_description)")}
+    if "detail" not in cols:
+        conn.execute("ALTER TABLE item_description ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
 
 
 def _migrate_v4(conn: sqlite3.Connection) -> None:
@@ -359,6 +368,7 @@ class SessionStore:
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(_SCHEMA)
             _migrate_v4(conn)
+            _migrate_v7(conn)
             if version < SCHEMA_VERSION:
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("PRAGMA foreign_keys=ON")
@@ -1036,25 +1046,28 @@ class SessionStore:
 
     # -- descriptions (feature 010, data-model.md Description) ----------------------------------------
 
-    def load_descriptions(self, folder: Path) -> dict[str, tuple[str, str, bytes, str]]:
-        """``item key → (signature, model, packed vector, caption)``."""
+    def load_descriptions(self, folder: Path) -> dict[str, tuple[str, str, bytes, str, str]]:
+        """``item key → (signature, model, packed vector, caption, detail)``."""
         fkey = self.key(folder)
         with self._lock:
             rows = self._conn.execute(
-                "SELECT base_key, signature, model, vector, caption FROM item_description WHERE folder_path=?",
+                "SELECT base_key, signature, model, vector, caption, detail FROM item_description "
+                "WHERE folder_path=?",
                 (fkey,)).fetchall()
-        return {r["base_key"]: (r["signature"], r["model"], bytes(r["vector"]), r["caption"]) for r in rows}
+        return {r["base_key"]: (r["signature"], r["model"], bytes(r["vector"]), r["caption"], r["detail"])
+                for r in rows}
 
-    def save_descriptions(self, folder: Path, rows: Sequence[tuple[str, str, str, bytes, str]]) -> None:
-        """Store ``(item key, signature, model, packed vector, caption)`` rows in one transaction."""
+    def save_descriptions(self, folder: Path, rows: Sequence[tuple[str, str, str, bytes, str, str]]) -> None:
+        """Store ``(item key, signature, model, packed vector, caption, detail)`` rows in one
+        transaction."""
         if not rows:
             return
         fkey = self.key(folder)
         with self._tx() as c:
             known = {r["base_key"] for r in c.execute("SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
             c.executemany(
-                "INSERT OR REPLACE INTO item_description(folder_path, base_key, signature, model, vector, caption) "
-                "VALUES (?,?,?,?,?,?)", [(fkey, *r) for r in rows if r[0] in known])
+                "INSERT OR REPLACE INTO item_description(folder_path, base_key, signature, model, vector, caption, "
+                "detail) VALUES (?,?,?,?,?,?,?)", [(fkey, *r) for r in rows if r[0] in known])
 
     def load_subject_focus(self, folder: Path) -> dict[str, tuple[str, float]]:
         """``item key → (signature, focus)``; NaN focus: too few edges to judge."""

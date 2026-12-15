@@ -70,7 +70,8 @@ folder only after you have reviewed and confirmed a list of them.
 - Used for "Subject out of focus", for grouping, and to find photos by object ("dog").
 
 **Descriptions and search**
-- One short English sentence per photo in the sidebar ("Two people walking on a beach at sunset").
+- A detailed English description of each photo in the sidebar ("Two people walking on a beach at
+  sunset. The sky is orange …"); groups are named by a short summary, unique in the folder.
 - Find photos by describing them (Ctrl/⌘+F: "rings on hands"), or show the photos most like the
   selected one (Alt+S). Groups are named by what they show unless you named them.
 

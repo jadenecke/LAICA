@@ -19,7 +19,15 @@ from pathlib import Path
 import numpy as np
 
 from laica.core import text_search as ts
-from laica.core.descriptions import Description, DescriptionIndex, name_from, pack, unpack
+from laica.core.descriptions import (
+    Description,
+    DescriptionIndex,
+    clean_caption,
+    clean_detail,
+    name_from,
+    pack,
+    unpack,
+)
 from laica.core.scanner import scan_folder
 from laica.imaging import description_models as dm
 from laica.imaging.decode_pool import DESCRIPTION_EDGE
@@ -29,18 +37,18 @@ TERMS = ["person", "dog", "cat", "car", "building", "tree", "flower", "sky", "fo
          "window", "sofa", "carpet", "book", "plant", "water", "street", "night", "close up"]
 
 
-def describe(folder: Path, cache: Path) -> dict[str, tuple[np.ndarray, str]]:
+def describe(folder: Path, cache: Path) -> dict[str, tuple[np.ndarray, str, str]]:
     data: dict[str, dict[str, str]] = json.loads(cache.read_text()) if cache.is_file() else {}
     items = sorted(scan_folder(folder), key=lambda it: it.base_key)
     t0, n = time.perf_counter(), 0
     for it in items:
-        if it.base_key in data:
+        if it.base_key in data and "d" in data[it.base_key]:
             continue
         res = load_preview(it, folder, DESCRIPTION_EDGE)
         if isinstance(res, PreviewFailure):
             continue
-        vec, cap = dm.describe(res.image)
-        data[it.base_key] = {"v": base64.b64encode(pack(vec)).decode(), "c": cap}
+        vec, cap, detail = dm.describe(res.image)
+        data[it.base_key] = {"v": base64.b64encode(pack(vec)).decode(), "c": cap, "d": detail}
         n += 1
         if n % 20 == 0:
             cache.write_text(json.dumps(data))
@@ -48,7 +56,31 @@ def describe(folder: Path, cache: Path) -> dict[str, tuple[np.ndarray, str]]:
     cache.write_text(json.dumps(data))
     if n:
         print(f"described {n} photos, {(time.perf_counter() - t0) / n:.2f} s each", file=sys.stderr)
-    return {k: (unpack(base64.b64decode(v["v"])), v["c"]) for k, v in data.items()}
+    return {k: (unpack(base64.b64decode(v["v"])), v["c"], v.get("d", "")) for k, v in data.items()}
+
+
+def group_names(folder: Path, idx: DescriptionIndex) -> dict[str, tuple[str, str]]:
+    """Content names of LAICA's suggested groups of the folder (as the window builds them)."""
+    import dataclasses
+
+    from laica.core.descriptions import GroupRef, content_names
+    from laica.core.grouping import suggest
+    from laica.core.metadata import read_metadata
+    from laica.core.similarity import compute_descriptor
+
+    items = [dataclasses.replace(it, capture_time=read_metadata(it, folder).capture_time)
+             for it in sorted(scan_folder(folder), key=lambda it: it.base_key)]
+    by_key = {it.base_key: it for it in items}
+    desc = {}
+    for it in items:
+        res = load_preview(it, folder, 512)
+        desc[it.base_key] = None if isinstance(res, PreviewFailure) else compute_descriptor(res.image)
+    refs = []
+    for g in suggest(items, desc).groups:
+        t = by_key[g.members[0]].capture_time
+        refs.append(GroupRef(g.id, tuple(g.members), t.strftime("%Y-%m-%d") if t else "",
+                             t.strftime("%H-%M") if t else ""))
+    return content_names(refs, idx)
 
 
 def main() -> None:
@@ -56,16 +88,21 @@ def main() -> None:
     ap.add_argument("folder", type=Path)
     ap.add_argument("--cache", type=Path, required=True)
     ap.add_argument("--terms", default=",".join(TERMS))
-    ap.add_argument("--captions", action="store_true", help="print every caption and its name")
+    ap.add_argument("--captions", action="store_true", help="print every caption, its name and the detail")
+    ap.add_argument("--groups", action="store_true", help="the content names of the suggested groups")
     args = ap.parse_args()
     if not str(args.folder.resolve()).startswith(str((Path.cwd() / "testdata").resolve())):
         raise SystemExit("testdata only")
     rows = describe(args.folder, args.cache)
     idx = DescriptionIndex()
-    idx.add(Description(k, "", v, c) for k, (v, c) in rows.items())
+    idx.add(Description(k, "", v, clean_caption(c), clean_detail(d)) for k, (v, c, d) in rows.items())
     if args.captions:
         for k in idx.keys:
-            print(f"{k}: {idx.captions[k]}  →  {name_from(idx.captions[k])!r}")
+            print(f"{k}: {idx.captions[k]}  →  {name_from(idx.captions[k])!r}\n      {idx.details[k]}")
+    if args.groups:
+        names = group_names(args.folder, idx)
+        for gid, (name, src) in names.items():
+            print(f"group {gid}: {name}  (from {src})")
     neutral = dm.text_vector(ts.NEUTRAL_PROMPT)
     raw_all = []
     for term in args.terms.split(","):

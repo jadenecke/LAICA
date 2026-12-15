@@ -72,3 +72,11 @@ def test_similar_photos() -> None:
     s = similar_matches(idx, "me")
     assert s is not None and s.kind is SearchKind.SIMILAR and s.keys == ["me", "twin", "close"]
     assert similar_matches(idx, "missing") is None
+
+
+def test_query_words_match_whole_words_of_caption_or_detail() -> None:
+    from laica.core.text_search import _all_in
+
+    assert _all_in(["dog"], "Two dogs on a beach.")
+    assert not _all_in(["car"], "A close up of a carpet.")
+    assert _all_in(["grey", "rug"], "A rug. A grey rug on the floor.")

@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 
 DIM = 512
 # Both model versions (research R1, R2); another value means "describe again".
-MODEL_ID = "clip-vitb32-datacompxl-int8+florence2-base-int8:1"
+MODEL_ID = "clip-vitb32-datacompxl-int8+florence2-base-int8:2"  # :2 adds the detailed description
 
 Vec = NDArray[np.float32]
 
@@ -27,6 +27,7 @@ class Description:
     signature: str
     vector: Vec  # data-model.md Description.vector: 512, L2-normalised
     caption: str  # data-model.md Description.caption: one sentence, stripped
+    detail: str = ""  # data-model.md Description.detail: two or three sentences ("" = none)
 
 
 def normalise(v: NDArray[np.floating]) -> Vec:
@@ -60,6 +61,22 @@ def clean_caption(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
+_DETAIL_LEADS = ("the image shows ", "this image shows ", "the image is ", "the picture shows ",
+                 "in this image, ", "in the image, ")
+
+
+def clean_detail(text: str) -> str:
+    """The detailed description without "The image shows" at the start (the sidebar says it is a
+    description); sentences as the model wrote them."""
+    text = " ".join(re.sub(r"<[^>]*>", " ", text).split())
+    low = text.lower()
+    for lead in _DETAIL_LEADS:
+        if low.startswith(lead) and len(text) > len(lead):
+            text = text[len(lead):]
+            break
+    return clean_caption(text)
+
+
 class DescriptionIndex:
     """The described photos of one folder: keys, an ``n × 512`` matrix and the captions."""
 
@@ -68,16 +85,17 @@ class DescriptionIndex:
         self._row: dict[str, int] = {}
         self.matrix: Vec = np.zeros((0, DIM), dtype=np.float32)
         self.captions: dict[str, str] = {}
+        self.details: dict[str, str] = {}
         self.signatures: dict[str, str] = {}
 
     @classmethod
-    def from_rows(cls, rows: Mapping[str, tuple[str, str, bytes, str]], current: Mapping[str, str],
+    def from_rows(cls, rows: Mapping[str, tuple[str, str, bytes, str, str]], current: Mapping[str, str],
                   model: str = MODEL_ID) -> DescriptionIndex:
         """Rows from the catalog; only those whose signature and model still match ``current``
         (item key → signature) are kept (data-model.md Description.signature, .model)."""
         idx = cls()
-        idx.add(Description(k, sig, unpack(blob), caption)
-                for k, (sig, m, blob, caption) in rows.items()
+        idx.add(Description(k, sig, unpack(blob), caption, detail)
+                for k, (sig, m, blob, caption, detail) in rows.items()
                 if m == model and current.get(k) == sig)
         return idx
 
@@ -92,6 +110,7 @@ class DescriptionIndex:
                 new.append(normalise(d.vector))
                 self.keys.append(d.key)
             self.captions[d.key] = d.caption
+            self.details[d.key] = d.detail
             self.signatures[d.key] = d.signature
         if new:
             self.matrix = np.vstack([self.matrix, np.stack(new)]).astype(np.float32)
@@ -108,6 +127,13 @@ class DescriptionIndex:
 
     def caption_of(self, key: str) -> str | None:
         return self.captions.get(key)
+
+    def detail_of(self, key: str) -> str | None:
+        return self.details.get(key)
+
+    def text_of(self, key: str) -> str:
+        """Caption and detailed description together (for matching words)."""
+        return f"{self.captions.get(key) or ''} {self.details.get(key) or ''}"
 
     def row_of(self, key: str) -> int | None:
         return self._row.get(key)
@@ -171,17 +197,61 @@ class GroupRef:
     time_label: str  # e.g. "18-40"
 
 
+# Words that never tell two groups apart (function words and what every description says).
+_PLAIN = {
+    "the", "and", "with", "are", "was", "were", "has", "have", "been", "being", "its", "this", "that",
+    "these", "those", "there", "their", "them", "they", "which", "while", "from", "into", "onto", "over",
+    "under", "above", "below", "behind", "front", "side", "top", "bottom", "left", "right", "center",
+    "centre", "middle", "near", "next", "around", "against", "also", "some", "other", "each", "one",
+    "two", "three", "several", "various", "variety", "different", "image", "picture", "photo", "shows",
+    "shown", "appears", "appear", "seems", "seem", "likely", "possibly", "visible", "taken", "view",
+    "perspective", "angle", "close", "background", "foreground", "overall", "look", "looking", "giving",
+    "creating", "made", "set", "slightly", "very", "both", "can", "could", "may", "might", "her", "his",
+    "out", "not", "all", "any", "more", "most", "than", "then", "what", "where", "who", "whose",
+}
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z]+", text.lower()) if len(w) >= 3 and w not in _PLAIN]
+
+
+def _distinguishing(groups: Sequence[list[str]], index: DescriptionIndex, name: str) -> list[str]:
+    """Per group (its member keys), a word of its descriptions that the others' do not share
+    ("" when there is none): a word in at least half of the group's photos and in under half of
+    every other group's photos; the most common one, ties in the order of the first description."""
+    taken = set(_words(name))
+    shares: list[dict[str, float]] = []
+    for keys in groups:
+        count: dict[str, int] = {}
+        for k in keys:
+            for w in dict.fromkeys(_words(index.text_of(k))):
+                count[w] = count.get(w, 0) + 1
+        shares.append({w: c / len(keys) for w, c in count.items() if w not in taken})
+    out: list[str] = []
+    for i, keys in enumerate(groups):
+        order: dict[str, int] = {}
+        for n, w in enumerate(_words(index.text_of(keys[0]))):
+            order.setdefault(w, n)
+        best = [w for w, share in shares[i].items() if share >= 0.5
+                and all(other.get(w, 0.0) < 0.5 for j, other in enumerate(shares) if j != i)]
+        best.sort(key=lambda w: (-shares[i][w], order.get(w, 1 << 20), w))
+        out.append(best[0] if best else "")
+    return out
+
+
 def content_names(groups: Sequence[GroupRef], index: DescriptionIndex,
                   representative: Callable[[str], str] | None = None) -> dict[str, tuple[str, str]]:
     """``group id → (name, source key)`` for groups whose members are all described.
 
     The source is the member closest to the group's mean vector (data-model.md
-    Content name.source_key); neighbouring groups of the same day with the same name get their
-    start time appended (Content name.name). ``representative`` maps a member key to the key
-    whose description counts (a stack's cover); default: the key itself.
+    Content name.source_key). Names are unique in the folder (Content name.name): groups with
+    the same name get a word that tells them apart ("Rug on a wooden floor · checkered"), else
+    their start time; a number when even that repeats. ``representative`` maps a member key to
+    the key whose description counts (a stack's cover); default: the key itself.
     """
     rep = representative or (lambda k: k)
     out: dict[str, tuple[str, str]] = {}
+    members: dict[str, list[str]] = {}
     for g in groups:
         keys = list(dict.fromkeys(rep(k) for k in g.members))
         if not keys or any(k not in index for k in keys):
@@ -192,13 +262,24 @@ def content_names(groups: Sequence[GroupRef], index: DescriptionIndex,
         name = name_from(index.caption_of(source) or "")
         if name:
             out[g.group_id] = (name, source)
-    named = [g for g in groups if g.group_id in out]
-    clash: set[str] = set()
-    for a, b in zip(named, named[1:], strict=False):
-        if a.day == b.day and out[a.group_id][0].lower() == out[b.group_id][0].lower():
-            clash.update((a.group_id, b.group_id))
-    for g in named:
-        if g.group_id in clash:
-            name, source = out[g.group_id]
-            out[g.group_id] = (f"{name} {g.time_label}", source)
+            members[g.group_id] = [source, *(k for k in keys if k != source)]
+    by_name: dict[str, list[GroupRef]] = {}
+    for g in groups:
+        if g.group_id in out:
+            by_name.setdefault(out[g.group_id][0].lower(), []).append(g)
+    for same in by_name.values():
+        if len(same) < 2:
+            continue
+        name = out[same[0].group_id][0]
+        words = _distinguishing([members[g.group_id] for g in same], index, name)
+        for g, word in zip(same, words, strict=True):
+            out[g.group_id] = (f"{name} · {word or g.time_label}", out[g.group_id][1])
+    seen: dict[str, int] = {}
+    for g in groups:  # still the same (e.g. the same start time on two days): number them
+        if g.group_id not in out:
+            continue
+        name, source = out[g.group_id]
+        n = seen[name.lower()] = seen.get(name.lower(), 0) + 1
+        if n > 1:
+            out[g.group_id] = (f"{name} ({n})", source)
     return out

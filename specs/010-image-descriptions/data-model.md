@@ -10,8 +10,9 @@
 | `model` | text | `"<clip id>+<caption id>"`; another value → re-analysed (model update) |
 | `vector` | 512 × float16 | image vector, L2-normalised (research R1) |
 | `caption` | text | one English sentence, ≤ 24 tokens, stripped; may be empty when the model gave nothing |
+| `detail` | text | the detailed description (`<DETAILED_CAPTION>`, ≤ 64 tokens, leading "The image shows" dropped); "" when none (rows of schema v6) |
 
-Stored in catalog table `item_description` (schema v6), primary key (`folder_path`, `item_key`).
+Stored in catalog table `item_description` (schema v6; v7 adds `detail`, model id `:2`, so v6 rows are described again), primary key (`folder_path`, `item_key`).
 Loaded per folder into `DescriptionIndex` (keys, a `n × 512` float32 matrix, captions).
 
 ## Search (in memory, not stored)
@@ -32,7 +33,7 @@ New results while active re-run the search (debounced, 500 ms), keeping the sele
 |-------|------|------|
 | `group_id` | text | |
 | `source_key` | text | the photo whose vector is closest to the group's mean vector |
-| `name` | text | `name_from(caption)`, ≤ 4 content words; time appended when a neighbour has the same name |
+| `name` | text | `name_from(caption)`, ≤ 4 content words; unique in the folder: a distinguishing word, else the start time, else a number (contracts/search-and-names.md) |
 
 Shown only when every photo of the group has a description, `descriptions.group_names` is on and
 the group has no user name. Never stored; user renames are stored as today.

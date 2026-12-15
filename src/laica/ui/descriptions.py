@@ -21,6 +21,7 @@ from laica.core.descriptions import (
     DescriptionIndex,
     Vec,
     clean_caption,
+    clean_detail,
     pack,
     unpack,
 )
@@ -49,7 +50,7 @@ class DescriptionsController:
         self._pending: set[str] = set()
         self._first: set[str] = set()  # asked for first (the selected photo)
         self._batches: dict[str, list[str]] = {}
-        self._buffer: list[tuple[str, str, str, bytes, str]] = []
+        self._buffer: list[tuple[str, str, str, bytes, str, str]] = []
         self.enabled = True
         self.models_ok: bool | None = None  # checked once, lazily
         self.missing_noted = False
@@ -118,6 +119,12 @@ class DescriptionsController:
             return None
         return self.index.caption_of(key)
 
+    def detail(self, key: str) -> str | None:
+        """The detailed description (None: off or not described; "" when there is none)."""
+        if not self.enabled:
+            return None
+        return self.index.detail_of(key)
+
     def described(self, key: str) -> bool:
         return key in self.index or key in self.unreadable
 
@@ -179,20 +186,20 @@ class DescriptionsController:
         if gen != self.w._generation:  # noqa: SLF001
             return
         new: list[Description] = []
-        for item_key, sig, blob, caption in rows:
+        for item_key, sig, blob, caption, detail in rows:
             self._pending.discard(item_key)
             if item_key in self.index:
                 continue  # described twice (asked first while queued): the first result counts
             if blob is None:
                 self.unreadable.add(item_key)
                 continue
-            text = clean_caption(caption)
+            text, more = clean_caption(caption), clean_detail(detail)
             try:
-                new.append(Description(item_key, sig, unpack(blob), text))
+                new.append(Description(item_key, sig, unpack(blob), text, more))
             except ValueError:
                 self.unreadable.add(item_key)
                 continue
-            self._buffer.append((item_key, sig, MODEL_ID, blob, text))
+            self._buffer.append((item_key, sig, MODEL_ID, blob, text, more))
         self.index.add(new)
         if not self._pending or len(self._buffer) >= 32:
             self.flush()
@@ -209,15 +216,17 @@ class DescriptionsController:
             return
         self.w._persist_queue.submit(self.w.store.save_descriptions, session.folder_path, rows)  # noqa: SLF001
 
-    def store_results(self, rows: Sequence[tuple[str, Vec, str]]) -> None:
-        """Results computed elsewhere (tests, tools): kept and saved like described ones."""
+    def store_results(self, rows: Sequence[tuple[str, Vec, str] | tuple[str, Vec, str, str]]) -> None:
+        """Results computed elsewhere (tests, tools): ``(key, vector, caption[, detail])``, kept and
+        saved like described ones."""
         new: list[Description] = []
-        for key, vector, caption in rows:
+        for key, vector, caption, *rest in rows:
             it = self.w.model.item(key)
             if it is None:
                 continue
-            new.append(Description(key, it.signature, vector, caption))
-            self._buffer.append((key, it.signature, MODEL_ID, pack(vector), caption))
+            detail = str(rest[0]) if rest else ""
+            new.append(Description(key, it.signature, vector, caption, detail))
+            self._buffer.append((key, it.signature, MODEL_ID, pack(vector), caption, detail))
         self.index.add(new)
         self.flush()
         self._changed()

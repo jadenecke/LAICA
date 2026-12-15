@@ -10,6 +10,7 @@ from laica.core.descriptions import (
     DescriptionIndex,
     GroupRef,
     clean_caption,
+    clean_detail,
     content_names,
     name_from,
     pack,
@@ -84,10 +85,47 @@ def test_content_names_use_the_most_typical_photo_and_wait_for_all() -> None:
     assert names == {"g1": ("Beach at sunset", "a2")}  # g2: b2 not described yet
 
 
-def test_equal_neighbours_get_the_time() -> None:
+def test_equal_names_get_the_time_when_no_word_tells_them_apart() -> None:
     idx = _index({"a": (axis(1), "A beach."), "b": (axis(1), "The beach."), "c": (axis(1), "A beach.")})
     groups = [GroupRef("g1", ("a",), "d1", "09-00"), GroupRef("g2", ("b",), "d1", "10-00"),
               GroupRef("g3", ("c",), "d2", "11-00")]
     names = content_names(groups, idx)
-    assert names["g1"][0] == "Beach 09-00" and names["g2"][0] == "Beach 10-00"
-    assert names["g3"][0] == "Beach"  # another day
+    # unique in the whole folder, also across days and when not neighbours
+    assert [names[g][0] for g in ("g1", "g2", "g3")] == ["Beach · 09-00", "Beach · 10-00", "Beach · 11-00"]
+
+
+def test_equal_names_get_a_distinguishing_word_from_the_detailed_descriptions() -> None:
+    idx = DescriptionIndex()
+    idx.add([
+        Description("a1", "s", axis(1), "A rug on a wooden floor.", "A rug with a checkered pattern on a floor."),
+        Description("a2", "s", axis(1), "A rug on a wooden floor.", "A checkered rug in a room."),
+        Description("b1", "s", axis(1), "A rug on a wooden floor.", "A grey rug with a dog lying on it."),
+        Description("b2", "s", axis(1), "A rug on a wooden floor.", "A dog sleeping on a grey rug."),
+        Description("c1", "s", axis(1), "A rug on a wooden floor.", "A rug on a floor."),
+    ])
+    groups = [GroupRef("g1", ("a1", "a2"), "d", "09-00"), GroupRef("g2", ("b1", "b2"), "d", "10-00"),
+              GroupRef("g3", ("c1",), "d", "11-00")]
+    names = {g: n for g, (n, _src) in content_names(groups, idx).items()}
+    assert names["g1"] == "Rug on a wooden floor · checkered"
+    assert names["g2"] == "Rug on a wooden floor · grey"  # in both photos, first in the description
+    assert names["g3"] == "Rug on a wooden floor · 11-00"  # nothing of its own
+
+
+def test_names_that_still_repeat_are_numbered() -> None:
+    idx = _index({"a": (axis(1), "A beach."), "b": (axis(1), "A beach.")})
+    groups = [GroupRef("g1", ("a",), "d1", "09-00"), GroupRef("g2", ("b",), "d2", "09-00")]
+    names = content_names(groups, idx)
+    assert names["g1"][0] == "Beach · 09-00" and names["g2"][0] == "Beach · 09-00 (2)"
+
+
+def test_clean_detail_drops_the_image_shows() -> None:
+    assert clean_detail("The image shows a close up of a rug.  The rug is grey") == "A close up of a rug. The rug is grey."
+    assert clean_detail("") == ""
+    assert clean_detail("A dog.") == "A dog."
+
+
+def test_index_keeps_the_detail() -> None:
+    idx = DescriptionIndex()
+    idx.add([Description("a", "s", axis(1), "A rug.", "A grey rug on a floor.")])
+    assert idx.detail_of("a") == "A grey rug on a floor." and "grey" in idx.text_of("a")
+    assert idx.detail_of("b") is None

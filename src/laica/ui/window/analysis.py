@@ -95,7 +95,8 @@ class AnalysisMixin(WindowBase):
         caption = dc.caption(it.base_key)
         if caption is None and not it.missing:
             dc.prioritise(it.base_key)
-        self.sidebar.set_description(caption, pending=caption is None and not it.missing
+        shown = (dc.detail(it.base_key) or caption) if caption is not None else None  # the longer one
+        self.sidebar.set_description(shown, pending=caption is None and not it.missing
                                      and it.base_key not in dc.unreadable)
 
     def refresh_content_names(self) -> None:

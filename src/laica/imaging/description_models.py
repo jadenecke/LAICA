@@ -1,5 +1,5 @@
 """Both description models of one process (feature 010): ``describe(img)`` gives the image vector
-(CLIP) and the English sentence (Florence-2); ``text_vector(text)`` the vector of a search text.
+(CLIP), the English sentence and the detailed description (Florence-2); ``text_vector(text)`` the vector of a search text.
 Created lazily, one instance per process (the analysis process describes, the window encodes
 search texts). ``available()`` checks every bundled file's SHA-256 (contracts/licenses.md).
 """
@@ -42,9 +42,11 @@ def _models() -> tuple[clip_model.ClipModel, cm.CaptionModel]:
         return _clip, _caption
 
 
-def describe(img: Image.Image) -> tuple[Vec, str]:
+def describe(img: Image.Image) -> tuple[Vec, str, str]:
+    """``(image vector, short caption, detailed description)``."""
     clip, caption = _models()
-    return clip.image_vector(img), caption.caption(img)
+    short, detail = caption.describe(img)
+    return clip.image_vector(img), short, detail
 
 
 def text_vector(text: str) -> Vec:

@@ -344,7 +344,7 @@ class SettingsDialog(QDialog):
         # Feature 010: descriptions (search by text) and content names of groups
         self.describe = self._switch(
             lay, "descriptions.enabled", "Describe photos (search by text, similar photos)",
-            "One English sentence per photo in the sidebar; Mod+F also searches the descriptions.")
+            "An English description of each photo in the sidebar; Mod+F also searches the descriptions.")
         self.group_names = self._switch(lay, "descriptions.group_names", "Name groups by their content",
                                         "Your own group names always stay.")
         models_row = QHBoxLayout()
