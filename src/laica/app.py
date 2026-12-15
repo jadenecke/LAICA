@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from laica import __version__
@@ -46,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     app = create_app(argv)
     window = create_window()
     window.show()
+    QTimer.singleShot(0, lambda: window.offer_model_download(startup=True))  # feature 010
     folder = next((a for a in argv[1:] if not a.startswith("-")), None)
     if folder:
         window.open_folder(Path(folder))

@@ -8,6 +8,7 @@ Additions to the licence overview (`src/laica/licenses/`, `tests/unit/test_licen
 | OpenCLIP code used for the export / tokeniser vocabulary (CLIP BPE, OpenAI) | MIT | `CLIP-MIT.txt` |
 | Florence-2-base weights and vocabulary (Microsoft) | MIT | `Florence2-MIT.txt` |
 | ONNX Runtime (all platforms now) | MIT | already `ONNXRuntime-MIT.txt` |
+| truststore (the system's certificates for the model download) | MIT | `truststore-MIT.txt` |
 
 Note for the licence decision (before packaging): the OpenCLIP model card states that "any deployed
 use case of the model … is currently out of scope" (a research recommendation, not a licence

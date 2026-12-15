@@ -63,6 +63,23 @@ class AnalysisMixin(WindowBase):
 
     # -- descriptions and text search (feature 010) ----------------------------------------------
 
+    def offer_model_download(self, startup: bool = False) -> None:
+        """Ask to download missing description models (at start-up: only when describing is on
+        and the user did not choose "Don't ask again")."""
+        self.model_download.offer(startup)
+
+    def models_installed(self) -> None:
+        """The description models arrived: describe the open folder."""
+        dc = self.descriptions
+        dc.models_ok = None
+        dc.missing_noted = False
+        if dc.ready():
+            self.notify("Description models installed — describing the photos", 4000)
+            dc.start()
+        else:
+            self.notify("Description models installed; describing photos is off in the Settings", 5000)
+        self.update_sidebar_description()
+
     def on_descriptions_changed(self) -> None:
         """New descriptions (DescriptionsController, debounced): the sidebar line and the content
         names of groups."""

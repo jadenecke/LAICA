@@ -202,6 +202,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     # Feature 010 (specs/010-image-descriptions/data-model.md, Preferences)
     "descriptions.enabled": "true",
     "descriptions.group_names": "true",
+    "descriptions.download_ask": "true",  # offer to download missing models at start-up
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each
     "view.key_hints": "true",  # US7: key hints in the bottom-left corner
     # Feature 004 (specs/004-image-type-recognition/data-model.md, Preferences)

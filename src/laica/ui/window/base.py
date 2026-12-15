@@ -99,6 +99,7 @@ if TYPE_CHECKING:
     from laica.ui.loupe_view import QUALITY_DEVELOPED, QUALITY_FULL, QUALITY_SCREEN, QUALITY_THUMB
     from laica.ui.loupe_view import QUALITY_FULL, QUALITY_SCREEN, QUALITY_THUMB
     from laica.ui.loupe_view import zoom_percent
+    from laica.ui.model_download import ModelDownloadController
     from laica.ui.people import PeopleController
     from laica.ui.people_board import PeopleBoardDialog
     from laica.ui.people_section import PeopleRow
@@ -200,6 +201,7 @@ if TYPE_CHECKING:
         menus: dict[str, QMenu]
         metadata_settled: bool
         model: GalleryModel
+        model_download: ModelDownloadController
         overlay: ShortcutOverlay
         pano_pairs: dict[tuple[str, str], PanoPair]
         people: PeopleController
@@ -651,6 +653,8 @@ if TYPE_CHECKING:
             ...
         def metadata_complete(self, it: Item) -> bool:
             ...
+        def models_installed(self) -> None:
+            ...
         def move_to_group(self, direction: int) -> None:
             ...
         def name_person(self) -> None:
@@ -658,6 +662,8 @@ if TYPE_CHECKING:
         def notify(self, text: str, ms: int=2500) -> None:
             ...
         def object_choices(self) -> dict[str, str]:
+            ...
+        def offer_model_download(self, startup: bool=False) -> None:
             ...
         def on_decisions_changed(self, change: DecisionChange) -> None:
             ...

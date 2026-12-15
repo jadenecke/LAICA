@@ -72,6 +72,7 @@ from laica.ui.key_hints import KeyHints
 from laica.ui.loupe_view import (
     LoupeView,
 )
+from laica.ui.model_download import ModelDownloadController
 from laica.ui.people import PeopleController
 from laica.ui.people_board import PeopleBoardDialog
 from laica.ui.qt_util import GuiBridge
@@ -283,6 +284,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.model.suggestion_of = self._suggestion_info
         # Feature 010: descriptions (vector + sentence per photo), text search, content names
         self.descriptions = DescriptionsController(self)
+        self.model_download = ModelDownloadController(self)  # feature 010: missing models
         self.descriptions.on_changed = self.on_descriptions_changed
         self.descriptions.on_search = self.show_search
         self._search_label = ""  # the active search, for the filter item
@@ -306,6 +308,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             "Checking faces for focus": lambda: len(self.rejects._focus_pending),  # noqa: SLF001
             "Checking subjects for focus": lambda: len(self.subjects._focus_pending),  # noqa: SLF001
             "Describing photos": lambda: len(self.descriptions._pending),  # noqa: SLF001
+            "Downloading description models (MB)": lambda: self.model_download.remaining_mb(),
         }, waiting={
             "Reading photo details": lambda: self._analysis_open() and not self.metadata_settled,
             "Grouping similar photos": lambda: self._analysis_open() and bool(self.descriptors_missing()),
@@ -577,6 +580,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         r.register("people.find", "Find person, object or description…", ["Mod+F"], [G, L], self.find_person,
                    group="People")
         # Feature 010: describing photos (contracts/keyboard-shortcuts.md)
+        r.register("describe.download", "Download description models…", [], [G, L],
+                   lambda: self.offer_model_download(), group="View")
         r.register("describe.similar", "Similar photos", ["Alt+S"], [G, L], self.similar_photos, group="View")
         r.register("describe.search_caption", "Search for this photo's description", ["Alt+D"], [G, L],
                    self.search_caption, group="View")
@@ -740,6 +745,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.add_menu_action("View", "view.subjects_enabled")
         self.add_menu_action("View", "describe.similar")
         self.add_menu_action("View", "describe.search_caption")
+        self.add_menu_action("View", "describe.download")
         self.add_menu_action("View", "view.type_badges")
         self.menus["View"].addSeparator()
         self.add_menu_action("Group", "group.next")
@@ -1096,7 +1102,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                                 on_shortcuts=self.open_shortcut_reference,
                                 on_suggestions=self.suggestion_settings_changed,
                                 on_subjects=self.set_subjects_enabled,
-                                on_setting=self.apply_setting)
+                                on_setting=self.apply_setting,
+                                on_download_models=lambda: self.offer_model_download())
         self.registry.attach(dialog)
         dialog.exec()
         if self.stack.currentIndex() == LOUPE_PAGE:

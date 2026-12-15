@@ -34,7 +34,19 @@ _MEAN = np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32)
 _STD = np.array([0.26862954, 0.26130258, 0.27577711], dtype=np.float32)
 
 
+def models_dir() -> Path:
+    """Where downloaded model files go (``imaging/model_download.py``): LAICA's own data folder."""
+    from laica.platform.paths import app_data_dir
+
+    return app_data_dir() / "models"
+
+
 def model_path(name: str) -> Path:
+    """The downloaded file when there is one (it replaces a missing or damaged bundled file),
+    else the bundled one (``laica/models``)."""
+    downloaded = models_dir() / name
+    if downloaded.is_file():
+        return downloaded
     return Path(str(resources.files("laica.models").joinpath(name)))
 
 

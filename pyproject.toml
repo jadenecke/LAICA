@@ -19,6 +19,7 @@ dependencies = [
     "numpy>=2",
     "opencv-python-headless>=4.10",  # feature 005: face models (Apache-2.0; bundles FFmpeg LGPL-2.1)
     "onnxruntime>=1.20",  # AI models (feature 010: all platforms); Core ML on macOS (MIT)
+    "truststore>=0.10",  # feature 010: the system's certificates for the model download (MIT)
 ]
 
 [project.optional-dependencies]

@@ -172,6 +172,7 @@ LABELS_009 = {
 LABELS_010 = {
     "describe.similar": "Similar photos",
     "describe.search_caption": "Search for this photo's description",
+    "describe.download": "Download description models…",
 }
 
 

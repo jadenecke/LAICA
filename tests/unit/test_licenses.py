@@ -24,7 +24,7 @@ def _dependencies() -> list[str]:
 
 def test_every_dependency_is_in_the_about_dialog_and_the_contract() -> None:
     about = {d.lower() for d in help_content._DISTRIBUTIONS.values()}  # noqa: SLF001
-    contract = (CONTRACT.read_text() + CONTRACT_007.read_text()).lower()
+    contract = (CONTRACT.read_text() + CONTRACT_007.read_text() + CONTRACT_010.read_text()).lower()
     for dep in _dependencies():
         assert dep.lower() in about, f"{dep} missing from the About dialog"
         name = {"opencv-python-headless": "opencv", "send2trash": "send2trash"}.get(dep.lower(), dep.lower())

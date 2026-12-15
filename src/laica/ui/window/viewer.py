@@ -415,6 +415,7 @@ class ViewerMixin(WindowBase):
         self._regroup_timer.stop()
         self._desc_defer_timer.stop()
         self._task_timer.stop()
+        self.model_download.cancel()
         self.subjects.stop()
         self.descriptions.stop()
         self.rejects._result_timer.stop()  # noqa: SLF001

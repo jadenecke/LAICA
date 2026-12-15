@@ -14,6 +14,7 @@ NumPy (+ OpenBLAS, LAPACK,        BSD-3-Clause and others;         NumPy-BSD-3-C
 ExifRead                          BSD-3-Clause                     ExifRead-BSD-3-Clause.txt
 Send2Trash                        BSD-3-Clause                     Send2Trash-BSD-3-Clause.txt
 platformdirs                      MIT                              platformdirs-MIT.txt
+truststore (model download)       MIT                              truststore-MIT.txt
 OpenCV                            Apache-2.0                       Apache-2.0.txt, OpenCV-third-party.txt
 opencv-python (packaging)         MIT                              opencv-python-MIT.txt
 FFmpeg and other libraries        LGPL-2.1 (FFmpeg) and others     OpenCV-third-party.txt

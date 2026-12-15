@@ -17,6 +17,7 @@ cp -R testdata/mixed "$TMPDIR/laica-010"
 | D6 | Select a photo, Alt+S | That photo first, then the same scene's frames (also from other groups) |
 | D7 | Look at group names in the gallery and the group gallery | Content names ("Woman on a beach"); renamed groups keep your name; Settings ▸ AI and people ▸ content names off → date/time names |
 | D8 | Settings ▸ "Describe photos" off | No sentence, no text search ("Describing photos is off"), date/time names; on again → results come back from the cache |
+| D9 | Start LAICA without the large model files (e.g. a fresh clone), describing on | It asks once: Download / Not now / Don't ask again. Download → background-work box counts MB down, then "Description models installed" and the photos get described; "Don't ask again" → no question at the next start, Settings ▸ AI and people still offers "Download models…" |
 
 Automated:
 

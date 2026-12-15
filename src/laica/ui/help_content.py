@@ -27,6 +27,7 @@ LICENCES: list[tuple[str, str]] = [
     ("ExifRead", "BSD-3-Clause"),
     ("Send2Trash", "BSD-3-Clause"),
     ("platformdirs", "MIT"),
+    ("truststore", "MIT"),
     # Feature 005 (specs/005-face-recognition/contracts/licenses.md)
     ("OpenCV", "Apache-2.0"),
     ("FFmpeg (in the OpenCV package)", "LGPL-2.1"),
@@ -50,6 +51,7 @@ _DISTRIBUTIONS = {
     "platformdirs": "platformdirs",
     "OpenCV": "opencv-python-headless",
     "ONNX Runtime": "onnxruntime",
+    "truststore": "truststore",
 }
 
 # Model files bundled with LAICA (component name in LICENCES → file in laica/models)
@@ -60,7 +62,8 @@ MODELS = {
     "U²-Net-p main subject (model; ONNX export by rembg, MIT)": "salient_u2netp.onnx",
 }
 # Feature 010: the description models, several files each (not in git; made by
-# tests/tools/export_clip.py and tests/tools/fetch_florence2.py)
+# tests/tools/export_clip.py and tests/tools/fetch_florence2.py, or downloaded when missing:
+# imaging/model_download.py)
 DESCRIPTION_MODELS = {
     "OpenCLIP ViT-B/32 image and text (model)": ("clip_vitb32_image.onnx", "clip_vitb32_text.onnx"),
     "Florence-2-base captions (model)": ("florence2_base_vision.onnx", "florence2_base_embed.onnx",
@@ -202,7 +205,9 @@ search for the whole sentence. {key:people.find} also takes free text (“rings 
 {key:filter.clear} brings all back. {key:describe.similar} shows the photos most like the
 selected one, from any group. Groups without your own name are named by what they show
 (“Beach at sunset”). Searches work in English. The settings switch descriptions and content names
-off.</p>
+off. The two description models (about 475 MB) are downloaded once, only when you agree: LAICA
+asks at start-up when they are missing (View ▸ “Download description models…” asks again);
+nothing about your photos is sent.</p>
 
 <h3>10. Finish</h3>
 <p>{key:filter.mark_unmarked} and {key:filter.unrated} show what is still undecided.

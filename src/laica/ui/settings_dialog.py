@@ -53,11 +53,13 @@ class SettingsDialog(QDialog):
                  on_clear_people: Callable[[], None] | None = None,
                  on_suggestions: Callable[[], None] | None = None,
                  on_subjects: Callable[[bool], None] | None = None,
-                 on_setting: Callable[[str], None] | None = None) -> None:
+                 on_setting: Callable[[str], None] | None = None,
+                 on_download_models: Callable[[], None] | None = None) -> None:
         super().__init__(parent)
         self.store = store
         self.on_suggestions = on_suggestions or (lambda: None)
         self.on_setting = on_setting or (lambda _key: None)
+        self.on_download_models = on_download_models
         self.faces_enabled = faces_enabled
         self.setWindowTitle("Settings")
         self.setModal(True)
@@ -292,6 +294,24 @@ class SettingsDialog(QDialog):
         self._load_suggestions()
         lay.addStretch(1)
 
+    def _show_models_status(self) -> None:
+        import math
+
+        from laica.imaging import model_download
+
+        missing = model_download.missing()
+        if missing:
+            mb = math.ceil(model_download.total_bytes(missing) / 1e6)
+            self.models_status.setText(f"The description models are not on this computer (about {mb} MB).")
+        else:
+            self.models_status.setText("The description models are installed.")
+        self.download_models_button.setEnabled(bool(missing) and self.on_download_models is not None)
+
+    def _download_models(self) -> None:
+        if self.on_download_models is not None:
+            self.on_download_models()
+        self._show_models_status()
+
     def _ai(self, on_toggle_faces: Callable[[], None] | None, on_clear_people: Callable[[], None] | None,
             on_subjects: Callable[[bool], None] | None) -> None:
         lay = self._page("AI and people")
@@ -327,6 +347,17 @@ class SettingsDialog(QDialog):
             "One English sentence per photo in the sidebar; Mod+F also searches the descriptions.")
         self.group_names = self._switch(lay, "descriptions.group_names", "Name groups by their content",
                                         "Your own group names always stay.")
+        models_row = QHBoxLayout()
+        models_row.setContentsMargins(28, 0, 0, 10)
+        self.models_status = _hint("", 0)
+        models_row.addWidget(self.models_status)
+        models_row.addStretch(1)
+        self.download_models_button = QPushButton("Download models…")
+        self.download_models_button.setToolTip("Asks first; nothing about your photos is sent")
+        self.download_models_button.clicked.connect(self._download_models)
+        models_row.addWidget(self.download_models_button)
+        lay.addLayout(models_row)
+        self._show_models_status()
 
         # The graphics card for the AI models (constitution V)
         from laica.imaging import accelerator

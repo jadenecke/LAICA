@@ -139,6 +139,7 @@ one, switch content names off (spec US3, quickstart D7).
 - [X] T040 Perf budget P15 in tests/perf/test_budgets.py: description per photo in one process (target ≈ 1 s, ≤ 1.8 s → 1,000 photos ≤ 30 min, SC-003), search and similar over 1,000 photos ≤ 1 s (SC-002), the selected photo first within 3 s; record results in specs/010-image-descriptions/checklists/validation.md; if the description is too slow apply research R2's fallback (512 px input or two jobs)
 - [X] T041 [P] Docs: Quick Start section in src/laica/ui/help_content.py (search by text, description line, similar photos, content names), README.md (feature list, keys, models and sizes), CLAUDE.md (feature 010 architecture: modules, schema v6, lane order, test switches)
 - [X] T042 Full checks: `ruff check .`, `mypy`, `pytest` three times in a row, `pytest -m models`, `pytest -m perf`; record in specs/010-image-descriptions/checklists/validation.md
+- [X] T044 Offer to download missing description models at start-up (user request after T042): src/laica/imaging/model_download.py (sources, SHA-256 check before writing, user models folder), src/laica/ui/model_download.py (dialog, thread, progress), View menu action `describe.download`, Settings button, preference `descriptions.download_ask`, dependency truststore (MIT); tests/unit/test_model_download.py, tests/ui/test_model_download.py; quickstart D9
 - [ ] T043 Walk through quickstart.md D1–D8 with the user (on a copy of testdata only); record the outcome and tick the tasks
 
 ---

@@ -161,7 +161,12 @@ implemented.
   `imaging/caption_model.py` (Florence-2-base int8, 512 px, greedy decoding) behind
   `imaging/description_models.py`; pure tokenisers `core/clip_tokens.py`, `core/caption_tokens.py`.
   **The large ONNX files are not in git** (`.gitignore`; made by `tests/tools/export_clip.py` /
-  `fetch_florence2.py`, SHA-256 checked, feature off without them). `decode_pool.description_batch_task`
+  `fetch_florence2.py`, SHA-256 checked, feature off without them). Missing ones are offered for
+  download at start-up (`imaging/model_download.py`: `SOURCES` = GitHub release `models-v1` for
+  CLIP, Hugging Face pinned revision for Florence-2; verified in memory, written to
+  `app_data_dir()/models`, which `clip_model.model_path` prefers; `ui/model_download.py`: dialog,
+  thread, preference `descriptions.download_ask`). Only after the user agrees (constitution I);
+  tests replace the opener. `decode_pool.description_batch_task`
   runs last in the analysis lane (after quality); `ui/descriptions.py` (`DescriptionsController`:
   cache, queue, selected photo first, searches) over `core/descriptions.DescriptionIndex`;
   `core/text_search.py` (score minus the neutral prompt "a photo", similar photos); content names

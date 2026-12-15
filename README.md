@@ -101,9 +101,14 @@ The bundled models:
 
 They run with OpenCV (Apache-2.0) and ONNX Runtime (MIT; Core ML on macOS).
 
-The two description models are not in git (GitHub refuses files over 100 MB). Make them with
-`tests/tools/export_clip.py` and `tests/tools/fetch_florence2.py` in a separate environment
-(see the scripts); LAICA checks their SHA-256 and switches descriptions off when they are missing.
+The two description models are not in git (GitHub refuses files over 100 MB). When they are
+missing, LAICA offers at start-up to download them (≈ 475 MB; also View ▸ "Download description
+models…" and Settings ▸ AI and people). Nothing starts without your OK and nothing about your
+photos is sent: the search model comes from this project's GitHub release `models-v1`, the caption
+model from Hugging Face (`onnx-community/Florence-2-base`, a fixed revision). Every file is
+checked against its SHA-256 before it is stored in LAICA's data folder; without the models,
+descriptions are switched off. To build them yourself instead, use `tests/tools/export_clip.py`
+and `tests/tools/fetch_florence2.py` in a separate environment.
 
 LAICA's own licence is to be chosen before publication.
 
