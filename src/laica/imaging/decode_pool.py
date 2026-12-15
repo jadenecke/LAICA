@@ -275,27 +275,33 @@ def subject_batch_task(items: list[Item], folder: Path, gpu: bool = True) -> lis
 DESCRIPTION_EDGE = 1024  # long edge of the preview the description models see (feature 010)
 
 
-def description_batch_task(items: list[Item], folder: Path) -> list[tuple[str, str, bytes | None, str, str]]:
+def description_batch_task(items: list[Item], folder: Path, workers: int = 1
+                           ) -> list[tuple[str, str, bytes | None, str, str]]:
     """Image vector, English sentence and detailed description of several photos (feature 010,
-    research R4): ``(item key, signature, packed vector, caption, detail)`` per item; vector
-    ``None`` if the photo cannot be read or a model fails. Never raises for one item. Runs in the
-    analysis process."""
+    research R4): ``(item key, signature, packed vector, caption, detail)`` per item, in order;
+    vector ``None`` if the photo cannot be read or a model fails. Never raises for one item. Runs
+    in the analysis process; ``workers`` photos at once (each on one core: more while the user is
+    idle, ui/descriptions.py)."""
     import laica.imaging.description_models as description_models
     from laica.core.descriptions import pack
 
-    out: list[tuple[str, str, bytes | None, str, str]] = []
-    for it in items:
+    def one(it: Item) -> tuple[str, str, bytes | None, str, str]:
         try:
             res = load_preview(it, folder, DESCRIPTION_EDGE)
             if isinstance(res, PreviewFailure):
-                out.append((it.base_key, it.signature, None, "", ""))
-                continue
+                return (it.base_key, it.signature, None, "", "")
             vector, caption, detail = description_models.describe(res.image)
-            out.append((it.base_key, it.signature, pack(vector), caption, detail))
+            return (it.base_key, it.signature, pack(vector), caption, detail)
         except Exception:  # noqa: BLE001 - one bad photo must not fail the batch
             log.debug("description failed for %s", it.base_key, exc_info=True)
-            out.append((it.base_key, it.signature, None, "", ""))
-    return out
+            return (it.base_key, it.signature, None, "", "")
+
+    if workers > 1 and len(items) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(min(workers, len(items)), thread_name_prefix="laica-describe") as ex:
+            return list(ex.map(one, items))
+    return [one(it) for it in items]
 
 
 def face_focus_task(item: Item, folder: Path, boxes: list[tuple[float, float, float, float]]

@@ -91,7 +91,8 @@ def preprocess(img: Image.Image) -> NDArray[np.float32]:
 
 
 class ClipModel:
-    """Lazily created sessions; safe to call from several threads (one call at a time)."""
+    """Lazily created sessions; safe to call from several threads at once (ONNX Runtime sessions
+    run concurrently; the lock only guards loading)."""
 
     def __init__(self, threads: int = 1) -> None:
         self.threads = threads
@@ -105,7 +106,7 @@ class ClipModel:
         with self._lock:
             if self._image is None:
                 self._image = cpu_session(model_path(IMAGE_FILE), self.threads)
-            out = self._image.run(None, {"image": x})[0]
+        out = self._image.run(None, {"image": x})[0]
         return normalise(out)
 
     def text_vector(self, text: str) -> NDArray[np.float32]:
@@ -114,6 +115,6 @@ class ClipModel:
                 self._tok = ClipTokenizer.from_file(model_path(VOCAB_FILE))
             if self._text is None:
                 self._text = cpu_session(model_path(TEXT_FILE), self.threads)
-            ids = np.array([self._tok.encode(text)], dtype=np.int64)
-            out = self._text.run(None, {"tokens": ids})[0]
+            tok, session = self._tok, self._text
+        out = session.run(None, {"tokens": np.array([tok.encode(text)], dtype=np.int64)})[0]
         return normalise(out)

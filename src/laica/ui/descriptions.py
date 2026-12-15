@@ -11,6 +11,8 @@ through the window's ordered persist queue.
 
 from __future__ import annotations
 
+import os
+import time
 from collections.abc import Callable, Hashable, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -33,7 +35,15 @@ if TYPE_CHECKING:
     from laica.ui.main_window import MainWindow
 
 RESULT_DELAY_MS = 500
-BATCH = 1  # ≈ 1.5 s per job: the selected photo waits at most one job (≤ 3 s, SC-003)
+BATCH = 1  # while the user is active: one photo per job (≈ 1.5 s): the selected photo waits ≤ 3 s
+IDLE_SHARE = 0.8  # while idle: up to 80 % of the cores, one photo per core, in one job
+IDLE_AFTER_S = 3.0  # idle: no key, click or scroll for this long
+
+
+def idle_workers(cpus: int | None = None) -> int:
+    """Photos described at once while the user is idle: 80 % of the cores (at least 1)."""
+    n = cpus if cpus is not None else (os.cpu_count() or 1)
+    return max(1, int(n * IDLE_SHARE))
 
 
 def _models_available() -> bool:
@@ -50,6 +60,10 @@ class DescriptionsController:
         self._pending: set[str] = set()
         self._first: set[str] = set()  # asked for first (the selected photo)
         self._batches: dict[str, list[str]] = {}
+        self._queue: list[Item] = []  # waiting to be described, in gallery order
+        self._running: str | None = None  # the background job in flight (its key), at most one
+        self.last_input = 0.0  # time.monotonic() of the user's last key, click or scroll
+        self.cpus: int | None = None  # tests: the number of cores (None: os.cpu_count())
         self._buffer: list[tuple[str, str, str, bytes, str, str]] = []
         self.enabled = True
         self.models_ok: bool | None = None  # checked once, lazily
@@ -103,6 +117,8 @@ class DescriptionsController:
         self._pending.clear()
         self._first.clear()
         self._batches.clear()
+        self._queue.clear()
+        self._running = None
         self._buffer.clear()
         self._result_timer.stop()
         self.search = None
@@ -150,10 +166,34 @@ class DescriptionsController:
         if w.session is None or w._shut_down or not self.ready():  # noqa: SLF001
             return
         todo = self._todo()
-        for i in range(0, len(todo), BATCH):
-            self._submit(todo[i:i + BATCH], Priority.ANALYSIS)
+        self._queue.extend(todo)
+        self._pending.update(it.base_key for it in todo)
+        self._pump()
 
-    def _submit(self, batch: list[Item], priority: Priority) -> None:
+    def note_input(self) -> None:
+        self.last_input = time.monotonic()
+
+    def user_idle(self) -> bool:
+        return time.monotonic() - self.last_input >= IDLE_AFTER_S
+
+    def workers(self) -> int:
+        """Photos per background job: one while the user is active, more while idle."""
+        return idle_workers(self.cpus) if self.user_idle() else BATCH
+
+    def _pump(self) -> None:
+        """One background job at a time; its size is chosen when it is sent (idle or not)."""
+        if self._running is not None or self.w.session is None:
+            return
+        self._queue = [it for it in self._queue
+                       if it.base_key not in self.index and it.base_key not in self.unreadable]
+        if not self._queue:
+            return
+        n = self.workers()
+        batch, self._queue = self._queue[:n], self._queue[n:]
+        self._running = batch[0].base_key
+        self._submit(batch, Priority.ANALYSIS, workers=n)
+
+    def _submit(self, batch: list[Item], priority: Priority, workers: int = 1) -> None:
         w = self.w
         assert w.session is not None
         folder, gen = w.session.folder_path, w._generation  # noqa: SLF001
@@ -161,7 +201,7 @@ class DescriptionsController:
         self._pending.update(keys)
         self._batches[keys[0]] = keys
         w.jobs.submit(("describe", keys[0]), priority,
-                      tagged(gen, w.analysis_pool.run, description_batch_task, batch, folder))
+                      tagged(gen, w.analysis_pool.run, description_batch_task, batch, folder, workers))
 
     def prioritise(self, key: str | None) -> None:
         """The selected photo is described next when it has no description (spec US2 scenario 3)."""
@@ -178,6 +218,14 @@ class DescriptionsController:
     def on_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
         keys = self._batches.pop(str(key[1]), [str(key[1])])
+        if self._running == str(key[1]):
+            self._running = None
+        try:
+            self._take(keys, result)
+        finally:
+            self._pump()
+
+    def _take(self, keys: list[str], result: Any) -> None:
         if isinstance(result, Exception):
             self._pending.difference_update(keys)
             self.unreadable.update(k for k in keys if k not in self.index)

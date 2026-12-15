@@ -53,7 +53,7 @@ def seed(window: MainWindow, folder: Path, rows: dict[int, tuple[Vec, str]]) -> 
     dc.reload_settings()
     dc.models_ok = True  # the models are not needed: results are stored, searches use a fake encoder
     if type(dc)._submit is _REAL_SUBMIT:  # noqa: SLF001 - unless a test records it
-        dc._submit = lambda batch, prio: None  # type: ignore[method-assign]  # noqa: SLF001 - never the real models
+        dc._submit = lambda batch, prio, workers=1: None  # type: ignore[method-assign]  # noqa: SLF001 - never the real models
     dc.text_encoder = FakeTextEncoder({NEUTRAL_PROMPT: NEUTRAL, prompt_for("dog"): DOG, prompt_for("beach"): BEACH,
                                        "A dog on a beach": DOG})
     return [it.base_key for it in items]
@@ -92,7 +92,7 @@ def test_stored_descriptions_are_used_and_nothing_is_described_again(qtbot, wind
                                                                     tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     submitted: list[list[str]] = []
     monkeypatch.setattr(type(window.descriptions), "_submit",
-                        lambda self, batch, prio: submitted.append([it.base_key for it in batch]))
+                        lambda self, batch, prio, workers=1: submitted.append([it.base_key for it in batch]))
     folder = photos(tmp_path, 5)
     keys = five(window, folder)
     opened(qtbot, window, folder)
@@ -105,24 +105,89 @@ def test_missing_ones_are_queued_and_the_selected_photo_first(qtbot, window: Mai
                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     from laica.imaging.prefetch import Priority
 
-    submitted: list[tuple[list[str], Priority]] = []
+    submitted: list[tuple[list[str], Priority, int]] = []
     monkeypatch.setattr(type(window.descriptions), "_submit",
-                        lambda self, batch, prio: submitted.append(([it.base_key for it in batch], prio)))
+                        lambda self, batch, prio, workers=1: submitted.append(([it.base_key for it in batch], prio,
+                                                                                workers)))
     folder = photos(tmp_path, 4)
     keys = seed(window, folder, {0: (DOG, "A dog.")})
     opened(qtbot, window, folder)
     submitted.clear()
-    window.descriptions.start()
-    assert sorted(k for b, _p in submitted for k in b) == keys[1:]
-    assert all(p is Priority.ANALYSIS for _b, p in submitted)
-    window.descriptions.prioritise(keys[3])
-    assert submitted[-1] == ([keys[3]], Priority.BACKGROUND)
+    dc = window.descriptions
+    dc.cpus, dc.last_input = 4, 0.0  # idle: 80 % of 4 cores = 3 photos at once
+    _restart(dc)
+    dc.start()
+    assert submitted == [(keys[1:], Priority.ANALYSIS, 3)]  # one job in flight
+    assert len(dc._pending) == 3  # noqa: SLF001 - counted in the background-work box
+    dc.prioritise(keys[3])
+    assert submitted[-1] == ([keys[3]], Priority.BACKGROUND, 1)
+
+
+def _restart(dc: DescriptionsController) -> None:
+    """Forget what was queued while the folder opened (the stub never answered it)."""
+    dc._queue.clear()  # noqa: SLF001
+    dc._pending.clear()  # noqa: SLF001
+    dc._batches.clear()  # noqa: SLF001
+    dc._first.clear()  # noqa: SLF001
+    dc._running = None  # noqa: SLF001
+
+
+def _result(window: MainWindow, keys: list[str]) -> tuple[int, list[tuple[str, str, bytes, str, str]]]:
+    from laica.core.descriptions import pack
+
+    rows = []
+    for k in keys:
+        it = window.model.item(k)
+        assert it is not None
+        rows.append((k, it.signature, pack(BEACH), "A beach.", "A wide sandy beach."))
+    return window._generation, rows  # noqa: SLF001
+
+
+def test_one_photo_at_a_time_while_active_more_while_idle(qtbot, window: MainWindow, tmp_path: Path,  # noqa: ANN001
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    submitted: list[tuple[list[str], int]] = []
+    monkeypatch.setattr(type(window.descriptions), "_submit",
+                        lambda self, batch, prio, workers=1: (submitted.append(([it.base_key for it in batch], workers)),
+                                                              self._batches.__setitem__(batch[0].base_key,
+                                                                                        [it.base_key for it in batch])))
+    folder = photos(tmp_path, 6)
+    keys = seed(window, folder, {})
+    opened(qtbot, window, folder)
+    submitted.clear()
+    dc = window.descriptions
+    dc.cpus = 5  # idle: 4 at once
+    dc.last_input = time.monotonic()  # the user is active
+    _restart(dc)
+    dc.start()
+    assert submitted == [([keys[0]], 1)]
+    dc.on_result(("describe", keys[0]), _result(window, [keys[0]]))
+    assert submitted[-1] == ([keys[1]], 1)  # still active: the next single photo
+    dc.last_input = time.monotonic() - 10  # idle now
+    dc.on_result(("describe", keys[1]), _result(window, [keys[1]]))
+    assert submitted[-1] == (keys[2:6], 4)
+    dc.on_result(("describe", keys[2]), _result(window, keys[2:6]))
+    assert len(submitted) == 3 and len(dc.index) == 6 and not dc._pending  # noqa: SLF001
+
+
+def test_input_in_the_window_counts_as_activity(qtbot, window: MainWindow) -> None:  # noqa: ANN001
+    window.descriptions.last_input = 0.0
+    assert window.descriptions.user_idle()
+    press(qtbot, window, Qt.Key.Key_Right)
+    assert not window.descriptions.user_idle()
+
+
+def test_idle_workers_are_80_percent_of_the_cores() -> None:
+    from laica.ui.descriptions import idle_workers
+
+    assert [idle_workers(n) for n in (1, 2, 4, 8, 10, 16)] == [1, 1, 3, 6, 8, 12]
 
 
 def test_switched_off_or_without_models_nothing_is_queued(qtbot, window: MainWindow, tmp_path: Path,  # noqa: ANN001
                                                          monkeypatch: pytest.MonkeyPatch) -> None:
     submitted: list[object] = []
-    monkeypatch.setattr(type(window.descriptions), "_submit", lambda self, batch, prio: submitted.append(batch))
+    monkeypatch.setattr(type(window.descriptions), "_submit", lambda self, batch, prio, workers=1: submitted.append(batch))
     folder = photos(tmp_path, 3)
     seed(window, folder, {})
     opened(qtbot, window, folder)
@@ -180,7 +245,7 @@ def test_search_combines_with_a_mark_filter_and_decisions_work(qtbot, window: Ma
 
 def test_new_descriptions_rerun_the_search(qtbot, window: MainWindow, tmp_path: Path,  # noqa: ANN001
                                            monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(type(window.descriptions), "_submit", lambda self, batch, prio: None)
+    monkeypatch.setattr(type(window.descriptions), "_submit", lambda self, batch, prio, workers=1: None)
     folder = photos(tmp_path, 5)
     keys = seed(window, folder, {0: (photo(DOG, 0.3, 0.2), "A dog.")})
     opened(qtbot, window, folder)
@@ -228,7 +293,7 @@ def test_sidebar_shows_the_sentence_and_words_search(qtbot, window: MainWindow, 
 
 def test_sidebar_says_describing_and_alt_d_searches_the_sentence(qtbot, window: MainWindow, tmp_path: Path,  # noqa: ANN001
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(type(window.descriptions), "_submit", lambda self, batch, prio: None)
+    monkeypatch.setattr(type(window.descriptions), "_submit", lambda self, batch, prio, workers=1: None)
     folder = photos(tmp_path, 3)
     keys = seed(window, folder, {0: (photo(DOG, 0.3, 0.2), "A dog on a beach.")})
     opened(qtbot, window, folder)
@@ -319,7 +384,7 @@ def test_user_names_stay_and_the_switch_turns_content_names_off(qtbot, window: M
 
 def test_no_content_name_until_every_photo_is_described(qtbot, window: MainWindow, tmp_path: Path,  # noqa: ANN001
                                                         monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(type(window.descriptions), "_submit", lambda self, batch, prio: None)
+    monkeypatch.setattr(type(window.descriptions), "_submit", lambda self, batch, prio, workers=1: None)
     folder = photos(tmp_path, 4)
     keys = seed(window, folder, {0: (DOG, "A dog."), 1: (DOG, "A dog."), 2: (BEACH, "A beach.")})
     opened(qtbot, window, folder)

@@ -62,30 +62,35 @@ class CaptionModel:
         self._tok: CaptionTokens | None = None
 
     def _session(self, name: str) -> Any:
+        """Loaded once (under the lock); runs need no lock: several photos may be described at
+        once from different threads (ONNX Runtime sessions run concurrently)."""
         s = self._s.get(name)
         if s is None:
-            s = self._s[name] = cpu_session(model_path(name), self.threads)
+            with self._lock:
+                s = self._s.get(name)
+                if s is None:
+                    s = self._s[name] = cpu_session(model_path(name), self.threads)
         return s
 
     def tokens(self) -> CaptionTokens:
         if self._tok is None:
-            self._tok = CaptionTokens.from_file(model_path(VOCAB_FILE))
+            with self._lock:
+                if self._tok is None:
+                    self._tok = CaptionTokens.from_file(model_path(VOCAB_FILE))
         return self._tok
 
     def caption(self, img: Image.Image) -> str:
         pixels = preprocess(img)
-        with self._lock:
-            image = self._session(VISION_FILE).run(None, {"pixel_values": pixels})[0]
-            return self._generate(image, list(self.tokens().prompt_ids), MAX_NEW_TOKENS)
+        image = self._session(VISION_FILE).run(None, {"pixel_values": pixels})[0]
+        return self._generate(image, list(self.tokens().prompt_ids), MAX_NEW_TOKENS)
 
     def describe(self, img: Image.Image) -> tuple[str, str]:
         """``(short caption, detailed description)`` of one photo."""
         pixels = preprocess(img)
-        with self._lock:
-            image = self._session(VISION_FILE).run(None, {"pixel_values": pixels})[0]
-            short = self._generate(image, list(self.tokens().prompt_ids), MAX_NEW_TOKENS)
-            detail = self._generate(image, list(DETAIL_PROMPT_IDS), MAX_DETAIL_TOKENS)
-            return short, detail
+        image = self._session(VISION_FILE).run(None, {"pixel_values": pixels})[0]
+        short = self._generate(image, list(self.tokens().prompt_ids), MAX_NEW_TOKENS)
+        detail = self._generate(image, list(DETAIL_PROMPT_IDS), MAX_DETAIL_TOKENS)
+        return short, detail
 
     def _generate(self, image: NDArray[np.float32], prompt_ids: list[int], max_new: int) -> str:
         tok = self.tokens()

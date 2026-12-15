@@ -168,7 +168,10 @@ implemented.
   thread, preference `descriptions.download_ask`). Only after the user agrees (constitution I);
   tests replace the opener. `decode_pool.description_batch_task`
   runs last in the analysis lane (after quality); `ui/descriptions.py` (`DescriptionsController`:
-  cache, queue, selected photo first, searches) over `core/descriptions.DescriptionIndex`;
+  cache, queue, selected photo first, searches; one background job at a time, sized when sent: 1
+  photo while the user is active, `idle_workers()` = 80 % of the cores (one photo per core, threads
+  in the analysis process) after `IDLE_AFTER_S` without input — `ActionRegistry.on_input` sees
+  keys, clicks and scrolling on the attached native windows) over `core/descriptions.DescriptionIndex`;
   `core/text_search.py` (score minus the neutral prompt "a photo", similar photos); content names
   (`Grouping.content_names`, set in `show_grouping`; `display_name` = user name → content → time).
   Catalog schema v6 adds `item_description` (v7: `detail`, the `<DETAILED_CAPTION>` shown in the sidebar; the short caption names groups). Content names are unique per folder (distinguishing word → time → number). A search is a proxy filter (`set_text_matches`, match

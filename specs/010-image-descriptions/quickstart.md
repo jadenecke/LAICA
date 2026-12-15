@@ -9,7 +9,7 @@ cp -R testdata/mixed "$TMPDIR/laica-010"
 
 | # | Do | Expect |
 |---|----|--------|
-| D1 | Open the folder, wait for "Describing" to finish in the background-work box (Mod+Shift+J) | Browsing stays smooth; the box counts the photos described |
+| D1 | Open the folder, wait for "Describing" to finish in the background-work box (Mod+Shift+J) | Browsing stays smooth; the box counts the photos described — faster while you don't touch LAICA (up to 80 % of the cores), one photo at a time while you browse |
 | D2 | Select photos, look at the sidebar | A detailed description (two or three sentences) each, styled as a suggestion; for a photo not ready: "Describing…", then the description within ~3 s. A folder described before this change is described again once (new catalog column) |
 | D3 | Mod+F, type a word for content you know is there, Enter | Only matching photos, best first; chip with the count; Escape brings all back, selection kept |
 | D4 | Search "photo" or a word for content that is not there | "No photos match …", gallery unchanged |

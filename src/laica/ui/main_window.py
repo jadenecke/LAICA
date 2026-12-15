@@ -284,6 +284,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.model.suggestion_of = self._suggestion_info
         # Feature 010: descriptions (vector + sentence per photo), text search, content names
         self.descriptions = DescriptionsController(self)
+        self.registry.on_input = self.descriptions.note_input  # idle → more cores for describing
         self.model_download = ModelDownloadController(self)  # feature 010: missing models
         self.descriptions.on_changed = self.on_descriptions_changed
         self.descriptions.on_search = self.show_search

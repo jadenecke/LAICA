@@ -201,6 +201,10 @@ class ShortcutClashError(ValueError):
     pass
 
 
+_INPUT_EVENTS = frozenset({QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.Wheel,
+                           QEvent.Type.NativeGesture})
+
+
 class ActionRegistry(QObject):
     """Holds every action and dispatches key presses to the active context.
 
@@ -217,6 +221,7 @@ class ActionRegistry(QObject):
         self._bindings: dict[tuple[str, Chord], str] = {}
         self.context_provider: Callable[[], list[str]] = context_provider or (lambda: [G])
         self.global_actions: set[str] = set()  # e.g. the "?" overlay, active in every context
+        self.on_input: Callable[[], None] = lambda: None  # any key, click or scroll in a window
 
     # -- registration --------------------------------------------------------------------
 
@@ -389,7 +394,10 @@ class ActionRegistry(QObject):
             handle.installEventFilter(self)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt API)
-        if event.type() != QEvent.Type.KeyPress:
+        kind = event.type()
+        if kind in _INPUT_EVENTS:
+            self.on_input()  # the user is active (background work uses fewer cores)
+        if kind != QEvent.Type.KeyPress:
             return False
         if isinstance(QApplication.focusWidget(), _TEXT_INPUTS):
             return False  # typing in a text field
