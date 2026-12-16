@@ -18,6 +18,7 @@ from laica.core.grouping import (
 from laica.core.models import FileRole, Group, GroupOrigin, ImageFile, Item
 from laica.core.similarity import compute_descriptor, similarity
 from laica.core.subjects import SubjectSign
+from tests.helpers import content_vectors as cv
 from tests.helpers import scenes
 
 T0 = datetime(2026, 6, 1, 9, 0, 0)
@@ -403,3 +404,123 @@ def test_user_groups_are_kept_with_subjects(monkeypatch: pytest.MonkeyPatch) -> 
     g = suggest(its, _descs(its), keep=keep, folder=FOLDER, subjects=signs)
     assert ("i000", "i001") in members(g)
     assert g.by_id("u1") is not None
+
+
+# -- rule 4c: content (feature 011, T006 / T007 / T009) ------------------------------------------
+
+
+def _version4_cases() -> list[tuple[list[Item], dict]]:
+    its = items_at([0, 0.3, 0.6, 0.9, BURST_GAP + 5, HARD_GAP + 200])
+    descs = {"i000": SAME, "i001": SAME, "i002": OTHER, "i003": OTHER, "i004": OTHER, "i005": SAME}
+    frames = [compute_descriptor(f) for f in scenes.burst(6, seed=4)]
+    burst = items_at([i * 0.5 for i in range(6)], prefix="b")
+    return [(its, descs), (burst, {it.base_key: d for it, d in zip(burst, frames, strict=True)})]
+
+
+def test_without_content_grouping_is_version_4() -> None:
+    for its, descs in _version4_cases():
+        before = members(suggest(its, descs, folder=FOLDER))
+        assert members(suggest(its, descs, folder=FOLDER, content=None)) == before
+        partly = cv.chain([its[0].base_key, its[1].base_key], [0.2])  # the day is not content-ready
+        assert members(suggest(its, descs, folder=FOLDER, content=partly)) == before
+
+
+def test_same_scene_other_framing_joins(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, 60])
+    _look(monkeypatch, {}, default=grouping_module.S_CONTENT_LOOK + 0.02)  # below S_NEAR: version 4 splits
+    assert members(suggest(its, _descs(its), folder=FOLDER)) == [("i000",), ("i001",)]
+    same = cv.chain(["i000", "i001"], [grouping_module.C_SAME + 0.02])
+    assert members(suggest(its, _descs(its), folder=FOLDER, content=same)) == [("i000", "i001")]
+    other = cv.chain(["i000", "i001"], [grouping_module.C_SAME - 0.05])  # not the same scene: still split
+    assert members(suggest(its, _descs(its), folder=FOLDER, content=other)) == [("i000",), ("i001",)]
+
+
+def test_content_join_still_needs_some_look(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, 60])
+    _look(monkeypatch, {}, default=grouping_module.S_CONTENT_LOOK - 0.05)
+    same = cv.chain(["i000", "i001"], [0.99])
+    assert members(suggest(its, _descs(its), folder=FOLDER, content=same)) == [("i000",), ("i001",)]
+
+
+def test_content_join_keeps_the_look_anchor_and_the_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, 30, 60])
+    _look(monkeypatch, {("i000", "i002"): S_ANCHOR - 0.05}, default=0.60)
+    same = cv.chain(["i000", "i001", "i002"], [0.99, 0.99])
+    assert members(suggest(its, _descs(its), folder=FOLDER, content=same)) == [("i000", "i001"), ("i002",)]
+    far = items_at([0, grouping_module.C_GAP + 1])
+    _look(monkeypatch, {}, default=0.6)
+    assert members(suggest(far, _descs(far), folder=FOLDER, content=cv.chain(["i000", "i001"], [0.99]))) == [
+        ("i000",), ("i001",)]
+
+
+def test_content_drift_does_not_chain(monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = [f"i{n:03d}" for n in range(6)]
+    its = items_at([n * 20 for n in range(6)])
+    _look(monkeypatch, {}, default=0.6)  # look alone splits every pair (gap > BURST_GAP, < S_NEAR)
+    drift = cv.chain(keys, [0.90] * 5)  # each step the same scene, but drifting from the first
+    groups = members(suggest(its, _descs(its), folder=FOLDER, content=drift))
+    assert len(groups) > 1 and groups[0][0] == "i000"
+    for g in groups:
+        first = drift[g[0]]
+        assert all(float(first @ drift[k]) >= grouping_module.C_ANCHOR for k in g)  # type: ignore[operator]
+
+
+def test_missing_vector_falls_back_to_version_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, 60])
+    _look(monkeypatch, {}, default=0.60)
+    content = {"i000": cv.at(0.0), "i001": None}  # described but unreadable
+    assert members(suggest(its, _descs(its), folder=FOLDER, content=content)) == [("i000",), ("i001",)]
+
+
+def test_clear_content_change_splits_unless_a_look_alike_burst(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, 5])
+    _look(monkeypatch, {}, default=0.80)  # within BURST_GAP, look ≥ S_BURST: version 4 joins
+    changed = cv.chain(["i000", "i001"], [grouping_module.C_CHANGE - 0.1])
+    assert members(suggest(its, _descs(its), folder=FOLDER)) == [("i000", "i001")]
+    look = grouping_module.S_CHANGE_LOOK
+    _look(monkeypatch, {}, default=look - 0.05)
+    assert members(suggest(its, _descs(its), folder=FOLDER, content=changed)) == [("i000",), ("i001",)]
+    _look(monkeypatch, {}, default=look + 0.05)  # nearly the same look in a burst: the subject left
+    assert members(suggest(its, _descs(its), folder=FOLDER, content=changed)) == [("i000", "i001")]
+    later = items_at([0, BURST_GAP + 5])
+    _look(monkeypatch, {}, default=0.95)
+    assert members(suggest(later, _descs(later), folder=FOLDER, content=changed)) == [("i000",), ("i001",)]
+
+
+def test_content_and_subjects_combine(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, BURST_GAP + 5])
+    _look(monkeypatch, {}, default=0.95)
+    same = cv.chain(["i000", "i001"], [0.99])
+    signs = _signs({"i000": "person", "i001": "dog"})  # clear change of subject
+    assert members(suggest(its, _descs(its), folder=FOLDER, subjects=signs, content=same)) == [("i000",), ("i001",)]
+    _look(monkeypatch, {}, default=0.58)  # below S_SAME (0.60), above S_CONTENT_LOOK
+    dogs = _signs({"i000": "dog", "i001": "dog"})
+    assert members(suggest(its, _descs(its), folder=FOLDER, subjects=dogs, content=same)) == [("i000", "i001")]
+    changed = cv.chain(["i000", "i001"], [grouping_module.C_CHANGE - 0.1])
+    _look(monkeypatch, {}, default=0.65)  # same subject relaxes the look bar (rule 4b) …
+    assert members(suggest(its, _descs(its), folder=FOLDER, subjects=dogs)) == [("i000", "i001")]
+    # … but a clear change of content splits
+    assert members(suggest(its, _descs(its), folder=FOLDER, subjects=dogs, content=changed)) == [
+        ("i000",), ("i001",)]
+
+
+def test_content_join_inside_stacks_and_user_groups(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, 3, 6])
+    _look(monkeypatch, {}, default=0.5)
+    user = Group("u1", FOLDER, "Mine", GroupOrigin.USER, ("i000", "i001"), None)
+    keep = Grouping([user, Group("s1", FOLDER, None, GroupOrigin.SUGGESTED, ("i002",), None)], its)
+    changed = cv.chain(["i000", "i001", "i002"], [0.3, 0.99])  # the user's group joins a clear change
+    g = suggest(its, _descs(its), keep=keep, folder=FOLDER, content=changed)
+    assert ("i000", "i001") in members(g) and g.by_id("u1") is not None
+
+
+def test_strong_content_can_veto_a_subject_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    its = items_at([0, BURST_GAP + 5])
+    _look(monkeypatch, {}, default=0.95)
+    same = cv.chain(["i000", "i001"], [0.97])
+    signs = _signs({"i000": "chair", "i001": "couch"})  # the detector names one subject twice differently
+    split = [("i000",), ("i001",)]
+    assert members(suggest(its, _descs(its), folder=FOLDER, subjects=signs, content=same)) == split  # default: off
+    veto = grouping_module.Thresholds(c_keep=0.95)
+    assert members(suggest(its, _descs(its), folder=FOLDER, subjects=signs, content=same, thresholds=veto)) == [
+        ("i000", "i001")]

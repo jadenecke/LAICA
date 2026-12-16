@@ -1,5 +1,8 @@
 # Contract: Grouping Rules
 
+> Version 5 (feature 011) adds rule 4c (content): see
+> [specs/011-content-grouping/contracts/grouping-rules.md](../../011-content-grouping/contracts/grouping-rules.md).
+
 What `core/grouping.py` and `core/similarity.py` guarantee. Thresholds are provisional until
 calibrated on the reference set (SC-001); any change bumps `GROUPING_VERSION` (and
 `DESCRIPTOR_VERSION` if descriptors change). Research: G1–G5.

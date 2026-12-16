@@ -622,7 +622,7 @@ def test_010_p15_descriptions_and_search(tmp_path: Path) -> None:
     t0 = time.perf_counter()
     rows = description_batch_task(items, folder)
     per_photo = (time.perf_counter() - t0) / len(items)
-    assert all(blob is not None and caption for _k, _s, blob, caption in rows)
+    assert all(blob is not None and caption for _k, _s, blob, caption, _detail in rows)
     rng = np.random.default_rng(1)
     idx = DescriptionIndex()
     idx.add(Description(f"k{i}", "", normalise(rng.standard_normal(512)), "A photo.") for i in range(1000))
@@ -638,6 +638,35 @@ def test_010_p15_descriptions_and_search(tmp_path: Path) -> None:
     RESULTS["010-P15 similar photos, 1,000"] = f"{similar * 1000:.1f} ms"
     assert per_photo <= 1.8
     assert search <= 1.0 and similar <= 1.0
+
+
+def test_011_p16_content_grouping() -> None:
+    """011-P16 (SC-003): suggesting the groups of 1,000 photos with content vectors (rule 4c) on one
+    day ≤ 0.5 s, off the GUI thread."""
+    from datetime import datetime, timedelta
+
+    import numpy as np
+
+    from laica.core.descriptions import normalise
+    from laica.core.grouping import suggest
+    from laica.core.models import FileRole, ImageFile, Item
+    from laica.core.similarity import compute_descriptor
+    from tests.helpers import scenes
+
+    t0 = datetime(2026, 12, 1, 9, 0, 0)
+    items = [Item(base_key=f"k{i:04d}", display_name=f"K{i:04d}", files=[ImageFile(f"k{i:04d}.jpg", FileRole.JPEG, 100, 1)],
+                  capture_time=t0 + timedelta(seconds=7 * i)) for i in range(1000)]
+    looks = [compute_descriptor(scenes.scene(kind, n)) for n, kind in enumerate(("bird", "person", "forest", "city"))]
+    descs = {it.base_key: looks[(i // 25) % 4] for i, it in enumerate(items)}
+    rng = np.random.default_rng(2)
+    scenes_v = [normalise(rng.standard_normal(512)) for _ in range(40)]
+    content = {it.base_key: normalise(scenes_v[i // 25] + 0.2 * rng.standard_normal(512)) for i, it in enumerate(items)}
+    suggest(items, descs, content=content)  # warm
+    start = time.perf_counter()
+    g = suggest(items, descs, content=content)
+    took = time.perf_counter() - start
+    RESULTS["011-P16 content grouping, 1,000"] = f"{took * 1000:.0f} ms, {len(g.groups)} groups"
+    assert took <= 0.5
 
 
 def test_zz_report() -> None:

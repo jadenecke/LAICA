@@ -233,6 +233,27 @@ class DescriptionsController:
             self._pump()
 
     def _take(self, keys: list[str], result: Any) -> None:
+        self._read(keys, result)
+        if self._completes_a_day(keys):
+            self.w.request_regroup()  # feature 011, rule 4c: a day is refined once fully described
+
+    def _completes_a_day(self, keys: Sequence[str]) -> bool:
+        """True when nothing is pending, or when every photo of a day of ``keys`` is described now
+        (research C5: regroup only when it can change something)."""
+        if not self._pending:
+            return True
+        model = self.w.model
+        days = {it.capture_time.date() for k in keys
+                if (it := model.item(k)) is not None and it.capture_time is not None}
+        for it in model.items:
+            if not days:
+                break
+            if (it.capture_time is not None and it.capture_time.date() in days and not it.missing
+                    and not self.described(it.base_key)):
+                days.discard(it.capture_time.date())
+        return bool(days)
+
+    def _read(self, keys: list[str], result: Any) -> None:
         if isinstance(result, Exception):
             self._pending.difference_update(keys)
             self.unreadable.update(k for k in keys if k not in self.index)

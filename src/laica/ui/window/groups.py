@@ -15,7 +15,16 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core.faces import is_auto_name
-from laica.core.grouping import Grouping, merge, merge_many, move, regroup_all, split, suggest
+from laica.core.grouping import (
+    ContentVec,
+    Grouping,
+    merge,
+    merge_many,
+    move,
+    regroup_all,
+    split,
+    suggest,
+)
 from laica.core.history import mark_change, rating_change
 from laica.core.models import (
     DecisionChange,
@@ -192,9 +201,10 @@ class GroupsMixin(WindowBase):
         fkey = SessionStore.key(self.session.folder_path)
         stacks = list(self.stacks)
         signs = self.subject_signs()
+        content = self.content_vectors()
         self._grouping_busy = True
         run_in_thread(self.bridge, lambda: suggest(items, descs, keep=keep, folder=fkey, stacks=stacks,
-                                                   subjects=signs),
+                                                   subjects=signs, content=content),
                       lambda res: self._on_suggested(gen, epoch, res))
 
     def subject_signs(self) -> dict[str, SubjectSign | None] | None:
@@ -213,6 +223,23 @@ class GroupsMixin(WindowBase):
                 persons = ([f.box for f in self.people.faces_in_photo(key) if f.state.value != "IGNORED"]
                            if faces_on else None)
                 out[key] = subject_sign(sc.info(key), persons)
+        return out
+
+    def content_vectors(self) -> dict[str, ContentVec | None] | None:
+        """Feature 011 (rule 4c): the content vector of every described photo (None: unreadable or
+        missing). None while describing is switched off."""
+        dc = self.descriptions
+        if not dc.enabled:
+            return None
+        out: dict[str, ContentVec | None] = {}
+        for it in self.model.items:
+            key = it.base_key
+            if it.missing or key in dc.unreadable:
+                out[key] = None
+            else:
+                vec = dc.index.vector_of(key)
+                if vec is not None:
+                    out[key] = vec
         return out
 
     def _on_suggested(self, gen: int, epoch: int, result: object) -> None:

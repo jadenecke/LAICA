@@ -20,6 +20,12 @@ analysis (no photo is decoded), and prints:
 and compares the corrections needed with and without them; with ``--sweep`` it sweeps the rule 4b
 thresholds instead.
 
+``--content`` (feature 011, SC-001 / SC-002) also uses the cached content vectors of feature 010
+(rule 4c) and compares version 4 (with subjects, if cached) with version 5; with ``--sweep`` it
+sweeps the rule 4c thresholds instead. ``--describe-cache FILE`` describes photos that have no
+stored vector with the description models and keeps them in FILE (it must lie outside the
+repository and the photo folder).
+
 ``--sweep`` recomputes the shoots with many candidate thresholds and lists the settings that
 need the fewest corrections while (almost) never joining two series, plus the time gaps and
 similarities at your series boundaries compared with inside your series.
@@ -41,7 +47,9 @@ from datetime import date, datetime
 from pathlib import Path
 
 from laica.core import grouping as rules
-from laica.core.grouping import DEFAULT_THRESHOLDS, Grouping, Thresholds, suggest
+from laica.core.descriptions import MODEL_ID
+from laica.core.descriptions import unpack as unpack_vector
+from laica.core.grouping import DEFAULT_THRESHOLDS, ContentVec, Grouping, Thresholds, suggest
 from laica.core.models import FileRole, Group, GroupOrigin, ImageFile, Item
 from laica.core.session_store import SessionStore
 from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor, similarity
@@ -57,6 +65,8 @@ class Catalog:
     descriptors: dict[str, Descriptor | None]
     unanalysed: int
     signs: dict[str, SubjectSign | None] | None = None  # feature 007: cached subjects (None: none read)
+    content: dict[str, ContentVec | None] | None = None  # feature 011: cached content vectors
+    folder: Path | None = None
 
 
 def _parse_dt(value: str | None) -> datetime | None:
@@ -157,10 +167,69 @@ def read_catalog(db: Path, folder: Path) -> Catalog:
                 signs[r["base_key"]] = subject_sign(unpack(bytes(r["data"])))
         except sqlite3.OperationalError:  # a catalog from before feature 007
             signs = {}
+        content: dict[str, ContentVec | None] = {}
+        try:
+            for r in conn.execute("SELECT base_key, signature, model, vector FROM item_description "
+                                  "WHERE folder_path=?", (fkey,)):
+                it = by_key.get(r["base_key"])
+                if it is None or r["model"] != MODEL_ID or r["signature"] != it.signature:
+                    continue
+                try:
+                    content[r["base_key"]] = unpack_vector(bytes(r["vector"]))
+                except ValueError:
+                    continue
+        except sqlite3.OperationalError:  # a catalog from before feature 010
+            content = {}
     finally:
         conn.close()
     unanalysed = sum(1 for it in items if it.base_key not in descriptors)
-    return Catalog(items, truth, descriptors, unanalysed, signs)
+    return Catalog(items, truth, descriptors, unanalysed, signs, content, folder)
+
+
+def describe_missing(cat: Catalog, cache: Path) -> int:
+    """Feature 011: describe the photos without a stored content vector (cached in ``cache``,
+    keyed by base key and signature). Returns how many were described now."""
+    import base64
+    import json
+
+    from laica.core.descriptions import pack
+    from laica.imaging import description_models
+    from laica.imaging.decode_pool import DESCRIPTION_EDGE
+    from laica.imaging.previews import PreviewFailure, load_preview
+
+    assert cat.folder is not None and cat.content is not None
+    repo = Path(__file__).resolve().parents[2]
+    where = cache.resolve()
+    for root in (repo, cat.folder.resolve()):
+        if where == root or root in where.parents:
+            raise SystemExit(f"--describe-cache must lie outside {root}")
+    data: dict[str, str] = json.loads(cache.read_text()) if cache.is_file() else {}
+    done = 0
+    from laica.core.similarity import compute_descriptor
+
+    for it in cat.items:
+        k = it.base_key
+        if k not in cat.descriptors:  # as the window: computed now, or unreadable (None)
+            res = load_preview(it, cat.folder, 512)
+            cat.descriptors[k] = None if isinstance(res, PreviewFailure) else compute_descriptor(res.image)
+        if k in cat.content:
+            continue
+        tag = f"{k}|{it.signature}"
+        if tag not in data:
+            res = load_preview(it, cat.folder, DESCRIPTION_EDGE)
+            if isinstance(res, PreviewFailure):
+                cat.content[k] = None
+                continue
+            vec, _caption, _detail = description_models.describe(res.image)
+            data[tag] = base64.b64encode(pack(vec)).decode()
+            done += 1
+            if done % 25 == 0:
+                cache.write_text(json.dumps(data))
+                print(f"  {done} described", file=sys.stderr)
+        cat.content[k] = unpack_vector(base64.b64decode(data[tag]))
+    cache.write_text(json.dumps(data))
+    cat.unanalysed = sum(1 for it in cat.items if it.base_key not in cat.descriptors)
+    return done
 
 
 # --------------------------------------------------------------------------------------------
@@ -304,12 +373,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--db", type=Path, default=None, help="catalog (default: LAICA's per-user catalog)")
     ap.add_argument("--sweep", action="store_true", help="compare candidate thresholds on these shoots")
     ap.add_argument("--subjects", action="store_true", help="feature 007: compare with / without subjects")
+    ap.add_argument("--content", action="store_true", help="feature 011: compare with / without content")
+    ap.add_argument("--describe-cache", type=Path, default=None,
+                    help="feature 011: describe photos without a stored vector, cached in this file "
+                         "(outside the repository and the photo folder)")
     a = ap.parse_args(argv)
     db = a.db or default_db()
     if not db.exists():
         print(f"No LAICA catalog at {db}", file=sys.stderr)
         return 2
-    return main_multi(a.folders, db, a.sweep, a.subjects)
+    return main_multi(a.folders, db, a.sweep, a.subjects, a.content, a.describe_cache)
 
 
 
@@ -344,13 +417,14 @@ class Score:
         return self.splits_needed + self.merges_needed
 
 
-def score(cat: Catalog, t: Thresholds, with_subjects: bool = False) -> Score:
+def score(cat: Catalog, t: Thresholds, with_subjects: bool = False, with_content: bool = False) -> Score:
     truth = Grouping(cat.truth, cat.items)
     series_of = {k: g.id for g in truth.groups for k in g.members}
     for it in cat.items:
         series_of.setdefault(it.base_key, f"single:{it.base_key}")
     suggested = suggest(cat.items, cat.descriptors, keep=None, thresholds=t,
-                        subjects=cat.signs if with_subjects else None)
+                        subjects=cat.signs if with_subjects else None,
+                        content=cat.content if with_content else None)
     index = {g.id: i for i, g in enumerate(suggested.groups)}
     sc = Score(groups=len(suggested.groups), series=len(set(series_of.values())))
     pieces: dict[str, list[int]] = {}
@@ -481,14 +555,87 @@ def subjects_report(cats: list[Catalog], out: list[str], do_sweep: bool) -> None
                        f"{sc.merges_needed:6d} {sc.splits_needed:6d} ({sc.edits})")
 
 
-def main_multi(folders: Sequence[Path], db: Path, do_sweep: bool, with_subjects: bool = False) -> int:
+CONTENT_SWEEP = [
+    Thresholds(c_same=cs, c_anchor=ca, c_change=cc, s_content_look=sl, c_keep=ck)
+    for cs in (0.78, 0.80, 0.82, 0.84, 0.86, 0.88, 0.90, 0.94)
+    for ca in (0.65, 0.70, 0.75, 0.80, 0.85)
+    for cc in (0.0, 0.50, 0.60, 0.70)  # 0: no content split
+    for sl in (0.40, 0.50, 0.55, 0.60, 0.65)
+    for ck in (1.01, 0.92, 0.88)  # 1.01: a subject change always splits (rule 4b as before)
+    if ca <= cs
+]
+
+
+def _content_steps(cats: list[Catalog], out: list[str]) -> None:
+    """Content similarity of neighbouring photos inside your series vs across a boundary."""
+    inside: list[float] = []
+    across: list[float] = []
+    for cat in cats:
+        content = cat.content or {}
+        series_of = {k: g.id for g in Grouping(cat.truth, cat.items).groups for k in g.members}
+        order = sorted((it for it in cat.items if it.capture_time), key=lambda it: (it.capture_time, it.base_key))
+        for a, b in zip(order, order[1:], strict=False):
+            assert a.capture_time is not None and b.capture_time is not None
+            va, vb = content.get(a.base_key), content.get(b.base_key)
+            if a.capture_time.date() != b.capture_time.date() or va is None or vb is None:
+                continue
+            same = series_of.get(a.base_key) == series_of.get(b.base_key)
+            (inside if same else across).append(float(va @ vb))
+    out += [f"  content of neighbours inside your series ({len(inside)}): {_quantiles(inside)}",
+            f"  content of neighbours across a boundary  ({len(across)}): {_quantiles(across)}"]
+
+
+def content_report(cats: list[Catalog], out: list[str], do_sweep: bool, top: int = 15) -> None:
+    """Rule 4c (feature 011): corrections with and without content vectors (SC-001, SC-002)."""
+    have = sum(sum(v is not None for v in (c.content or {}).values()) for c in cats)
+    total = sum(len(c.items) for c in cats)
+    subj = all(c.signs for c in cats)
+    out += ["", f"CONTENT (rule 4c): {have} of {total} photos have a content vector"
+                f"{'' if subj else '  (no cached subjects: compared without rule 4b)'}"]
+    _content_steps(cats, out)
+
+    def total_score(t: Thresholds, use: bool) -> Score:
+        sc = Score()
+        for cat in cats:
+            sc.add(score(cat, t, subj, use))
+        return sc
+
+    base = total_score(DEFAULT_THRESHOLDS, False)
+    for name, sc in (("version 4", base), ("version 5 (content)", total_score(DEFAULT_THRESHOLDS, True))):
+        out.append(f"  {name:20s} wrong {sc.wrong_pct:5.1f} %  kept/rep {sc.ok_pct:5.1f} %  merges {sc.merges_needed}"
+                   f"  splits {sc.splits_needed}  (edits {sc.edits}, wrong joins {sc.wrong}, groups {sc.groups})")
+    if not do_sweep:
+        return
+    rows = [(t, total_score(t, True)) for t in CONTENT_SWEEP]
+    ok = sorted((r for r in rows if r[1].wrong_pct <= 2.0), key=lambda r: (r[1].edits, r[1].wrong))
+    out += ["", f"  CONTENT SWEEP: {len(rows)} settings; version 4 needs {base.edits} edits",
+            "  c_same c_anch c_chg  s_look c_keep | wrong  kept/rep merges splits (edits)"]
+    for t, sc in ok[:top]:
+        out.append(f"  {t.c_same:6.2f} {t.c_anchor:6.2f} {t.c_change:5.2f} {t.s_content_look:6.2f} {t.c_keep:6.2f} | "
+                   f"{sc.wrong_pct:4.1f} % {sc.ok_pct:6.1f} % {sc.merges_needed:6d} {sc.splits_needed:6d} ({sc.edits})")
+    if ok:  # robustness: how good the neighbourhood of the best setting is (research C4)
+        best = ok[0][0]
+        near = [sc.edits for t, sc in rows if abs(t.c_same - best.c_same) <= 0.021
+                and abs(t.c_anchor - best.c_anchor) <= 0.051 and abs(t.c_change - best.c_change) <= 0.051
+                and abs(t.s_content_look - best.s_content_look) <= 0.051 and t.c_keep == best.c_keep]
+        out.append(f"  neighbourhood of the best ({len(near)} settings): edits {min(near)}–{max(near)}, "
+                   f"median {sorted(near)[len(near) // 2]}")
+
+
+def main_multi(folders: Sequence[Path], db: Path, do_sweep: bool, with_subjects: bool = False,
+               with_content: bool = False, describe_cache: Path | None = None) -> int:
     cats = [read_catalog(db, f) for f in folders]
+    if describe_cache is not None:
+        for cat in cats:
+            describe_missing(cat, describe_cache)
     lines: list[str] = [f"catalog: {db}", ""]
     for folder, cat in zip(folders, cats, strict=True):
         lines.append(f"=== {folder.name} ===")
         report(cat, lines)
         lines.append("")
-    if with_subjects:
+    if with_content:
+        content_report(cats, lines, do_sweep)
+    elif with_subjects:
         subjects_report(cats, lines, do_sweep)
     elif do_sweep:
         boundary_stats(cats, lines)

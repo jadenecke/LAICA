@@ -191,6 +191,8 @@ stands out — a flower, a dog, a building) and everyday <b>objects</b> it can n
 in About LAICA). Without a face, “Subject out of focus” checks the main subject itself, and a sharp
 subject keeps a photo out of “Blurred”. Group suggestions follow the subject: a clear change of
 subject starts a new group when the photos also look different or were taken further apart.
+Once a day's photos are described (see Descriptions), groups also follow the content: photos of
+the same scene from another angle or zoom stay together.
 {key:people.frames} in the large view shows the subject's outline and the objects' frames
 next to the face frames; the sidebar's Type section lists them. {key:people.find} finds objects
 as well as persons (“dog”). The settings or the View menu switch it off — then everything

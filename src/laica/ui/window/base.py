@@ -36,8 +36,8 @@ if TYPE_CHECKING:
     from laica.core.faces import FilterMode, PersonFilter, is_auto_name
     from laica.core.faces import PersonFilter
     from laica.core.faces import is_auto_name
+    from laica.core.grouping import ContentVec, Grouping, merge, merge_many, move, regroup_all, split, suggest
     from laica.core.grouping import Grouping
-    from laica.core.grouping import Grouping, merge, merge_many, move, regroup_all, split, suggest
     from laica.core.grouping import Grouping, suggest
     from laica.core.history import DecisionHistory
     from laica.core.history import DecisionHistory, rating_change
@@ -561,6 +561,8 @@ if TYPE_CHECKING:
         def confirm_stack(self) -> None:
             ...
         def content_names(self, grouping: Grouping) -> dict[str, str]:
+            ...
+        def content_vectors(self) -> dict[str, ContentVec | None] | None:
             ...
         def copy_current_path(self) -> None:
             ...

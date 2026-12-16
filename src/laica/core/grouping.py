@@ -17,11 +17,15 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
+import numpy as np
+from numpy.typing import NDArray
+
 from laica.core.models import Group, GroupingChange, GroupOrigin, Item, Stack, validate_group_name
 from laica.core.similarity import Descriptor, similarity
 from laica.core.subjects import SubjectSign, subject_similarity
 
-GROUPING_VERSION = 4  # 2: calibrated on two real shoots; 3: stacks are units (004); 4: subjects (007, rule 4b)
+GROUPING_VERSION = 5  # 2: calibrated on two real shoots; 3: stacks are units (004); 4: subjects (007, rule 4b);
+#                       5: content (011, rule 4c)
 
 BURST_GAP = 10.0  # s: photos this close may join with the lower similarity bar
 HARD_GAP = 120.0  # s: a larger gap always starts a new group
@@ -33,6 +37,16 @@ CHANGE_MAX = 0.15  # subject similarity at or below this: a clear change of subj
 SAME_MIN = 0.60  # … at or above this: the same subject
 S_CHANGE_LOOK = 0.70  # within BURST_GAP a clear change splits only when the look similarity is below this
 S_SAME = 0.60  # above BURST_GAP the same subject joins with this look similarity instead of S_NEAR
+# Rule 4c (feature 011, specs/011-content-grouping/contracts/grouping-rules.md): content vectors.
+# Calibrated 2026-12-16 on private shoot C (1,027 photos, 55 series): 75 → 57 corrections.
+C_SAME = 0.80  # content similarity to the previous photo at or above which the look bar relaxes …
+S_CONTENT_LOOK = 0.55  # … to this look similarity
+C_ANCHOR = 0.70  # content similarity to the group's first photo needed for that relaxed join
+C_CHANGE = 0.50  # content similarity at or below this: the content clearly changed
+C_GAP = HARD_GAP  # s: relaxed content joins up to this gap (a longer one did not help)
+C_KEEP = 1.01  # content similarity at or above which a clear change of subject (4b) does not split (> 1: never)
+
+ContentVec = NDArray[np.float32]  # feature 010's unit-length content vector (core.descriptions.Vec)
 
 
 @dataclass(frozen=True)
@@ -49,6 +63,12 @@ class Thresholds:
     same_min: float = SAME_MIN
     s_change_look: float = S_CHANGE_LOOK
     s_same: float = S_SAME
+    c_same: float = C_SAME
+    c_anchor: float = C_ANCHOR
+    c_change: float = C_CHANGE
+    s_content_look: float = S_CONTENT_LOOK
+    c_gap: float = C_GAP
+    c_keep: float = C_KEEP
 
 
 DEFAULT_THRESHOLDS = Thresholds()
@@ -224,6 +244,7 @@ def _segment(
     run: Sequence[Item], descriptors: Mapping[str, Descriptor | None], refined: bool,
     t: Thresholds = DEFAULT_THRESHOLDS, stacks: _StackIndex | None = None,
     signs: Mapping[str, SubjectSign | None] | None = None,
+    content: Mapping[str, ContentVec | None] | None = None,
 ) -> list[list[Item]]:
     """Split a run of photos (one day, capture order, no user groups) into groups."""
     stacks = stacks or _StackIndex()
@@ -241,21 +262,24 @@ def _segment(
         dt = _seconds(prev.capture_time, it.capture_time)
         joins = dt <= t.burst_gap  # rule 3 (time only)
         if refined:
-            a, b, first = (descriptors.get(stacks.rep(prev.base_key)), descriptors.get(stacks.rep(it.base_key)),
-                           descriptors.get(stacks.rep(anchor.base_key)))
+            kp, kb, kf = stacks.rep(prev.base_key), stacks.rep(it.base_key), stacks.rep(anchor.base_key)
+            a, b, first = descriptors.get(kp), descriptors.get(kb), descriptors.get(kf)
             if a is not None and b is not None and first is not None:  # rule 4
                 s = similarity(a, b)
-                c = (subject_similarity(signs.get(stacks.rep(prev.base_key)), signs.get(stacks.rep(it.base_key)))
-                     if signs is not None else None)
+                c = subject_similarity(signs.get(kp), signs.get(kb)) if signs is not None else None
                 near = t.s_near
                 if c is not None and c >= t.same_min and dt > t.burst_gap:
                     near = min(near, t.s_same)  # rule 4b: the same subject in other poses / angles
-                joins = (
-                    dt <= t.hard_gap
-                    and similarity(b, first) >= t.s_anchor
-                    and ((dt <= t.burst_gap and s >= t.s_burst) or s >= near)
-                )
-                if joins and c is not None and c <= t.change_max:  # rule 4b: a clear change of subject
+                anchored = similarity(b, first) >= t.s_anchor
+                joins = dt <= t.hard_gap and anchored and ((dt <= t.burst_gap and s >= t.s_burst) or s >= near)
+                k = _cosine(content, kp, kb)
+                if not joins and k is not None and anchored and dt <= t.c_gap and k >= t.c_same \
+                        and s >= t.s_content_look:  # rule 4c.1: the same scene in another framing
+                    kf_sim = _cosine(content, kb, kf)
+                    joins = kf_sim is not None and kf_sim >= t.c_anchor
+                subject_change = c is not None and c <= t.change_max and (k is None or k < t.c_keep)
+                clear = subject_change or (k is not None and k <= t.c_change)
+                if joins and clear:  # rules 4b / 4c.2: a clear change of subject or content
                     joins = dt <= t.burst_gap and s >= t.s_change_look
         if joins:
             current.append(it)
@@ -267,6 +291,16 @@ def _segment(
     return segments
 
 
+def _cosine(content: Mapping[str, ContentVec | None] | None, a: str, b: str) -> float | None:
+    """Content similarity of two photos (rule 4c), None when either vector is missing."""
+    if content is None:
+        return None
+    va, vb = content.get(a), content.get(b)
+    if va is None or vb is None:
+        return None
+    return 1.0 if a == b else float(np.dot(va, vb))
+
+
 def suggest(
     items: Sequence[Item],
     descriptors: Mapping[str, Descriptor | None],
@@ -276,6 +310,7 @@ def suggest(
     thresholds: Thresholds = DEFAULT_THRESHOLDS,
     stacks: Sequence[Stack] = (),
     subjects: Mapping[str, SubjectSign | None] | None = None,
+    content: Mapping[str, ContentVec | None] | None = None,
 ) -> Grouping:
     """Suggest a grouping of ``items``.
 
@@ -286,7 +321,9 @@ def suggest(
     are unchanged keep their ids (rule 6). A stack (feature 004) is one unit: no group boundary
     falls inside it, and its cover stands for it when photos are compared. ``subjects`` (feature
     007) maps analysed photos to their subject sign (None: nothing known); a refined day uses the
-    subject signal (rule 4b) only when all its photos outside user groups are in it.
+    subject signal (rule 4b) only when all its photos outside user groups are in it. ``content``
+    (feature 011) maps photos to their content vector (None: described but unreadable); likewise a
+    refined day uses it (rule 4c) only when all its photos outside user groups are in it.
     """
     index = _StackIndex(stacks)
     by_key = {it.base_key: it for it in items}
@@ -323,14 +360,15 @@ def suggest(
                 segments.extend(stored)
                 continue
         signs = subjects if subjects is not None and all(it.base_key in subjects for it in free) else None
+        vecs = content if content is not None and all(it.base_key in content for it in free) else None
         run: list[Item] = []
         for it in day_items:
             if it.base_key in in_user:  # a user group is a hard boundary
-                segments.extend(_segment(run, descriptors, refined, thresholds, index, signs))
+                segments.extend(_segment(run, descriptors, refined, thresholds, index, signs, vecs))
                 run = []
             else:
                 run.append(it)
-        segments.extend(_segment(run, descriptors, refined, thresholds, index, signs))
+        segments.extend(_segment(run, descriptors, refined, thresholds, index, signs, vecs))
     segments = _unite_stacks(segments, index)
 
     groups: list[Group] = list(user_groups)

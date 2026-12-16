@@ -13,8 +13,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 `specs/005-face-recognition/`), 006 (suggested rejects and the sharpness mask;
 `specs/006-reject-suggestions/`), 007 (subjects and objects; `specs/007-object-recognition/`),
 008 (cleanup and polish; `specs/008-cleanup-polish/`), 009 (finish and export;
-`specs/009-finish-and-export/`) and 010 (image descriptions; `specs/010-image-descriptions/`) are
-implemented.
+`specs/009-finish-and-export/`), 010 (image descriptions; `specs/010-image-descriptions/`) and 011
+(content-aware grouping; `specs/011-content-grouping/`) are implemented.
 
 ## Environment and commands
 
@@ -178,6 +178,14 @@ implemented.
   order, no group bands); Escape clears it. UI tests run with `descriptions.enabled = false` unless a
   test stores results (`tests/ui/test_text_search.py` stubs job submission; the models never run
   there); model tests are marked `models` and skip without the files.
+- Feature 011: rule 4c in `core/grouping.py` (`GROUPING_VERSION` 5): `suggest(..., content=)` takes
+  the content vectors (window: `content_vectors()` in `ui/window/groups.py`, None while describing
+  is off); a day uses them only when all its photos are described (like rule 4b). Same scene
+  (`C_SAME`, `C_ANCHOR`, `S_CONTENT_LOOK`) joins, a clear change (`C_CHANGE`) splits except a
+  look-alike burst; `C_KEEP` (off) would let strong content veto a 4b subject change.
+  `DescriptionsController` calls `request_regroup` when a day becomes fully described.
+  `tests/tools/grouping_report.py --content [--sweep] [--describe-cache FILE]` calibrates;
+  calibration shoots are private and named only "private shoot C" etc. in the repo.
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.

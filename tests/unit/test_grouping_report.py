@@ -112,3 +112,50 @@ def test_finds_the_folder_despite_unicode_form_and_explains_misses(tmp_path: Pat
         read_catalog(db, tmp_path / "shoot-typo")
     message = str(exc.value)
     assert str(db) in message and SessionStore.key(shoot) in message  # where it looked, what it knows
+
+
+def _with_content(tmp_path: Path) -> tuple[Path, Path, list[list[str]]]:
+    """Feature 011: every photo described; the pan's frames show one scene, each other series its own."""
+    from tests.helpers.descriptions import axis, store_descriptions
+
+    folder, db, expected = _catalog(tmp_path)
+    store = SessionStore(db)
+    items = {it.base_key: it for it in scan_folder(folder)}
+    rows = {}
+    for n, g in enumerate(expected):
+        vec = axis(100) if g[0].startswith("pan") else axis(10 + n)
+        rows.update({k: (items[k].signature, vec, "A photo.") for k in g})
+    store.open(folder, list(items.values()))
+    store_descriptions(store, folder, rows)
+    store.close()
+    return folder, db, expected
+
+
+def test_content_report_compares_version_4_and_5(tmp_path: Path, capsys) -> None:  # noqa: ANN001
+    from laica.core.grouping import DEFAULT_THRESHOLDS
+    from tests.tools.grouping_report import score
+
+    folder, db, expected = _with_content(tmp_path)
+    before = db.read_bytes()
+    cat = read_catalog(db, folder)
+    assert cat.content is not None and len(cat.content) == sum(len(g) for g in expected)
+    v4, v5 = score(cat, DEFAULT_THRESHOLDS), score(cat, DEFAULT_THRESHOLDS, with_content=True)
+    assert v5.edits <= v4.edits and v5.groups <= v4.groups  # the pan is split by the look anchor, which 4c keeps
+    assert main([str(folder), "--db", str(db), "--content"]) == 0
+    out = capsys.readouterr().out
+    assert "CONTENT (rule 4c)" in out and "version 4" in out and "version 5 (content)" in out
+    assert "content of neighbours inside your series" in out
+    assert db.read_bytes() == before  # read-only
+
+
+def test_describe_cache_must_lie_outside_the_repository_and_the_photos(tmp_path: Path) -> None:
+    import pytest
+
+    from tests.tools.grouping_report import describe_missing
+
+    folder, db, _expected = _catalog(tmp_path)
+    cat = read_catalog(db, folder)
+    root = Path(__file__).resolve().parents[2]
+    for bad in (root / "vectors.json", folder / "vectors.json"):
+        with pytest.raises(SystemExit, match="outside"):
+            describe_missing(cat, bad)

@@ -57,8 +57,8 @@ folder only after you have reviewed and confirmed a list of them.
 - **Auto-advance** moves on to the next photo you have not kept or rejected yet.
 
 **Groups and stacks**
-- Series are grouped automatically by time, look and subject. Your corrections are never
-  overridden.
+- Series are grouped automatically by time, look, subject and content (photos of the same scene
+  from another angle stay together). Your corrections are never overridden.
 - **Stacks**: camera brackets, HDR, panoramas and composites are one item.
 
 **People** (after you allow it once)
