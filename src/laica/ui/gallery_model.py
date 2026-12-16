@@ -305,7 +305,7 @@ class GalleryModel(QAbstractListModel):
             gid, label, size, _confirmed = heading
             i = position.get(gid, 0)
             position[gid] = i + 1
-            self._group_info[key] = GroupInfo(gid, f"Suggested to remove · {label}", SECTION_TINT, size, i,
+            self._group_info[key] = GroupInfo(gid, label, SECTION_TINT, size, i,
                                               None, False)
 
     def group_info(self, key: str) -> GroupInfo | None:

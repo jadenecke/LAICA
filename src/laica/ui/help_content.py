@@ -174,7 +174,7 @@ person or clear all people data — that cannot be undone, and your photos are n
 <h3>9. Suggested to remove</h3>
 <p>LAICA looks at every photo on this computer and collects the obvious failures — black or white
 frames, blurred photos, a soft face or main subject while something else is sharp, badly exposed or accidental
-shots — under “Suggested to remove” after the last group, each with its reason. Nothing is rejected
+shots — after the last group, under a heading per reason (“Blurred”, “Black frame” …). Nothing is rejected
 until you say so: {key:rejects.reject_all} rejects all of them (they stay in that section),
 {key:cull.reject} one. {key:rejects.dismiss} (“Not a reject”), {key:cull.keep} or {key:cull.clear}
 puts a photo back into its group — a single stays a single — and it is not suggested again.
