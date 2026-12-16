@@ -10,13 +10,13 @@ listed here is unchanged. `GROUPING_VERSION` becomes 5.
   (described but unreadable). Passed to `suggest(..., content=)`; absent (`None`) when
   descriptions are off or unavailable.
 
-## Constants (calibrated 2026-12-16 on private shoot C, research C7)
+## Constants (calibrated 2026-12-16 on private shoots C, D and E, research C8)
 
 | Name | Value | Meaning |
 |------|-------|---------|
-| `C_SAME` | 0.80 | Content similarity to the previous photo at or above which the look bar relaxes |
-| `S_CONTENT_LOOK` | 0.55 | Look similarity to the previous photo then needed (instead of `S_NEAR` / `S_BURST`) |
-| `C_ANCHOR` | 0.70 | Content similarity to the group's first photo needed for that relaxed join |
+| `C_SAME` | 0.90 | Content similarity to the previous photo at or above which the look bar relaxes |
+| `S_CONTENT_LOOK` | 0.50 | Look similarity to the previous photo then needed (instead of `S_NEAR` / `S_BURST`) |
+| `C_ANCHOR` | 0.85 | Content similarity to the group's first photo needed for that relaxed join |
 | `C_CHANGE` | 0.50 | Content similarity at or below which the content clearly changed |
 | `C_GAP` | 120 s (= `HARD_GAP`) | Up to this gap a relaxed join is allowed (longer gaps did not help) |
 | `C_KEEP` | 1.01 (off) | Content similarity at or above which a clear change of subject (4b) does not split |

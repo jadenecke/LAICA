@@ -170,7 +170,8 @@ selected photo.
   photos; its groups are in LAICA's catalog). Nothing identifying it (path, name, file names,
   subject) is committed; only counts and metrics. The two labelled shoots of feature 003 can be
   checked by the user with the same report. `testdata/mixed` is a regression check (few series).
-  Shoots of other styles may follow; the thresholds are re-checked on them.
+  Two shoots of another style followed ("private shoots D and E"); the thresholds were
+  re-checked on all three (research C8).
 - No new setting: the content signal follows "Describe photos" (feature 010), as subjects follow
   their switch (feature 007).
 - Feature 010's rule that descriptions never set a group (010 FR-019) is narrowed here: they

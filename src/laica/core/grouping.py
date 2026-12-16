@@ -38,10 +38,10 @@ SAME_MIN = 0.60  # … at or above this: the same subject
 S_CHANGE_LOOK = 0.70  # within BURST_GAP a clear change splits only when the look similarity is below this
 S_SAME = 0.60  # above BURST_GAP the same subject joins with this look similarity instead of S_NEAR
 # Rule 4c (feature 011, specs/011-content-grouping/contracts/grouping-rules.md): content vectors.
-# Calibrated 2026-12-16 on private shoot C (1,027 photos, 55 series): 75 → 57 corrections.
-C_SAME = 0.80  # content similarity to the previous photo at or above which the look bar relaxes …
-S_CONTENT_LOOK = 0.55  # … to this look similarity
-C_ANCHOR = 0.70  # content similarity to the group's first photo needed for that relaxed join
+# Calibrated 2026-12-16 on private shoots C, D and E (1,367 photos, 101 series): 154 → 114 corrections.
+C_SAME = 0.90  # content similarity to the previous photo at or above which the look bar relaxes …
+S_CONTENT_LOOK = 0.50  # … to this look similarity
+C_ANCHOR = 0.85  # content similarity to the group's first photo needed for that relaxed join
 C_CHANGE = 0.50  # content similarity at or below this: the content clearly changed
 C_GAP = HARD_GAP  # s: relaxed content joins up to this gap (a longer one did not help)
 C_KEEP = 1.01  # content similarity at or above which a clear change of subject (4b) does not split (> 1: never)

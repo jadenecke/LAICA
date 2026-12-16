@@ -36,6 +36,22 @@ See [research C7](../research.md) for the sweep and the remaining errors.
 - Regression `testdata/mixed` (unlabelled, no subjects): version 4 11 groups → version 5 8 groups;
   the three joins are rug photos from other angles within 66 s with content ≥ 0.94 (research C2).
 
+## Recalibration on private shoots C, D and E
+
+See [research C8](../research.md). Chosen: `C_SAME` 0.90, `C_ANCHOR` 0.85, `S_CONTENT_LOOK` 0.50,
+`C_CHANGE` 0.50, `C_KEEP` off.
+
+| | photos / series | version 4: corrections (wrong joins) | version 5: corrections (wrong joins) |
+|---|---|---|---|
+| private shoot C | 1,027 / 55 | 75 (1) | 59 (3) |
+| private shoot D | 276 / 33 | 66 (0) | 46 (0) |
+| private shoot E | 64 / 13 | 13 (1) | 9 (1) |
+| **all** | 1,367 / 101 | 154 (2, 0.8 %) | **114 (4, 1.9 %), −26 %** |
+
+- SC-001 ✅ over the three shoots (−26 %); SC-002 wrong joins 1.9 % ✅; kept/repairable 83.2 %
+  (version 4 85.1 %; the 87 % target is from feature 003's shoots) — not met.
+- Regression `testdata/mixed`: version 4 11 groups → version 5 9 groups (was 8 with the C7 values).
+
 ## Implementation checks (T020)
 
 - 011-P16 (SC-003): suggest with content for 1,000 photos 6 ms (≤ 0.5 s) ✅

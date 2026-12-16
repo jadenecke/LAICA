@@ -13,14 +13,14 @@ schema v7). This feature only reads them.
 
 | Field | Type | Default | Constraint |
 |-------|------|---------|------------|
-| `c_same` | float | 0.80 | 0 < `c_change` < `c_anchor` ≤ `c_same` ≤ 1 |
-| `c_anchor` | float | 0.70 | see above |
+| `c_same` | float | 0.90 | 0 < `c_change` < `c_anchor` ≤ `c_same` ≤ 1 |
+| `c_anchor` | float | 0.85 | see above |
 | `c_change` | float | 0.50 | see above |
-| `s_content_look` | float | 0.55 | 0 ≤ value ≤ `s_near` |
+| `s_content_look` | float | 0.50 | 0 ≤ value ≤ `s_near` |
 | `c_gap` | float (s) | 120.0 (= `hard_gap`) | ≥ `burst_gap` |
 | `c_keep` | float | 1.01 (off) | > `c_change`; > 1 disables the veto |
 
-Defaults are calibrated on private shoot C ([research C7](research.md)); results in
+Defaults are calibrated on private shoots C, D and E ([research C8](research.md)); results in
 `checklists/validation.md`.
 
 ## Day availability (state)

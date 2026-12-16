@@ -143,3 +143,31 @@ Remaining errors:
 
 Not met exactly: SC-001 asks for 25 % fewer corrections (24 % reached); SC-002's kept/repairable
 87 % came from feature 003's shoots — on this shoot version 4 reaches 80.0 % and version 5 78.2 %.
+
+## C8. Recalibration on three shoots (2026-12-16, private shoots C, D and E)
+
+The user added two hand-grouped shoots of another style: private shoot D (276
+photos, 1 day, 33 series) and private shoot E (64 photos, 1 day, 13 series). Together with C:
+1,367 photos, 101 series.
+
+With C7's values, D and E got 4 new wrong joins: there, different series share much of their
+content (neighbours across a boundary at 0.83–0.87), so `C_SAME` 0.80 joined them.
+
+| | inside a series (1,244 pairs) | across a boundary (108 pairs) |
+|---|---|---|
+| content similarity | 10 % 0.86, 25 % 0.91, median 0.95 | median 0.68, 90 % 0.85 |
+
+Sweep (2,100 settings, all three shoots): best with wrong joins ≤ 2 % is `C_SAME` 0.90,
+`C_ANCHOR` 0.85, `S_CONTENT_LOOK` 0.50, `C_CHANGE` 0.50. `C_KEEP` 0.88 gives the same result as
+off at these bars, so it stays off.
+
+| | version 4 corrections (wrong joins) | C7 values | **chosen** |
+|---|---|---|---|
+| private shoot C | 75 (1) | 57 (2) | 59 (3) |
+| private shoot D | 66 (0) | 66 for D and E together | 46 (0) |
+| private shoot E | 13 (1) | (3 + 2 wrong joins) | 9 (1) |
+| **all** | 154 (2, 0.8 %) | 123 (7, 3.4 %) | **114 (4, 1.9 %), −26 %** |
+
+Kept / repairable over all three: version 4 85.1 %, chosen 83.2 %. SC-001 (≥ 25 % fewer
+corrections) and the wrong-join half of SC-002 (≤ 2 %) hold over the three shoots; on shoot C
+alone the change is −21 % with 3 wrong joins (2.8 %).
