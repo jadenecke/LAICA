@@ -115,6 +115,7 @@ def test_missing_ones_are_queued_and_the_selected_photo_first(qtbot, window: Mai
     submitted.clear()
     dc = window.descriptions
     dc.cpus, dc.last_input = 4, 0.0  # idle: 80 % of 4 cores = 3 photos at once
+    dc.free_memory = lambda: 8_000_000_000
     _restart(dc)
     dc.start()
     assert submitted == [(keys[1:], Priority.ANALYSIS, 3)]  # one job in flight
@@ -158,6 +159,7 @@ def test_one_photo_at_a_time_while_active_more_while_idle(qtbot, window: MainWin
     submitted.clear()
     dc = window.descriptions
     dc.cpus = 5  # idle: 4 at once
+    dc.free_memory = lambda: None
     dc.last_input = time.monotonic()  # the user is active
     _restart(dc)
     dc.start()
@@ -182,6 +184,17 @@ def test_idle_workers_are_80_percent_of_the_cores() -> None:
     from laica.ui.descriptions import idle_workers
 
     assert [idle_workers(n) for n in (1, 2, 4, 8, 10, 16)] == [1, 1, 3, 6, 8, 12]
+
+
+def test_idle_workers_use_at_most_half_of_the_free_memory() -> None:
+    from laica.ui.descriptions import idle_workers
+
+    gb = 1_000_000_000
+    assert idle_workers(8, 16 * gb) == 6  # plenty: the cores decide
+    assert idle_workers(8, 1 * gb) == 2  # 500 MB = 2 photos of 200 MB
+    assert idle_workers(16, 2 * gb) == 5
+    assert idle_workers(8, 100_000_000) == 1  # always at least one
+    assert idle_workers(8, None) == 6  # unknown: no memory limit
 
 
 def test_switched_off_or_without_models_nothing_is_queued(qtbot, window: MainWindow, tmp_path: Path,  # noqa: ANN001

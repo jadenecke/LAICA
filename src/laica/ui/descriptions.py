@@ -30,6 +30,7 @@ from laica.core.descriptions import (
 from laica.core.models import Item
 from laica.imaging.decode_pool import description_batch_task
 from laica.imaging.prefetch import Priority, tagged
+from laica.platform import memory
 
 if TYPE_CHECKING:
     from laica.ui.main_window import MainWindow
@@ -38,12 +39,17 @@ RESULT_DELAY_MS = 500
 BATCH = 1  # while the user is active: one photo per job (≈ 1.5 s): the selected photo waits ≤ 3 s
 IDLE_SHARE = 0.8  # while idle: up to 80 % of the cores, one photo per core, in one job
 IDLE_AFTER_S = 3.0  # idle: no key, click or scroll for this long
+MEMORY_SHARE = 0.5  # ... and at most half of the memory still available
+PHOTO_BYTES = 200_000_000  # memory per photo described at the same time (measured ≈ 180 MB)
 
 
-def idle_workers(cpus: int | None = None) -> int:
-    """Photos described at once while the user is idle: 80 % of the cores (at least 1)."""
-    n = cpus if cpus is not None else (os.cpu_count() or 1)
-    return max(1, int(n * IDLE_SHARE))
+def idle_workers(cpus: int | None = None, free: int | None = None) -> int:
+    """Photos described at once while the user is idle: 80 % of the cores, but no more than
+    half of the available memory ``free`` holds (``None``: no memory limit); at least 1."""
+    n = max(1, int((cpus if cpus is not None else (os.cpu_count() or 1)) * IDLE_SHARE))
+    if free is not None:
+        n = min(n, int(free * MEMORY_SHARE) // PHOTO_BYTES)
+    return max(1, n)
 
 
 def _models_available() -> bool:
@@ -64,6 +70,7 @@ class DescriptionsController:
         self._running: str | None = None  # the background job in flight (its key), at most one
         self.last_input = 0.0  # time.monotonic() of the user's last key, click or scroll
         self.cpus: int | None = None  # tests: the number of cores (None: os.cpu_count())
+        self.free_memory: Callable[[], int | None] = memory.available_bytes  # tests replace it
         self._buffer: list[tuple[str, str, str, bytes, str, str]] = []
         self.enabled = True
         self.models_ok: bool | None = None  # checked once, lazily
@@ -178,7 +185,7 @@ class DescriptionsController:
 
     def workers(self) -> int:
         """Photos per background job: one while the user is active, more while idle."""
-        return idle_workers(self.cpus) if self.user_idle() else BATCH
+        return idle_workers(self.cpus, self.free_memory()) if self.user_idle() else BATCH
 
     def _pump(self) -> None:
         """One background job at a time; its size is chosen when it is sent (idle or not)."""
