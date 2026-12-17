@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from laica.core.folders import FolderBoundaryError, subfolder_of
 from laica.core.models import (
     BracketKind,
     CompositeKind,
@@ -278,7 +279,32 @@ def recognise(
 
     ``stored`` are the folder's current stacks: CONFIRMED / USER ones are kept unchanged and
     their frames are not stacked again; CAMERA / SUGGESTED ones only lend their ids and covers.
+    Feature 012: recognition runs per subfolder, so no stack spans two folders.
     """
+    parts: dict[str, list[Frame]] = {}
+    for f in frames:
+        parts.setdefault(subfolder_of(f.key), []).append(f)
+    if len(parts) <= 1:
+        return _recognise_folder(frames, folder=folder, stored=stored, dismissed=dismissed, patterns=patterns,
+                                 descriptors=descriptors, pano_pairs=pano_pairs)
+    result: list[Stack] = []
+    for sub, part in parts.items():
+        mine = [s for s in stored if s.members and subfolder_of(s.members[0]) == sub]
+        result.extend(_recognise_folder(part, folder=folder, stored=mine, dismissed=dismissed, patterns=patterns,
+                                        descriptors=descriptors, pano_pairs=pano_pairs))
+    # Kept stacks whose frames are not shown (e.g. a subfolder left out) stay as they are.
+    shown = set(parts)
+    result.extend(s for s in stored if s.is_kept_by_recognition and s.members
+                  and subfolder_of(s.members[0]) not in shown)
+    return result
+
+
+def _recognise_folder(
+    frames: Sequence[Frame], *, folder: str, stored: Sequence[Stack] = (),
+    dismissed: Iterable[frozenset[str]] = (), patterns: bool = True,
+    descriptors: Mapping[str, object] | None = None, pano_pairs: Mapping[tuple[str, str], PanoPair] | None = None,
+) -> list[Stack]:
+    """``recognise`` for the frames of one folder."""
     dismissed = set(dismissed)
     kept = [s for s in stored if s.is_kept_by_recognition]
     taken = {k for s in kept for k in s.members}
@@ -602,9 +628,13 @@ def confirm(stack: Stack) -> StackChange:
 
 def create(keys: Sequence[str], existing: Sequence[Stack], order: Sequence[str], *, folder: str,
            shots: Mapping[str, ShotInfo | None] | None = None) -> StackChange:
-    """One USER stack of the selected photos; selected stacks are merged into it whole."""
+    """One USER stack of the selected photos; selected stacks are merged into it whole.
+
+    Feature 012: photos of two folders make no stack (``FolderBoundaryError``)."""
     involved = [s for s in existing if set(s.members) & set(keys)]
     members = set(keys) | {k for s in involved for k in s.members}
+    if len({subfolder_of(k) for k in members}) > 1:
+        raise FolderBoundaryError("Stacks stay within their folder")
     pos = {k: i for i, k in enumerate(order)}
     ordered = tuple(sorted(members, key=lambda k: (pos.get(k, len(pos)), k)))
     kinds = {s.kind for s in involved}

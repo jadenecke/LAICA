@@ -119,3 +119,45 @@ def test_writes_are_durable_across_connections(tmp_path: Path, photo_dir: Path) 
     other.close()
     s.close()
     assert os.path.exists(db)
+
+
+def test_a_tree_keeps_its_marks_with_relative_keys(store: SessionStore, tmp_path: Path) -> None:
+    """Feature 012: photos in subfolders are stored by their relative key and file names."""
+    from laica.core.scanner import scan_folder
+    from tests.helpers.trees import Shot, make_tree
+
+    root = make_tree(tmp_path / "tree", [Shot("IMG_1"), Shot("A/IMG_1", raw=True), Shot("A/B/IMG_2")])
+    session = store.open(root, scan_folder(root))
+    keys = {it.base_key for it in session.items}
+    assert keys == {"img_1", "a/img_1", "a/b/img_2"}
+    store.set_mark(root, ["a/b/img_2"], Mark.KEEP)
+    store.set_mark(root, ["a/img_1"], Mark.REJECT)
+    again = store.open(root, scan_folder(root))
+    by_key = {it.base_key: it for it in again.items}
+    assert by_key["a/b/img_2"].mark is Mark.KEEP and by_key["a/img_1"].mark is Mark.REJECT
+    assert by_key["img_1"].mark is Mark.NONE
+    assert sorted(f.name for f in by_key["a/img_1"].files) == ["A/IMG_1.DNG", "A/IMG_1.JPG"]
+    assert not any(it.missing for it in again.items)
+
+
+def test_top_scope_leaves_subfolder_photos_untouched(store: SessionStore, tmp_path: Path) -> None:
+    """Feature 012 (data-model.md Scope): not loaded, not missing, not pruned; TREE as before."""
+    from laica.core.folders import Scope
+    from laica.core.scanner import scan_folder
+    from tests.helpers.trees import Shot, make_tree
+
+    root = make_tree(tmp_path / "tree", [Shot("IMG_1"), Shot("A/IMG_2")])
+    store.open(root, scan_folder(root))
+    store.set_mark(root, ["a/img_2"], Mark.KEEP)
+    for _ in range(2):  # twice: the second open would prune what the first flagged missing
+        top = store.open(root, scan_folder(root, subfolders=False), scope=Scope.TOP)
+        assert [it.base_key for it in top.items] == ["img_1"]
+    tree = store.open(root, scan_folder(root))
+    by_key = {it.base_key: it for it in tree.items}
+    assert by_key["a/img_2"].mark is Mark.KEEP and not by_key["a/img_2"].missing
+    # In the whole tree, a removed subfolder photo is missing and then pruned, as before.
+    import shutil
+
+    shutil.rmtree(root / "A")
+    assert {it.base_key: it.missing for it in store.open(root, scan_folder(root)).items}["a/img_2"]
+    assert "a/img_2" not in {it.base_key for it in store.open(root, scan_folder(root)).items}

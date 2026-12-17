@@ -101,6 +101,29 @@ def test_p1_p4_open_folder_first_thumbnails(perf_window: MainWindow, big_folder:
     assert stall <= 50, f"GUI thread stalled {stall:.0f} ms"
 
 
+def test_012_p1_tree_first_thumbnails(perf_window: MainWindow, big_tree: Path) -> None:
+    """SC-001: a tree of 10 subfolders shows its first thumbnails as fast as a flat folder (P1)."""
+    w = perf_window
+    dog = EventLoopWatchdog()
+    dog.start()
+    t0 = time.perf_counter()
+    w.open_folder(big_tree)
+    _wait_until(lambda: w.session is not None and w.model.rowCount() > 0)
+
+    def first_screen_ready() -> bool:
+        keys = w.gallery.list.visible_keys()
+        return bool(keys) and all(k in w.model.thumbs for k in keys)
+
+    _wait_until(first_screen_ready)
+    elapsed = time.perf_counter() - t0
+    _wait_until(lambda: w.metadata_settled, timeout=120)
+    stall = dog.stop()
+    assert w.model.rowCount() == 1000 and len(w.gallery.list.folder_header_rects()) == 10
+    RESULTS["012 P1 first thumbnails (tree)"] = f"{elapsed:.2f} s"
+    RESULTS["012 P4 longest stall (tree)"] = f"{stall:.0f} ms"
+    assert elapsed <= 3.0, f"first thumbnails after {elapsed:.2f}s"
+
+
 def _open_loupe_warm(qtbot, w: MainWindow, folder: Path) -> None:  # noqa: ANN001
     if w.session is None:
         w.open_folder(folder)

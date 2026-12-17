@@ -16,16 +16,18 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
+from laica.core.folders import FolderBoundaryError, folder_labels, folder_order_key
 from laica.core.models import Group, GroupingChange, GroupOrigin, Item, Stack, validate_group_name
 from laica.core.similarity import Descriptor, similarity
 from laica.core.subjects import SubjectSign, subject_similarity
 
-GROUPING_VERSION = 5  # 2: calibrated on two real shoots; 3: stacks are units (004); 4: subjects (007, rule 4b);
-#                       5: content (011, rule 4c)
+GROUPING_VERSION = 6  # 2: calibrated on two real shoots; 3: stacks are units (004); 4: subjects (007, rule 4b);
+#                       5: content (011, rule 4c); 6: folders first (012, rule 0; flat folders as 5)
 
 BURST_GAP = 10.0  # s: photos this close may join with the lower similarity bar
 HARD_GAP = 120.0  # s: a larger gap always starts a new group
@@ -110,6 +112,11 @@ class Grouping:
     def __init__(self, groups: Iterable[Group], items: Sequence[Item]) -> None:
         self.items = list(items)
         self._time = {it.base_key: it.capture_time for it in self.items}
+        # Feature 012: the folder comes first in every order (contracts/folder-order.md).
+        self._folder = {it.base_key: it.subfolder for it in self.items}
+        self._folder_key = {f: folder_order_key(f) for f in set(self._folder.values())}
+        # Group names start with the subfolder's label when the folder has subfolders with photos.
+        self._labels = folder_labels(self._folder.values()) if any(self._folder.values()) else {}
         present = set(self._time)
         ordered: list[Group] = []
         for g in groups:
@@ -121,20 +128,30 @@ class Grouping:
         self._by_id = {g.id: g for g in ordered}
         self._of: dict[str, str] = {}
         self._index = {g.id: i for i, g in enumerate(ordered)}
-        self._day_index: dict[str, int] = {}  # 1-based position among the day's groups
+        self._day_index: dict[str, int] = {}  # 1-based position among the folder's day's groups
         # Feature 010: group id → content name from the descriptions (set by the window)
         self.content_names: dict[str, str] = {}
-        per_day: dict[date | None, int] = {}
+        per_day: dict[tuple[str, date | None], int] = {}
         for g in ordered:
             for k in g.members:
                 self._of.setdefault(k, g.id)  # an item is in exactly one group
-            per_day[g.day] = per_day.get(g.day, 0) + 1
-            self._day_index[g.id] = per_day[g.day]
+            day = (self.folder_of(g.members[0]), g.day)
+            per_day[day] = per_day.get(day, 0) + 1
+            self._day_index[g.id] = per_day[day]
 
     # -- lookups -------------------------------------------------------------------------
 
-    def sort_key(self, key: str) -> tuple[datetime, str]:
-        return _time_key(self._time.get(key)), key
+    def sort_key(self, key: str) -> tuple[Any, datetime, str]:
+        """Gallery order of a photo: its folder (feature 012), capture time, key."""
+        folder = self._folder.get(key, "")
+        fk = self._folder_key.get(folder)
+        if fk is None:
+            fk = folder_order_key(folder)
+        return fk, _time_key(self._time.get(key)), key
+
+    def folder_of(self, key: str) -> str:
+        """The subfolder of a photo ("" for the opened folder's own photos; feature 012)."""
+        return self._folder.get(key, "")
 
     def group_of(self, key: str) -> Group:
         return self._by_id[self._of[key]]
@@ -170,20 +187,35 @@ class Grouping:
     # -- names (data-model.md Group.name) -----------------------------------------------
 
     def index_in_day(self, group: Group) -> int:
-        """1-based position of ``group`` among the groups of its day."""
+        """1-based position of ``group`` among the groups of its day in its folder."""
         return self._day_index.get(group.id, 0)
+
+    def folder_label(self, group: Group) -> str | None:
+        """The label of the group's subfolder in its names (feature 012), None for the opened
+        folder's own photos or when there are no subfolders (data-model.md Folder label)."""
+        return self._labels.get(self.folder_of(group.members[0]))
+
+    def _labelled(self, group: Group, name: str) -> str:
+        label = self.folder_label(group)
+        return f"{label} · {name}" if label else name
 
     def suggested_name(self, group: Group) -> str:
         start = self.start_time(group)
         if start is None:
-            return "Undated" if group.is_single else f"Undated Series {self.index_in_day(group)}"
-        if group.is_single:
-            return start.strftime("%Y-%m-%d %H-%M-%S")
-        return f"{start.strftime('%Y-%m-%d %H-%M')} Series {self.index_in_day(group)}"
+            name = "Undated" if group.is_single else f"Undated Series {self.index_in_day(group)}"
+        elif group.is_single:
+            name = start.strftime("%Y-%m-%d %H-%M-%S")
+        else:
+            name = f"{start.strftime('%Y-%m-%d %H-%M')} Series {self.index_in_day(group)}"
+        return self._labelled(group, name)
 
     def display_name(self, group: Group) -> str:
-        """The user's name, else the content name (feature 010), else date and time."""
-        return group.name or self.content_names.get(group.id) or self.suggested_name(group)
+        """The user's name, else the content name (feature 010), else date and time; LAICA's own
+        names start with the subfolder's label (feature 012), the user's never."""
+        if group.name:
+            return group.name
+        content = self.content_names.get(group.id)
+        return self._labelled(group, content) if content else self.suggested_name(group)
 
     def same_as(self, other: Grouping | None) -> bool:
         return other is not None and other.groups == self.groups
@@ -327,7 +359,8 @@ def suggest(
     """
     index = _StackIndex(stacks)
     by_key = {it.base_key: it for it in items}
-    ordered = sorted(by_key.values(), key=lambda it: (_time_key(it.capture_time), it.base_key))
+    ordered = sorted(by_key.values(), key=lambda it: (folder_order_key(it.subfolder), _time_key(it.capture_time),
+                                                      it.base_key))
     user_groups: list[Group] = []
     in_user: set[str] = set()
     old_ids: dict[frozenset[str], Group] = {}
@@ -341,12 +374,13 @@ def suggest(
             else:
                 old_ids[frozenset(g.members)] = g
 
-    days: dict[date | None, list[Item]] = {}
+    # Rule 0 (feature 012): photos of different folders never share a group; days inside a folder.
+    days: dict[tuple[str, date | None], list[Item]] = {}
     for it in ordered:
-        days.setdefault(_day(it.capture_time), []).append(it)
+        days.setdefault((it.subfolder, _day(it.capture_time)), []).append(it)
 
     segments: list[list[Item]] = []
-    for day, day_items in days.items():
+    for (_folder, day), day_items in days.items():
         if day is None:  # no capture time at all: every photo on its own
             segments.extend([it] for it in day_items if it.base_key not in in_user)
             continue
@@ -432,6 +466,11 @@ def _stored_segments(free: Sequence[Item], keep: Grouping) -> list[list[Item]] |
 # --------------------------------------------------------------------------------------------
 
 
+def _one_folder(grouping: Grouping, keys: Iterable[str]) -> None:
+    if len({grouping.folder_of(k) for k in keys}) > 1:
+        raise FolderBoundaryError("Groups stay within their folder")
+
+
 def _user(g: Group, **changes: object) -> Group:
     return replace(g, origin=GroupOrigin.USER, **changes)  # type: ignore[arg-type]
 
@@ -449,6 +488,7 @@ def merge(grouping: Grouping, a: Group, b: Group) -> tuple[Grouping, GroupingCha
     if grouping.index(b) < grouping.index(a):
         a, b = b, a
     keys = sorted({*a.members, *b.members}, key=grouping.sort_key)
+    _one_folder(grouping, keys)
     name = a.name if a.name is not None or b.name is None else b.name
     merged = _user(a, members=tuple(keys), name=name, day=grouping.day_of(keys[0]))
     return _apply(grouping, (a, b), (merged,), "Merge groups")
@@ -462,6 +502,7 @@ def merge_many(grouping: Grouping, groups: Sequence[Group]) -> tuple[Grouping, G
         return None
     first = unique[0]
     keys = sorted({k for g in unique for k in g.members}, key=grouping.sort_key)
+    _one_folder(grouping, keys)
     name = first.name if first.name is not None else next((g.name for g in unique if g.name), None)
     merged = _user(first, members=tuple(keys), name=name, day=grouping.day_of(keys[0]))
     return _apply(grouping, unique, (merged,), "Merge groups")
@@ -497,6 +538,7 @@ def move(grouping: Grouping, keys: Sequence[str], target: Group | None,
         keys = [k for k in keys if k not in target.members]
     if not keys:
         return None
+    _one_folder(grouping, [*keys, *(target.members if target is not None else ())])
     sources: dict[str, Group] = {}
     for k in keys:
         g = grouping.group_of(k)

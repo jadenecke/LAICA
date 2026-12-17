@@ -6,6 +6,7 @@ from collections.abc import Hashable
 from typing import Any
 
 from laica.core import stacks as stack_edits
+from laica.core.folders import FolderBoundaryError
 from laica.core.imagetypes import stack_name
 from laica.core.models import (
     PanoPair,
@@ -219,7 +220,11 @@ class StacksMixin(WindowBase):
             return
         fkey = SessionStore.key(self.session.folder_path)
         shots = {k: it.shot for k in members if (it := self.model.item(k)) is not None}
-        change = stack_edits.create(keys, self.stacks, self.model.keys(), folder=fkey, shots=shots)
+        try:
+            change = stack_edits.create(keys, self.stacks, self.model.keys(), folder=fkey, shots=shots)
+        except FolderBoundaryError as exc:  # feature 012
+            self.notify(str(exc), 3000)
+            return
         self._apply_stack_change(change, f"Stack of {len(members)} photos made")
 
     def take_out_of_stack(self) -> None:

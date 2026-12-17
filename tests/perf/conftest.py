@@ -44,6 +44,18 @@ def big_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="session")
+def big_tree(big_folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Feature 012 (SC-001): the same 1,000 pairs spread over 10 subfolders of 100 pairs."""
+    folder = tmp_path_factory.mktemp("perftree") / "shoot"
+    for i in range(PAIRS):
+        sub = folder / f"Card{i // 100 + 1}"
+        sub.mkdir(parents=True, exist_ok=True)
+        for ext in ("JPG", "DNG"):
+            _link_or_copy(big_folder / f"IMG_{i:04d}.{ext}", sub / f"IMG_{i:04d}.{ext}")
+    return folder
+
+
+@pytest.fixture(scope="session")
 def seeded_store_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A store with 50 earlier sessions × 1,000 items (50,000 rows) with fingerprints."""
     path = tmp_path_factory.mktemp("perfstore") / "sessions.sqlite3"

@@ -113,7 +113,9 @@ def test_selection_is_kept_while_groups_appear(qtbot, window: MainWindow, tmp_pa
 def test_reopen_shows_stored_grouping_at_once(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
     folder = groups_folder(tmp_path)
     open_grouped(qtbot, window, folder)
-    open_grouped(qtbot, window, tmp_path)  # another folder (empty of photos)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    open_grouped(qtbot, window, empty)  # another folder (empty of photos)
     calls: list[int] = []
     original = window.queue_descriptors
     window.queue_descriptors = lambda: (calls.append(len(window.descriptors_missing())), original())  # type: ignore[method-assign]

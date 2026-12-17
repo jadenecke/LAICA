@@ -270,3 +270,47 @@ def test_plan_without_scope_is_unchanged(shoot, tmp_path: Path) -> None:  # noqa
     session, grouping = shoot
     assert _folders(plan_export(session, grouping, tmp_path / "out", only=None)) == _folders(
         plan_export(session, grouping, tmp_path / "out"))
+
+
+# -- feature 012: a tree exports flat, the folder in the group names -----------------------------
+
+
+def test_a_tree_exports_flat_with_folder_names(store: SessionStore, tmp_path: Path) -> None:
+    from tests.helpers.trees import Shot, make_tree
+
+    root = make_tree(tmp_path / "tree", [Shot("O1"), Shot("O2"), Shot("A/X1"), Shot("A/X2"),
+                                         Shot("A/IMG_1"), Shot("B/IMG_1")])
+    session = store.open(root, scan_folder(root))
+    by_key = {it.base_key: it for it in session.items}
+    groups = [Group("own", "/f", None, GroupOrigin.SUGGESTED, ("o1", "o2"), D),
+              Group("ga", "/f", None, GroupOrigin.SUGGESTED, ("a/x1", "a/x2"), D),
+              Group("sa", "/f", None, GroupOrigin.SUGGESTED, ("a/img_1",), D),
+              Group("sb", "/f", None, GroupOrigin.SUGGESTED, ("b/img_1",), D)]
+    grouping = Grouping(groups, session.items)
+    for it in by_key.values():
+        it.mark = Mark.KEEP
+    plan = plan_export(session, grouping, tmp_path / "out")
+    folders = _folders(plan)
+    a_name = grouping.display_name(grouping.by_id("ga"))
+    assert a_name.startswith("A · Undated Series ")
+    assert set(folders) == {grouping.display_name(grouping.by_id("own")), a_name, SINGLES}
+    assert not grouping.display_name(grouping.by_id("own")).startswith("A")  # own photos: no label
+    assert sorted(folders[SINGLES]) == ["a/img_1", "b/img_1"]
+    singles = next(f for f in plan.folders if f.name == SINGLES)
+    assert sorted(n for e in singles.entries for n in e.target_names) == ["IMG_1 (2).JPG", "IMG_1.JPG"]
+    assert all("/" not in n for f in plan.folders for e in f.entries for n in e.target_names)
+    # A user's name is never prefixed.
+    renamed = Grouping([g if g.id != "ga" else Group("ga", "/f", "First dance", GroupOrigin.USER, g.members, D)
+                        for g in groups], session.items)
+    assert "First dance" in _folders(plan_export(session, renamed, tmp_path / "out"))
+    # The target may not be anywhere inside the tree.
+    with pytest.raises(ExportTargetError):
+        plan_export(session, grouping, root / "A" / "out")
+    # Executed: every file lands flat in its group folder or Singles.
+    result = execute(plan, ExportConfirmation.from_user(plan))
+    assert all(r.status is PhotoStatus.MOVED for r in result.photos)
+    out = sorted(hash_tree(tmp_path / "out"))
+    assert out == sorted([f"{grouping.display_name(grouping.by_id('own'))}/O1.JPG",
+                          f"{grouping.display_name(grouping.by_id('own'))}/O2.JPG",
+                          f"{a_name}/X1.JPG", f"{a_name}/X2.JPG",
+                          f"{SINGLES}/IMG_1.JPG", f"{SINGLES}/IMG_1 (2).JPG"])

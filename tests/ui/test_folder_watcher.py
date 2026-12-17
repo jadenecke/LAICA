@@ -56,3 +56,20 @@ def test_stop_ends_reports(qtbot, watcher: FolderWatcher, tmp_path: Path) -> Non
     watcher.stop()
     with qtbot.assertNotEmitted(watcher.changed, wait=400):
         (tmp_path / "X.JPG").write_bytes(b"x")
+
+
+def test_changes_in_subfolders_are_reported(qtbot, watcher: FolderWatcher, tmp_path: Path) -> None:  # noqa: ANN001
+    """Feature 012: every scanned subfolder is watched; a new one shows through its parent."""
+    folder = tmp_path / "shoot"
+    (folder / "A" / "deep").mkdir(parents=True)
+    watcher.watch(folder, ["", "A", "A/deep"])
+    qtbot.wait(200)
+    with qtbot.waitSignal(watcher.changed, timeout=3000):
+        (folder / "A" / "deep" / "X.JPG").write_bytes(b"x")
+    qtbot.wait(200)
+    with qtbot.waitSignal(watcher.changed, timeout=3000):
+        (folder / "A" / "new").mkdir()
+    qtbot.wait(200)
+    with qtbot.waitSignal(watcher.changed, timeout=3000):
+        shutil.rmtree(folder / "A" / "deep")
+    assert watcher.available

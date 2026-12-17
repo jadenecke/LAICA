@@ -24,6 +24,7 @@ TYPE_BADGE = "#c9b3ff"  # feature 004: image-type badge text (camera marking)
 TYPE_SUGGESTED = "#ffd27a"  # badge text of a stack LAICA suggests
 SUGGEST = "#ff9f43"  # feature 006: a removal suggestion (distinct from a reject, Principle II)
 SECTION_BAND = "#33281f"  # band of the "Suggested to remove" section
+FOLDER_HEADING = "#2a3442"  # feature 012: a subfolder's heading line (stronger than a day mark)
 SUBJECT = "#c792ea"  # feature 007: the main subject's outline
 OBJECT = "#e0e0e0"  # feature 007: named object frames
 MASK_ACCENT = "#3ee07a"  # sharpness mask, default colour

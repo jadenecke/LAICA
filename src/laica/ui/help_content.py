@@ -94,7 +94,10 @@ overview at the end, and every decision can be undone.</p>
 
 <h3>1. Open a folder</h3>
 <p>{key:file.open} opens a folder (or drop one on the window). A JPG and a RAW with the same
-name are shown as one photo. {key:file.open_recent} lists recent folders.</p>
+name are shown as one photo. {key:file.open_recent} lists recent folders. The photos of all
+subfolders are shown too, each folder under its own heading; photos of two folders never share a
+group, and a group's name starts with its folder's name. {key:folder.next} / {key:folder.prev}
+jump between the folders. Settings ▸ General ▸ Include subfolders switches this off.</p>
 
 <h3>2. Move through the photos</h3>
 <p>Arrow keys move the selection. {key:view.larger} / {key:view.smaller} change the thumbnail
@@ -223,7 +226,8 @@ photos stay where they are. Exported files are named with the date and a running
 the original names. You can take photos or single files out of the Trash part,
 {key:finish.export_toggle} / {key:finish.trash_toggle} switch a part off, and one confirmation runs
 both. {key:cull.finish_group} finishes just the current group once all its photos are kept or
-rejected — handy when you cull group by group.</p>
+rejected — handy when you cull group by group. Photos from subfolders are exported as if they came
+from one folder; their group names tell which folder they came from.</p>
 
 <p>All shortcuts: {key:help.reference} (searchable) or {key:help.shortcuts} (quick sheet).</p>
 """

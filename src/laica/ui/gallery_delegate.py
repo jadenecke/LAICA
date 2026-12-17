@@ -266,7 +266,7 @@ class GalleryDelegate(QStyledItemDelegate):
     @staticmethod
     def day_text(g: GroupInfo, prev: GroupInfo | None) -> str | None:
         """The date, on the first shown photo of each day."""
-        if g.day is None or (prev is not None and prev.day == g.day):
+        if g.day is None or (prev is not None and prev.day == g.day and prev.subfolder == g.subfolder):
             return None
         return g.day.strftime("%a %d %b %Y")
 
@@ -286,6 +286,8 @@ class GalleryDelegate(QStyledItemDelegate):
         day = g.day.isoformat() if g.day is not None else ""
         if day and g.name.startswith(day + " "):
             return g.name[len(day) + 1:]
+        if day and f" · {day} " in g.name:  # feature 012: "Card10 · <date> 14-30 Series 1"
+            return g.name.replace(f" · {day} ", " · ", 1)
         return g.name
 
     def pill_rect(self, font: QFont, image_rect: QRect, text: str, row: int = 0) -> QRectF:
@@ -358,6 +360,31 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shown)
         if g.size > 1:
             self.pill_rects[key] = QRectF(r.left(), r.top(), fm.horizontalAdvance(shown), r.height())
+        painter.restore()
+
+    def paint_folder_header(self, painter: QPainter, rect: QRect, title: str, detail: str) -> None:
+        """Feature 012: a folder's heading across the whole width, above its days and groups."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        line = QRectF(rect.adjusted(4, 3, -4, -3))
+        path = QPainterPath()
+        path.addRoundedRect(line, 6, 6)
+        painter.fillPath(path, QColor(theme.FOLDER_HEADING))
+        painter.fillRect(QRectF(line.left(), line.top() + 6, 4, line.height() - 12), QColor(theme.ACCENT))
+        font = theme.resized_font(painter.font(), 4, bold=True)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        x = int(line.left()) + 16
+        avail = max(20, int(line.right()) - x - 12)
+        shown = fm.elidedText(title, Qt.TextElideMode.ElideMiddle, int(avail * 0.75))
+        painter.setPen(QColor(theme.TEXT))
+        painter.drawText(QRect(x, int(line.top()), avail, int(line.height())),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, shown)
+        x += fm.horizontalAdvance(shown) + 14
+        painter.setFont(theme.resized_font(painter.font(), -5))
+        painter.setPen(QColor(theme.TEXT_DIM))
+        painter.drawText(QRect(x, int(line.top()), max(0, int(line.right()) - x - 8), int(line.height())),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, detail)
         painter.restore()
 
     def paint_group_header(self, painter: QPainter, rect: QRect, title: str, detail: str,

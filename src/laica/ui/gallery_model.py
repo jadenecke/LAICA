@@ -25,6 +25,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QImage
 
 from laica.core.faces import PersonFilter
+from laica.core.folders import folder_order_key
 from laica.core.grouping import Grouping
 from laica.core.imagetypes import ImageType, TypeKind, classify
 from laica.core.models import Item, Mark, PreviewState, SortOrder, Stack, StackKind
@@ -71,6 +72,8 @@ class GroupInfo:
     position: int  # 0-based index of the item within its group
     day: date | None
     day_start: bool  # first photo of its day in gallery order
+    subfolder: str = ""  # feature 012 (data-model.md GroupInfo.subfolder)
+    folder_start: bool = False  # first shown photo of its subfolder (data-model.md GroupInfo.folder_start)
 
 @dataclass(frozen=True)
 class SuggestionInfo:
@@ -92,16 +95,17 @@ def _qimage_bytes(img: QImage) -> int:
     return int(img.sizeInBytes())
 
 
-def _time_key(it: Item) -> tuple[datetime, str]:
+def _time_key(it: Item) -> tuple[Any, datetime, str]:
+    """Folder first (feature 012, contracts/folder-order.md), then capture time, then key."""
     t = it.capture_time
     if t is not None and t.tzinfo is not None:
         t = t.replace(tzinfo=None)
-    return (t or _MAX_TIME, it.base_key)
+    return (folder_order_key(it.subfolder), t or _MAX_TIME, it.base_key)
 
 
 def sort_items(items: list[Item], order: SortOrder) -> list[Item]:
     if order is SortOrder.FILE_NAME:
-        return sorted(items, key=lambda it: it.base_key)
+        return sorted(items, key=lambda it: (folder_order_key(it.subfolder), it.base_key))
     return sorted(items, key=_time_key)
 
 
@@ -286,6 +290,7 @@ class GalleryModel(QAbstractListModel):
         assert g is not None
         tint = 0
         last_day: date | None = None
+        last_folder: str | None = None
         first_day = True
         for grp in g.groups:
             shade: int | None = None
@@ -293,12 +298,16 @@ class GalleryModel(QAbstractListModel):
                 shade = tint
                 tint ^= 1
             name = g.display_name(grp)
+            folder = g.folder_of(grp.members[0])
+            new_folder = folder != last_folder
             for i, key in enumerate(grp.members):
-                day_start = i == 0 and (first_day or grp.day != last_day)
+                # A new folder starts its days again (feature 012).
+                day_start = i == 0 and (first_day or grp.day != last_day or new_folder)
                 self._group_info[key] = GroupInfo(grp.id, name, shade, len(grp.members), i, grp.day,
-                                                  day_start)
+                                                  day_start, folder, i == 0 and new_folder)
             first_day = False
             last_day = grp.day
+            last_folder = folder
         self._update_section_info()
 
     def _update_section_info(self) -> None:
@@ -317,6 +326,11 @@ class GalleryModel(QAbstractListModel):
 
     def group_info(self, key: str) -> GroupInfo | None:
         return self._group_info.get(key)
+
+    @property
+    def has_subfolders(self) -> bool:
+        """Feature 012: some photo is in a subfolder, so folders get headings (FR-005)."""
+        return any("/" in it.base_key for it in self.items)
 
     # -- stacks (feature 004) --------------------------------------------------------------
 

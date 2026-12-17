@@ -36,6 +36,9 @@ if TYPE_CHECKING:
     from laica.core.faces import FilterMode, PersonFilter, is_auto_name
     from laica.core.faces import PersonFilter
     from laica.core.faces import is_auto_name
+    from laica.core.folders import FolderBoundaryError
+    from laica.core.folders import Scope, folder_order_key, heading_name
+    from laica.core.folders import Scope, heading_name
     from laica.core.grouping import ContentVec, Grouping, merge, merge_many, move, regroup_all, split, suggest
     from laica.core.grouping import Grouping
     from laica.core.grouping import Grouping, suggest
@@ -58,7 +61,8 @@ if TYPE_CHECKING:
     from laica.core.people_store import PeopleStore
     from laica.core.recent import RecentFolder
     from laica.core.rejects import FACE_SEEN, Level
-    from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
+    from laica.core.scanner import FolderUnavailableError, ScanResult, diff_scan, scan_tree
+    from laica.core.scanner import ScanResult
     from laica.core.session_store import SessionStore
     from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor
     from laica.core.similarity import Descriptor
@@ -212,6 +216,8 @@ if TYPE_CHECKING:
         registry: ActionRegistry
         rejects: RejectsController
         restore_banner: RestoreBanner | None
+        scan: ScanResult | None
+        scope: Any
         screen_cache: ByteLRU[str, tuple[QImage, bool]]
         session: FolderSession | None
         sidebar: Sidebar
@@ -520,6 +526,8 @@ if TYPE_CHECKING:
             ...
         def ask_face_consent(self) -> bool:
             ...
+        def ask_large_tree(self, folder: Path) -> bool | None:
+            ...
         def ask_regroup(self) -> bool:
             ...
         def ask_remove_recent(self, path: str) -> bool:
@@ -609,6 +617,10 @@ if TYPE_CHECKING:
             ...
         def focus_people(self) -> None:
             ...
+        def folder_safe(self, edit: Callable[[], tuple[Grouping, GroupingChange] | None]) -> tuple[Grouping, GroupingChange] | None:
+            ...
+        def folder_step(self, step: int) -> None:
+            ...
         def gallery_menu(self) -> QMenu:
             ...
         def group_finish_scope(self, group_id: str) -> Any:
@@ -696,7 +708,7 @@ if TYPE_CHECKING:
             ...
         def open_finish(self, scope: Any=None, focus: str='trash', title: str='Finish') -> Any:
             ...
-        def open_folder(self, folder: Path) -> None:
+        def open_folder(self, folder: Path, *, scope: Scope | None=None, large_ok: bool=False) -> None:
             ...
         def open_loupe(self) -> None:
             ...
@@ -762,6 +774,8 @@ if TYPE_CHECKING:
         def restore_earlier(self) -> None:
             ...
         def reveal_current(self) -> None:
+            ...
+        def scan_changed(self, scan: ScanResult) -> None:
             ...
         def search_caption(self) -> None:
             ...

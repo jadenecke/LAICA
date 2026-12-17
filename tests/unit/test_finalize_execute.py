@@ -104,3 +104,19 @@ def test_unrelated_files_never_touched(store: SessionStore, photo_dir: Path) -> 
     trash = RecordingTrash()
     execute(plan, RemovalConfirmation.from_user(plan), trash, _never)
     assert [p.name for p in trash.trashed] == ["A.JPG"]
+
+
+def test_files_in_subfolders_are_trashed_where_they_are(store: SessionStore, tmp_path: Path) -> None:
+    """Feature 012: relative names; the files go to the Trash from their own folder."""
+    from tests.helpers.trees import Shot, make_tree
+
+    root = make_tree(tmp_path / "tree", [Shot("IMG_1"), Shot("A/IMG_1", raw=True), Shot("A/B/IMG_2")])
+    session = store.open(root, scan_folder(root))
+    for it in session.items:
+        it.mark = Mark.REJECT if it.base_key in ("a/img_1", "a/b/img_2") else Mark.KEEP
+    plan = plan_removal(session, frozenset({"A/IMG_1.DNG"}))
+    trash = RecordingTrash()
+    result = execute(plan, RemovalConfirmation.from_user(plan), trash, _never)
+    root = root.resolve()
+    assert sorted(trash.trashed) == sorted([root / "A" / "IMG_1.JPG", root / "A" / "B" / "IMG_2.JPG"])
+    assert result.failed == []

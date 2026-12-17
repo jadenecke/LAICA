@@ -14,6 +14,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from laica.core.folders import subfolder_of
+
 DIM = 512
 # Both model versions (research R1, R2); another value means "describe again".
 MODEL_ID = "clip-vitb32-datacompxl-int8+florence2-base-int8:2"  # :2 adds the detailed description
@@ -265,7 +267,8 @@ def content_names(groups: Sequence[GroupRef], index: DescriptionIndex,
     """``group id → (name, source key)`` for groups whose members are all described.
 
     The source is the member closest to the group's mean vector (data-model.md
-    Content name.source_key). Names are unique in the folder (Content name.name): groups with
+    Content name.source_key). Names are unique in each folder (Content name.name; feature 012:
+    the subfolder's label in front makes them unique across folders): groups with
     the same name get a word that tells them apart ("Rug on a wooden floor · checkered"), else
     their start time; a number when even that repeats. ``representative`` maps a member key to
     the key whose description counts (a stack's cover); default: the key itself.
@@ -284,10 +287,10 @@ def content_names(groups: Sequence[GroupRef], index: DescriptionIndex,
         if name:
             out[g.group_id] = (name, source)
             members[g.group_id] = [source, *(k for k in keys if k != source)]
-    by_name: dict[str, list[GroupRef]] = {}
+    by_name: dict[tuple[str, str], list[GroupRef]] = {}
     for g in groups:
         if g.group_id in out:
-            by_name.setdefault(out[g.group_id][0].lower(), []).append(g)
+            by_name.setdefault((subfolder_of(g.members[0]), out[g.group_id][0].lower()), []).append(g)
     for same in by_name.values():
         if len(same) < 2:
             continue
@@ -295,12 +298,13 @@ def content_names(groups: Sequence[GroupRef], index: DescriptionIndex,
         words = _distinguishing([members[g.group_id] for g in same], index, name)
         for g, word in zip(same, words, strict=True):
             out[g.group_id] = (f"{name} · {word or g.time_label}", out[g.group_id][1])
-    seen: dict[str, int] = {}
+    seen: dict[tuple[str, str], int] = {}
     for g in groups:  # still the same (e.g. the same start time on two days): number them
         if g.group_id not in out:
             continue
         name, source = out[g.group_id]
-        n = seen[name.lower()] = seen.get(name.lower(), 0) + 1
+        slot = (subfolder_of(g.members[0]), name.lower())
+        n = seen[slot] = seen.get(slot, 0) + 1
         if n > 1:
             out[g.group_id] = (f"{name} ({n})", source)
     return out

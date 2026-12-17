@@ -370,3 +370,25 @@ def test_custom_keys_of_the_old_export_window_are_dropped_with_a_note(qtbot, tmp
     assert [c.key for c in w.registry.action("cull.keep").chords] == ["K"]  # other custom keys stay
     w.shutdown()
     store.close()
+
+
+def test_a_tree_finishes_flat_and_trashes_in_place(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    """Feature 012 (US4): the overview names each file's folder; kept photos export flat."""
+    from tests.helpers.trees import quickstart_tree
+
+    root = quickstart_tree(tmp_path / "tree")
+    _opened(qtbot, window, root)
+    _mark(window, ["card10/detail/img_0001"], Mark.REJECT)
+    _mark(window, ["card2/img_0001", "card10/img_0001", "img_0001"], Mark.KEEP)
+    trash = RecordingTrash()
+    out = tmp_path / "out"
+    d = _dialog(window, trash, out)
+    tree = d.removal_panel.tree
+    assert tree.topLevelItem(0).text(0).endswith("in Card10 › Detail")
+    assert tree.topLevelItem(0).child(0).text(0) == "Card10/Detail/IMG_0001.JPG"
+    _run(qtbot, d)
+    assert [p.relative_to(root.resolve()).as_posix() for p in trash.trashed] == ["Card10/Detail/IMG_0001.JPG"]
+    exported = sorted(p.relative_to(out).as_posix() for p in out.rglob("*.JPG"))
+    assert len(exported) == 3
+    assert all(p.count("/") == 1 for p in exported)  # flat: <group or Singles>/<file>
+    assert not (out / "Card2").exists() and not (out / "Card10").exists()

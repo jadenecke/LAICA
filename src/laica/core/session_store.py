@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from laica.core.folders import Scope, in_scope
 from laica.core.models import (
     RESTORE_MATCH_THRESHOLD,
     SETTING_DEFAULTS,
@@ -402,18 +403,20 @@ class SessionStore:
     # -- open / reconcile ----------------------------------------------------------------
 
     def open(
-        self, folder: Path, scanned: Sequence[Item] | None = None, *, prune_missing: bool = True
+        self, folder: Path, scanned: Sequence[Item] | None = None, *, prune_missing: bool = True,
+        scope: Scope = Scope.TREE,
     ) -> FolderSession:
         """Create or load the session for ``folder`` and reconcile it with a scan.
 
         If ``scanned`` is not given, the folder is scanned here. ``prune_missing=False`` is used
         for rescans while the folder stays open, so items that went missing during this session
-        stay visible (contracts/session-store.md, reconciliation).
+        stay visible (contracts/session-store.md, reconciliation). With ``scope`` TOP (feature
+        012), stored photos in subfolders are left untouched: not loaded, not missing, not pruned.
         """
         if scanned is None:
             from laica.core.scanner import scan_folder
 
-            scanned = scan_folder(folder)
+            scanned = scan_folder(folder, subfolders=scope is Scope.TREE)
         fkey = self.key(folder)
         folder = Path(folder).expanduser().resolve()
         with self._tx() as c:
@@ -429,11 +432,14 @@ class SessionStore:
             else:
                 c.execute("UPDATE folder_session SET opened_at=? WHERE folder_path=?", (now, fkey))
             if prune_missing:
-                # Prune items that were already missing at the previous open.
-                c.execute("DELETE FROM item WHERE folder_path=? AND missing=1", (fkey,))
+                # Prune items that were already missing at the previous open (in scope only).
+                for r in c.execute("SELECT base_key FROM item WHERE folder_path=? AND missing=1", (fkey,)).fetchall():
+                    if in_scope(r["base_key"], scope):
+                        c.execute("DELETE FROM item WHERE folder_path=? AND base_key=?", (fkey, r["base_key"]))
             stored_rows = {
                 r["base_key"]: r
                 for r in c.execute("SELECT * FROM item WHERE folder_path=?", (fkey,))
+                if in_scope(r["base_key"], scope)
             }
             stored_files: dict[str, list[sqlite3.Row]] = {}
             for r in c.execute("SELECT * FROM item_file WHERE folder_path=?", (fkey,)):

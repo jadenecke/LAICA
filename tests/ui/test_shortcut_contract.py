@@ -102,6 +102,9 @@ CONTRACT = [
     (G, "Shift+U", "stack.dissolve"), (L, "Shift+U", "stack.dissolve"),
     (G, "Alt+Shift+Down", "stack.next"), (L, "Alt+Shift+Down", "stack.next"),
     (G, "Alt+Shift+Up", "stack.prev"), (L, "Alt+Shift+Up", "stack.prev"),
+    # Feature 012 (specs/012-subfolders/contracts/keyboard-shortcuts.md)
+    (G, "Mod+Alt+Down", "folder.next"), (L, "Mod+Alt+Down", "folder.next"),
+    (G, "Mod+Alt+Up", "folder.prev"), (L, "Mod+Alt+Up", "folder.prev"),
     *[(ctx, f"Mod+{n}", f"filter.{name}") for ctx in (G, L)
       for n, name in ((5, "composites"), (6, "brackets"), (7, "panoramas"), (8, "plain"))],
     # Feature 005 (specs/005-face-recognition/contracts/keyboard-shortcuts.md)

@@ -205,6 +205,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "descriptions.download_ask": "true",  # offer to download missing models at start-up
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each
     "view.key_hints": "true",  # US7: key hints in the bottom-left corner
+    "folders.subfolders": "true",  # feature 012: a folder opens with all its subfolders
     # Feature 004 (specs/004-image-type-recognition/data-model.md, Preferences)
     "view.type_badges": "true",
     "compare.min_rating": "1",
@@ -306,6 +307,14 @@ class Item:
             self.orientation = 1
 
     # -- derived -------------------------------------------------------------------------
+
+    @property
+    def subfolder(self) -> str:
+        """Feature 012 (data-model.md Item.subfolder): the folder below the opened one that holds
+        this photo, original case ("" for the opened folder's own photos)."""
+        name = self.files[0].name if self.files else ""
+        i = name.rfind("/")
+        return name[:i] if i >= 0 else ""
 
     @property
     def image_files(self) -> list[ImageFile]:

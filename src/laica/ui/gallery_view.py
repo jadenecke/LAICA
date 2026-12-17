@@ -60,7 +60,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from laica.core.models import THUMBNAIL_MAX, THUMBNAIL_MIN, THUMBNAIL_STEP, clamp_thumbnail_size
+from laica.core.folders import heading_name, subfolder_of
+from laica.core.models import (
+    THUMBNAIL_MAX,
+    THUMBNAIL_MIN,
+    THUMBNAIL_STEP,
+    Item,
+    clamp_thumbnail_size,
+)
 from laica.ui.gallery_delegate import CELL_PAD as CELL_PAD_X
 from laica.ui.gallery_delegate import GalleryDelegate
 from laica.ui.gallery_model import GalleryFilterProxy, GroupInfo, GroupRole, ItemRole, KeyRole
@@ -77,6 +84,8 @@ AUTOSCROLL_MARGIN = 28
 HEADER_H = 40  # group gallery: header line above each group
 GROUP_HGAP = 20  # gallery with bands: extra horizontal space at a group boundary
 GROUP_GAP = 10  # group gallery: space between one group's last row and the next header
+FOLDER_HEADER_H = 40  # feature 012: a subfolder's heading line
+FOLDER_GAP = 14  # space above a folder heading that follows another folder
 
 
 @dataclass(frozen=True)
@@ -90,14 +99,15 @@ class Slot:
 
 
 def flow_slots(cells: list[int], groups: list[str], width: int, *, boundary_gap: int = 0,
-               group_lines: bool = False, nominal: float = 0.0) -> list[Slot]:
+               group_lines: bool = False, nominal: float = 0.0, folders: list[str] | None = None) -> list[Slot]:
     """Lay out cells of the given widths in lines of ``width``, like justified text.
 
     Every cell gets the same extra space in its line (half on each side), so the gap between two
     photos is the same whatever their shape. A full line shares out the space left at its end; a
     group's or the list's last line keeps the extra of the line before (``nominal`` at first),
     so it does not spread out. ``boundary_gap`` is added between two groups in the same line;
-    ``group_lines`` starts every group on a new line (group gallery).
+    ``group_lines`` starts every group on a new line (group gallery). A change of ``folders``
+    (feature 012) always starts a new line and ends the block before it.
     """
     lines: list[list[tuple[int, int]]] = []  # (row, gap before it)
     line: list[tuple[int, int]] = []
@@ -105,6 +115,10 @@ def flow_slots(cells: list[int], groups: list[str], width: int, *, boundary_gap:
     breaks: list[bool] = []  # per line: the next line belongs to the same block (justify)
     for r, (c, g) in enumerate(zip(cells, groups, strict=True)):
         boundary = r > 0 and g != last
+        if folders is not None and r > 0 and folders[r] != folders[r - 1] and line:
+            lines.append(line)
+            breaks.append(False)
+            line, used = [], 0
         if group_lines and boundary and line:
             lines.append(line)
             breaks.append(False)
@@ -133,6 +147,16 @@ def flow_slots(cells: list[int], groups: list[str], width: int, *, boundary_gap:
             slots[r] = Slot(n, left, right - left)
             x += cells[r] + extra
     return slots
+
+
+@dataclass(frozen=True)
+class FolderHeader:
+    """A subfolder's heading line (feature 012; content coordinates)."""
+
+    rect: QRect
+    folder: str
+    first_row: int
+    count: int
 
 
 @dataclass(frozen=True)
@@ -190,6 +214,9 @@ class GalleryList(QListView):
         self.header_buttons: Callable[[], list[tuple[str, str]]] = lambda: []  # (action, label)
         self._row_tops: list[int] = []
         self._headers: list[GroupHeader] = []
+        self._folder_headers: list[FolderHeader] = []  # feature 012
+        self._folders: list[str] = []  # each row's subfolder while folders have headings
+        self.folder_title: Callable[[str], str] = lambda path: heading_name(path)
         self._button_rects: list[tuple[QRect, str, str]] = []  # (viewport rect, group id, action)
         self.setItemDelegate(delegate)
         self.setViewMode(QListView.ViewMode.IconMode)
@@ -311,6 +338,7 @@ class GalleryList(QListView):
     def _slots(self) -> tuple[list[Slot], list[str]]:
         model = self.model()
         self._headers = []
+        self._folders = []
         if model is None or model.rowCount() == 0:
             return [], []
         if isinstance(model, GalleryFilterProxy):
@@ -324,17 +352,46 @@ class GalleryList(QListView):
         cell_width = self.delegate.cell_width
         cells = [cell_width(it) for it, _g in rows]
         groups = [g for _it, g in rows]
+        # Feature 012: folder headings, unless every photo is in the opened folder itself or a
+        # search shows its matches in match order.
+        searching = isinstance(model, GalleryFilterProxy) and model.text_matches is not None
+        folders = [it.subfolder if isinstance(it, Item) else "" for it, _g in rows]
+        self._folders = folders if not searching and any(folders) else []
         return flow_slots(cells, groups, max(1, self.flow_width),
                           boundary_gap=GROUP_HGAP if self.group_flow and not self.group_rows else 0,
-                          group_lines=self.group_rows, nominal=self.nominal_extra()), groups
+                          group_lines=self.group_rows, nominal=self.nominal_extra(),
+                          folders=self._folders or None), groups
+
+    def _folder_header(self, y: int, row: int) -> int:
+        """Add the heading of the folder that starts at ``row`` at ``y``; returns the y below it."""
+        folder = self._folders[row]
+        end = row
+        while end < len(self._folders) and self._folders[end] == folder:
+            end += 1
+        if row:
+            y += FOLDER_GAP
+        self._folder_headers.append(FolderHeader(QRect(0, y, self.flow_width, FOLDER_HEADER_H), folder, row,
+                                                 end - row))
+        return y + FOLDER_HEADER_H
+
+    def _folder_starts(self, row: int) -> bool:
+        return bool(self._folders) and (row == 0 or self._folders[row] != self._folders[row - 1])
 
     def _place_flow(self, slots: list[Slot]) -> None:
-        """Lines of photos (``flow_slots``); with bands, a gap at every group boundary."""
+        """Lines of photos (``flow_slots``); with bands, a gap at every group boundary; a heading
+        above every folder (feature 012)."""
         model = self.model()
         self._row_tops = []
+        self._folder_headers = []
         gh = max(1, self.delegate.cell_size().height())
+        y, line = 0, -1
         for r, slot in enumerate(slots):
-            y = slot.line * gh
+            if slot.line != line:
+                if line >= 0:
+                    y += gh
+                if self._folder_starts(r):
+                    y = self._folder_header(y, r)
+                line = slot.line
             self.setPositionForIndex(QPoint(slot.x, y), model.index(r, 0))
             self._row_tops.append(y)
 
@@ -342,12 +399,17 @@ class GalleryList(QListView):
         """Every group starts a new line below its header; lines wrap at the current width."""
         model = self.model()
         self._row_tops = []
+        self._folder_headers = []
         gh = max(1, self.delegate.cell_size().height())
         y, line, last = 0, -1, None
         for r, (slot, gid) in enumerate(zip(slots, groups, strict=True)):  # gid "": not grouped yet
             idx = model.index(r, 0)
+            folder_start = self._folder_starts(r)
+            if folder_start:  # feature 012: the folder's heading above its first group
+                y = self._folder_header(y + (gh if r else 0), r)
+                last = None
             if gid != last:
-                if r:
+                if r and not folder_start:
                     y += gh + GROUP_GAP
                 if gid:
                     self._headers.append(GroupHeader(QRect(0, y, self.flow_width, HEADER_H), gid, r))
@@ -364,6 +426,8 @@ class GalleryList(QListView):
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         super().paintEvent(event)
+        if self._folder_headers:
+            self._paint_folder_headers()
         if self.group_flow and not self.group_rows:
             self._paint_titles()
             return
@@ -386,6 +450,24 @@ class GalleryList(QListView):
                                                        text_left)
             self._button_rects.extend((r, h.group_id, action) for r, action in buttons)
         painter.end()
+
+    def _paint_folder_headers(self) -> None:
+        painter = QPainter(self.viewport())
+        dy, dx = -self.verticalOffset(), -self.horizontalOffset()
+        top, bottom = -dy, -dy + self.viewport().height()
+        for h in self._folder_headers:
+            if h.rect.bottom() < top or h.rect.top() > bottom:
+                continue
+            detail = f"{h.count} photo{'s' if h.count != 1 else ''}"
+            self.delegate.paint_folder_header(painter, h.rect.translated(dx, dy), self.folder_title(h.folder), detail)
+        painter.end()
+
+    def folder_header_rects(self) -> list[FolderHeader]:
+        return list(self._folder_headers)
+
+    def _folder_header_at(self, pos: QPoint) -> FolderHeader | None:
+        content = pos + QPoint(self.horizontalOffset(), self.verticalOffset())
+        return next((h for h in self._folder_headers if h.rect.contains(content)), None)
 
     def _paint_titles(self) -> None:
         """Group names at the top of the bands, across the group's photos in a row (after the
@@ -459,6 +541,11 @@ class GalleryList(QListView):
         self._group_press = None
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position().toPoint()
+            folder = self._folder_header_at(pos)
+            if folder is not None:  # feature 012: a heading is not a photo; it selects the first
+                self.select_row(folder.first_row)
+                event.accept()
+                return
             gid = self.group_name_at(pos) if self.can_merge_groups() else None
             if gid is not None:
                 self._group_press = (gid, pos)  # a drag from here moves the whole group
@@ -670,6 +757,10 @@ class GalleryList(QListView):
 
         me = info(row)
         if me is None:
+            return None
+        # Feature 012: groups stay within their folder, so another folder's group is no target.
+        here = subfolder_of(str(model.index(row, 0).data(KeyRole)))
+        if any(subfolder_of(k) != here for k in keys):
             return None
         rect = self.visualRect(model.index(row, 0))
         fx = (pos.x() - rect.left()) / max(1, rect.width())

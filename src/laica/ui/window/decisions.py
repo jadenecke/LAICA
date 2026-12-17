@@ -165,6 +165,45 @@ class DecisionsMixin(WindowBase):
                 return
         self.notify("No next stack" if step > 0 else "No previous stack", 2000)
 
+    def folder_step(self, step: int) -> None:
+        """Mod+Alt+Down / Up (feature 012): the first photo of the next folder, or of the current
+        folder (if not already there) and then the previous one, in gallery order."""
+        in_loupe = self.stack.currentIndex() == LOUPE_PAGE
+        current = self.loupe.key if in_loupe else self.gallery.list.current_key()
+        n = self.proxy.rowCount()
+        folders = [it.subfolder if (k := self.proxy.key_at(r)) and (it := self.model.item(k)) else ""
+                   for r in range(n)]
+        if not any(folders):
+            self.notify("No subfolders", 2000)
+            return
+        row = self.proxy.row_of(current) if current else None
+        r = row if row is not None else 0
+        if step > 0:
+            target = next((i for i in range(r + 1, n) if folders[i] != folders[r]), None)
+            if target is None:
+                self.notify("Last folder", 2000)
+                return
+        else:
+            start = r
+            while start > 0 and folders[start - 1] == folders[r]:
+                start -= 1
+            if start < r:
+                target = start
+            elif start == 0:
+                self.notify("First folder", 2000)
+                return
+            else:
+                target = start - 1
+                while target > 0 and folders[target - 1] == folders[start - 1]:
+                    target -= 1
+        if in_loupe:
+            self._loupe_row = target
+            key = self.proxy.key_at(target)
+            if key:
+                self.show_in_loupe(key)
+        else:
+            self.gallery.list.select_row(target)
+
     def clear_filters(self) -> None:
         if not self.proxy.active:
             st = self._open_stack_here()

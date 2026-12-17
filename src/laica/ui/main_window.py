@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core.faces import FilterMode, PersonFilter
+from laica.core.folders import Scope, folder_order_key, heading_name
 from laica.core.grouping import Grouping
 from laica.core.history import DecisionHistory, rating_change
 from laica.core.models import (
@@ -47,6 +48,7 @@ from laica.core.models import (
     Stack,
 )
 from laica.core.people_store import PeopleStore
+from laica.core.scanner import ScanResult
 from laica.core.session_store import SessionStore
 from laica.core.similarity import Descriptor
 from laica.imaging.decode_pool import (
@@ -173,6 +175,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.stacks: list[Stack] = []
         self.dismissed: set[frozenset[str]] = set()
         self.pano_pairs: dict[tuple[str, str], PanoPair] = {}
+        self.scope = Scope.TREE  # feature 012: whole tree or the folder's own photos (this opening)
+        self.scan: ScanResult | None = None  # feature 012: the last scan's folders (watcher, folder box)
         self._pano_pending: set[tuple[str, str]] = set()
         self._pano_batches: dict[str, list[tuple[str, str]]] = {}
         self._pano_buffer: list[PanoPair] = []
@@ -671,6 +675,11 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                    lambda: self.reject_group(unmarked_only=False), group="Group")
         r.register("group.next", "Next group", ["Alt+Down"], [G, L], lambda: self.group_step(+1),
                    group="Group")
+        # Feature 012 (specs/012-subfolders/contracts/keyboard-shortcuts.md)
+        r.register("folder.next", "Next folder", ["Mod+Alt+Down"], [G, L], lambda: self.folder_step(+1),
+                   group="Navigate")
+        r.register("folder.prev", "Previous folder", ["Mod+Alt+Up"], [G, L], lambda: self.folder_step(-1),
+                   group="Navigate")
         r.register("group.prev", "Previous group", ["Alt+Up"], [G, L], lambda: self.group_step(-1),
                    group="Group")
         r.register("group.merge_next", "Merge with next group", ["M"], [G], lambda: self.merge_group(+1),
@@ -806,6 +815,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.menus["Cull"].addSeparator()
         self.add_menu_action("Cull", "nav.next_unmarked")
         self.add_menu_action("Cull", "nav.prev_unmarked")
+        self.add_menu_action("Cull", "folder.next")
+        self.add_menu_action("Cull", "folder.prev")
         self.menus["Cull"].addSeparator()
         self.add_menu_action("Cull", "cull.finalize")
         self.add_menu_action("View", "view.smaller")
@@ -1137,6 +1148,9 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             self.compare.set_linked(on)
         elif key == "descriptions.enabled":
             self.set_descriptions_enabled(on)
+        elif key == "folders.subfolders":  # feature 012: reopen with or without the subfolders
+            if self.session is not None and (self.scope is Scope.TREE) != on:
+                self.open_folder(self.session.folder_path)
         elif key == "descriptions.group_names" and self.grouping is not None:
             self.show_grouping(self.grouping)
 
@@ -1173,7 +1187,13 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             self.status.set_counts(0, 0, 0, 0)
             return
         folder = self.session.folder_path
-        self.status.set_folder(folder.name, str(folder), len(self.model.items))
+        counts: dict[str, int] = {}
+        for it in self.model.items:
+            counts[it.subfolder] = counts.get(it.subfolder, 0) + 1
+        subs = ([(heading_name(f, folder.name), counts[f]) for f in sorted(counts, key=folder_order_key)]
+                if len(counts) > 1 or "" not in counts else [])
+        self.status.set_folder(folder.name, str(folder), len(self.model.items), subs,
+                               self.scan.unreadable if self.scan is not None else [])
         c = self.model.counts()
         rated = sum(1 for it in self.model.items if it.rating)
         suggested = sum(1 for e in self.rejects.entries.values() if not e.confirmed)

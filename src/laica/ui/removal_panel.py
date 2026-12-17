@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from laica.core.folders import heading_name
 from laica.core.history import DecisionHistory, mark_change
 from laica.core.models import FileRole, FolderSession, Item, Mark, RemovalPlan
 from laica.ui import theme
@@ -92,7 +93,10 @@ class RemovalPanel(QWidget):
         restore_item: QTreeWidgetItem | None = None
         for it in rejected:
             label = self.stack_label(it.base_key)
-            top = QTreeWidgetItem([f"{it.display_name}  ·  {label}" if label else it.display_name, ""])
+            title = f"{it.display_name}  ·  {label}" if label else it.display_name
+            if it.subfolder:  # feature 012: which folder the photo is in (its files show the path)
+                title += f"  —  in {heading_name(it.subfolder)}"
+            top = QTreeWidgetItem([title, ""])
             top.setData(0, KeyRole, it.base_key)
             top.setFlags(top.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             img = self.thumbnail(it.base_key)

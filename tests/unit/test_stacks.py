@@ -207,3 +207,28 @@ def test_other_kinds_use_the_middle_frame() -> None:
 
 def test_default_cover_without_shots() -> None:
     assert default_cover(StackKind.MIXED, ("a", "b", "c"), {}) == "b"
+
+
+# -- feature 012: stacks stay within their folder ----------------------------------------------
+
+
+def test_a_bracket_split_by_a_folder_change_is_no_stack() -> None:
+    from dataclasses import replace as dc_replace
+
+    frames = bracket(10, 0.0, 3, iso=[2500, 5000, 1250])
+    # The second and third frame are in another folder (same times, same sequence).
+    moved = [frames[0]] + [dc_replace(f, key=f"b/{f.key}") for f in frames[1:]]
+    got = recognise(moved, folder=FOLDER)
+    assert all(len({k.rpartition("/")[0] for k in s.members}) == 1 for s in got)
+    assert frames[0].key not in {k for s in got for k in s.members}
+    # Within one folder the bracket is found as before.
+    inside = [dc_replace(f, key=f"a/{f.key}") for f in frames]
+    assert kinds(recognise(inside, folder=FOLDER)) == [(StackKind.ISO_BRACKET, tuple(f"a/{k}" for k in keys(10, 12)))]
+
+
+def test_a_user_stack_across_folders_is_refused() -> None:
+    from laica.core.folders import FolderBoundaryError
+
+    with pytest.raises(FolderBoundaryError):
+        stacks.create(["a/x", "b/y"], [], ["a/x", "b/y"], folder=FOLDER)
+    assert stacks.create(["a/x", "a/y"], [], ["a/x", "a/y"], folder=FOLDER).after

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from laica.core import recent
 from laica.core.faces import PersonFilter
+from laica.core.folders import Scope, heading_name
 from laica.core.grouping import Grouping, suggest
 from laica.core.history import DecisionHistory
 from laica.core.models import (
@@ -33,7 +34,7 @@ from laica.core.models import (
     SortOrder,
 )
 from laica.core.recent import RecentFolder
-from laica.core.scanner import FolderUnavailableError, diff_scan, scan_folder
+from laica.core.scanner import FolderUnavailableError, ScanResult, diff_scan, scan_tree
 from laica.core.session_store import SessionStore
 from laica.imaging.decode_pool import (
     ThumbnailResult,
@@ -56,6 +57,15 @@ from laica.ui.window.common import (
 
 log = logging.getLogger(__name__)
 
+LARGE_TREE = 20_000  # feature 012 (FR-014): more photos in a tree than this asks first
+
+
+class LargeTree:
+    """The scan of ``folder`` passed ``LARGE_TREE`` photos; the window asks what to open."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+
 
 class FolderMixin(WindowBase):
     # -- opening a folder ----------------------------------------------------------------
@@ -66,7 +76,13 @@ class FolderMixin(WindowBase):
         if folder:
             self.open_folder(Path(folder))
 
-    def open_folder(self, folder: Path) -> None:
+    def open_folder(self, folder: Path, *, scope: Scope | None = None, large_ok: bool = False) -> None:
+        """Open ``folder``. Feature 012: with its subfolders unless the preference
+        ``folders.subfolders`` is off or ``scope`` says otherwise for this opening; a tree of more
+        than ``LARGE_TREE`` photos asks first unless ``large_ok``."""
+        chosen = scope if scope is not None else (
+            Scope.TREE if self.store.get_bool("folders.subfolders") else Scope.TOP)
+        self.scope = chosen
         self.flush_metadata(background=False)
         self._save_view_state()
         self._generation += 1
@@ -88,9 +104,14 @@ class FolderMixin(WindowBase):
         subjects = self.subjects
         descriptions = self.descriptions
 
-        def work() -> FolderSession:
+        def work() -> FolderSession | LargeTree:
             pending_saves.result()  # groups saved for the previous folder are in the catalog first
-            session = store.open(folder, scan_folder(folder))
+            scan = scan_tree(folder, subfolders=chosen is Scope.TREE,
+                             limit=None if large_ok else LARGE_TREE)
+            if scan.over_limit:
+                return LargeTree(folder)
+            extra["scan"] = scan
+            session = store.open(folder, scan.items, scope=chosen)
             # Stored groups and descriptors (feature 003, SC-003): shown with the gallery.
             descs = valid_descriptors(session.items, store.load_descriptors(folder))
             stored = store.load_groups(folder)
@@ -115,6 +136,11 @@ class FolderMixin(WindowBase):
         if gen != self._generation:
             return
         self.statusBar().clearMessage()
+        if isinstance(result, LargeTree):  # feature 012 (FR-014): ask before opening a huge tree
+            whole = self.ask_large_tree(result.folder)
+            if whole is not None:
+                self.open_folder(result.folder, scope=Scope.TREE if whole else Scope.TOP, large_ok=True)
+            return
         if isinstance(result, FolderUnavailableError):
             self.session = None
             self.model.set_items([])
@@ -145,6 +171,8 @@ class FolderMixin(WindowBase):
         self.history.write_stacks = lambda st, removed, dismiss, undismiss: self._persist_queue.submit(
             history._store_stacks, st, removed, dismiss, undismiss)  # noqa: SLF001
         self.gallery.list.folder_key = SessionStore.key(session.folder_path)
+        root_name = session.folder_path.name
+        self.gallery.list.folder_title = lambda path: heading_name(path, root_name)  # feature 012
         self._close_restore_banner()
         self.setWindowTitle(f"{session.folder_path.name} — LAICA")
         self._remember_recent(session.folder_path)
@@ -158,6 +186,7 @@ class FolderMixin(WindowBase):
         self.proxy.clear_filters()
         self.update_filter_label()
         extra = extra or {}
+        self.scan = extra.get("scan")
         self.descriptors = dict(extra.get("descriptors", {}))
         self.grouping = extra.get("grouping")
         self.model.grouping = self.grouping
@@ -186,7 +215,7 @@ class FolderMixin(WindowBase):
         self.proxy.refilter()
         if self.grouping is not None:
             self._persist_grouping(extra.get("stored"), self.grouping)
-        self.watcher.watch(session.folder_path)
+        self.watcher.watch(session.folder_path, self.scan.directories if self.scan is not None else None)
         if not session.items:
             self.set_empty_message(
                 f"No supported images in\n{session.folder_path}\n\n"
@@ -487,10 +516,42 @@ class FolderMixin(WindowBase):
         gen = self._generation
         store = self.store
 
-        def work() -> FolderSession:
-            return store.open(folder, scan_folder(folder), prune_missing=False)
+        scans: list[ScanResult] = []
 
-        run_in_thread(self.bridge, work, lambda res: self._on_rescanned(gen, res))
+        scope: Scope = self.scope
+
+        def work() -> FolderSession:
+            scan = scan_tree(folder, subfolders=scope is Scope.TREE)
+            scans.append(scan)
+            return store.open(folder, scan.items, prune_missing=False, scope=scope)
+
+        def done(res: object) -> None:
+            if scans and gen == self._generation and not isinstance(res, Exception):
+                self.scan_changed(scans[0])
+            self._on_rescanned(gen, res)
+
+        run_in_thread(self.bridge, work, done)
+
+    def ask_large_tree(self, folder: Path) -> bool | None:
+        """True: open the whole tree; False: only the folder's own photos; None: cancel."""
+        box = QMessageBox(QMessageBox.Icon.Question, "Large folder",
+                          f"“{folder.name}” and its subfolders hold more than {LARGE_TREE:,} photos.\n\n"
+                          "Open all of them (analysing them takes a long time), or only the photos "
+                          "directly in this folder?", parent=self)
+        whole = box.addButton("Open all", QMessageBox.ButtonRole.AcceptRole)
+        top = box.addButton("Only this folder", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(top)
+        box.exec()
+        clicked = box.clickedButton()
+        return True if clicked is whole else False if clicked is top else None
+
+    def scan_changed(self, scan: ScanResult) -> None:
+        """Feature 012: the folders of a new scan (the watcher follows new subfolders)."""
+        dirs_changed = self.scan is None or self.scan.directories != scan.directories
+        self.scan = scan
+        if dirs_changed and self.session is not None:
+            self.watcher.watch(self.session.folder_path, scan.directories)
 
     def _on_rescanned(self, gen: int, result: object) -> None:
         if gen != self._generation or self.session is None:

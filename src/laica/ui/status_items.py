@@ -212,6 +212,8 @@ class StatusPanel(QWidget):
         self.folder_name = ElidedLabel("No folder open")
         self.folder_path = ""
         self.folder_count = 0
+        self.folder_subfolders: list[tuple[str, int]] = []
+        self.folder_unreadable: list[str] = []
         self.counts: dict[str, int] = {name: 0 for name, _s, _c in COUNTS}
         self.count_labels: dict[str, QLabel] = {name: QLabel("—") for name, _s, _c in COUNTS}
         self.progress = QProgressBar()
@@ -322,10 +324,15 @@ class StatusPanel(QWidget):
 
     # -- values ----------------------------------------------------------------------------------
 
-    def set_folder(self, name: str | None, path: str = "", count: int = 0) -> None:
+    def set_folder(self, name: str | None, path: str = "", count: int = 0,
+                   subfolders: list[tuple[str, int]] | None = None, unreadable: list[str] | None = None) -> None:
+        """``subfolders`` (feature 012): (heading name, photo count) per folder with photos, in
+        gallery order; ``unreadable``: folders that could not be read."""
         self.folder_name.set_full_text(name or "No folder open")
         self.folder_path = path
         self.folder_count = count
+        self.folder_subfolders = list(subfolders or [])
+        self.folder_unreadable = list(unreadable or [])
         self.folder_item.setText(f"▣  {name}" if name else "No folder open")
         self.folder_item.setVisible(name is not None)
 
@@ -412,6 +419,19 @@ class StatusPanel(QWidget):
         popup.lay.addWidget(path)
         n = self.folder_count
         popup.lay.addWidget(QLabel(f"{n} photo{'' if n == 1 else 's'}"))
+        if self.folder_subfolders:  # feature 012: the folders with their photos
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(16)
+            for i, (folder, count) in enumerate(self.folder_subfolders):
+                grid.addWidget(QLabel(folder), i, 0)
+                num = QLabel(str(count))
+                num.setAlignment(Qt.AlignmentFlag.AlignRight)
+                grid.addWidget(num, i, 1)
+            popup.lay.addLayout(grid)
+        for folder in self.folder_unreadable:
+            note = QLabel(f"Could not be read: {folder}")
+            note.setObjectName("dim")
+            popup.lay.addWidget(note)
         self._key_note(popup, "status.folder")
         popup.show_above(self.folder_item)
 

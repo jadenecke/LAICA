@@ -13,8 +13,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 `specs/005-face-recognition/`), 006 (suggested rejects and the sharpness mask;
 `specs/006-reject-suggestions/`), 007 (subjects and objects; `specs/007-object-recognition/`),
 008 (cleanup and polish; `specs/008-cleanup-polish/`), 009 (finish and export;
-`specs/009-finish-and-export/`), 010 (image descriptions; `specs/010-image-descriptions/`) and 011
-(content-aware grouping; `specs/011-content-grouping/`) are implemented.
+`specs/009-finish-and-export/`), 010 (image descriptions; `specs/010-image-descriptions/`), 011
+(content-aware grouping; `specs/011-content-grouping/`) and 012 (subfolders;
+`specs/012-subfolders/`) are implemented.
 
 ## Environment and commands
 
@@ -189,12 +190,30 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   `DescriptionsController` calls `request_regroup` when a day becomes fully described.
   `tests/tools/grouping_report.py --content [--sweep] [--describe-cache FILE]` calibrates;
   calibration shoots are private and named only "private shoot C" etc. in the repo.
+- Feature 012 (subfolders): `core/scanner.scan_tree` walks the folder and its subfolders (depth
+  first, natural order; hidden, linked and system folders skipped; `limit` for the large-tree
+  question, `LARGE_TREE` in `ui/window/folder.py`). **Keys and file names are relative POSIX
+  paths** (`b/c/img_1`, `B/C/IMG_1.JPG`), so `folder / f.name` works everywhere and the folder's own
+  photos keep their keys; `Item.subfolder`. Pure helpers in `core/folders.py` (`folder_order_key`,
+  `folder_labels`, `heading_name`, `Scope`, `FolderBoundaryError`). Order is folder first
+  (`sort_items`, `Grouping.sort_key`, export numbering); rule 0 in `core/grouping.py`
+  (`GROUPING_VERSION` 6) partitions by (subfolder, day); stacks are recognised per folder; group,
+  merge, move and stack edits across folders raise `FolderBoundaryError` (the window shows the
+  message). LAICA's own group names start with the folder label (`Grouping.folder_label`; user
+  names never); the export stays flat (bare file names). `flow_slots(folders=)` starts a new line
+  per folder and `GalleryList` paints a `FolderHeader` above it (gallery and group gallery; none
+  for a flat folder or a search). `SessionStore.open(scope=)`: with `Scope.TOP` (preference
+  `folders.subfolders` off, or "Only this folder") subfolder rows are not loaded, not missing, not
+  pruned. The watcher polls every scanned directory. `folder.next` / `folder.prev`
+  (`folder_step` in `ui/window/decisions.py`).
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.
 
 ## Rules that are easy to break
 
+- Tests that open "another, empty folder" must not use a parent of a test shoot: since feature 012
+  a parent lists its subfolders' photos.
 - Only `core/finalize.py` and `core/export.py` (through `platform/fs_move.py`, which only
   `export.py` may import) may remove or move files (ruff `banned-api`, plus
   `tests/unit/test_removal_isolation.py`). Never write into the user's photo folders; the export

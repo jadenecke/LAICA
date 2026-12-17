@@ -139,3 +139,13 @@ def test_index_keeps_the_detail() -> None:
     idx.add([Description("a", "s", axis(1), "A rug.", "A grey rug on a floor.")])
     assert idx.detail_of("a") == "A grey rug on a floor." and "grey" in idx.text_of("a")
     assert idx.detail_of("b") is None
+
+
+def test_equal_names_in_different_folders_stay_plain() -> None:
+    """Feature 012: names are unique per folder; the folder label in front tells folders apart."""
+    idx = _index({"a/x": (axis(1), "A beach."), "b/y": (axis(1), "A beach."), "b/z": (axis(1), "A beach.")})
+    groups = [GroupRef("g1", ("a/x",), "d", "09-00"), GroupRef("g2", ("b/y",), "d", "10-00"),
+              GroupRef("g3", ("b/z",), "d", "11-00")]
+    names = content_names(groups, idx)
+    assert names["g1"][0] == "Beach"  # alone in its folder
+    assert {names["g2"][0], names["g3"][0]} == {"Beach · 10-00", "Beach · 11-00"}

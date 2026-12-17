@@ -524,3 +524,75 @@ def test_strong_content_can_veto_a_subject_change(monkeypatch: pytest.MonkeyPatc
     veto = grouping_module.Thresholds(c_keep=0.95)
     assert members(suggest(its, _descs(its), folder=FOLDER, subjects=signs, content=same, thresholds=veto)) == [
         ("i000", "i001")]
+
+
+# -- feature 012: folders (contracts/folder-order.md, rule 0) ---------------------------------
+
+
+def sub_item(folder: str, name: str, t: datetime | None) -> Item:
+    prefix = f"{folder}/" if folder else ""
+    return Item((prefix + name).lower(), name, [ImageFile(f"{prefix}{name}.JPG", FileRole.JPEG, 1, 1)], t)
+
+
+def test_rule0_photos_of_two_folders_never_share_a_group() -> None:
+    a = [sub_item("Card2", f"A{i}", T0 + timedelta(seconds=i)) for i in range(3)]
+    b = [sub_item("Card10", f"B{i}", T0 + timedelta(seconds=i)) for i in range(3)]  # the same seconds
+    own = [sub_item("", f"O{i}", T0 + timedelta(seconds=i)) for i in range(2)]
+    descs = {it.base_key: SAME for it in a + b + own}
+    g = suggest(a + b + own, descs, folder=FOLDER)
+    assert members(g) == [("o0", "o1"), ("card2/a0", "card2/a1", "card2/a2"), ("card10/b0", "card10/b1", "card10/b2")]
+    for grp in g.groups:
+        assert len({g.folder_of(k) for k in grp.members}) == 1
+    # "Series n" counts per folder and day: each folder's first group is Series 1.
+    assert {g.suggested_name(grp).rsplit(" ", 1)[-1] for grp in g.groups} == {"1"}
+
+
+def test_rule0_days_split_inside_a_folder() -> None:
+    a = [sub_item("A", "X1", T0), sub_item("A", "X2", T0 + timedelta(days=1))]
+    g = suggest(a, {}, folder=FOLDER)
+    assert members(g) == [("a/x1",), ("a/x2",)]
+    assert [g.index_in_day(grp) for grp in g.groups] == [1, 1]
+
+
+def test_flat_folder_unchanged_by_rule0() -> None:
+    its = items_at([0, 2, 4, 300, 302])
+    descs = {it.base_key: SAME for it in its}
+    flat = suggest(its, descs, folder=FOLDER)
+    assert members(flat) == [("i000", "i001", "i002"), ("i003", "i004")]
+
+
+def test_edits_across_folders_are_refused() -> None:
+    from laica.core.folders import FolderBoundaryError
+    from laica.core.grouping import merge, merge_many, move
+
+    a = [sub_item("A", f"X{i}", T0 + timedelta(seconds=i)) for i in range(2)]
+    b = [sub_item("B", f"Y{i}", T0 + timedelta(seconds=i)) for i in range(2)]
+    g = suggest(a + b, {}, folder=FOLDER)
+    ga, gb = g.group_of("a/x0"), g.group_of("b/y0")
+    for edit in (lambda: merge(g, ga, gb), lambda: merge_many(g, [ga, gb]),
+                 lambda: move(g, ["a/x0"], gb), lambda: move(g, ["a/x0", "b/y1"], None)):
+        with pytest.raises(FolderBoundaryError):
+            edit()
+    assert move(g, ["a/x1"], None) is not None  # within one folder still fine
+
+
+def test_names_start_with_the_folder_label() -> None:
+    """Feature 012 (contracts/folder-order.md "Group names")."""
+    its = [sub_item("", "O1", T0), sub_item("Card10", "A1", T0), sub_item("Card10", "A2", T0 + timedelta(seconds=1)),
+           sub_item("Card10/Detail", "D1", T0), sub_item("Card2/Detail", "E1", T0)]
+    g = suggest(its, {}, folder=FOLDER)
+    names = {grp.members[0]: g.display_name(grp) for grp in g.groups}
+    assert names["o1"] == "2026-06-01 09-00-00"  # own photos: no label
+    assert names["card10/a1"] == "Card10 · 2026-06-01 09-00 Series 1"
+    assert names["card10/detail/d1"].startswith("Card10 › Detail · ")  # "Detail" twice: whole path
+    assert names["card2/detail/e1"].startswith("Card2 › Detail · ")
+    grp = g.group_of("card10/a1")
+    g.content_names[grp.id] = "Wedding cake"
+    assert g.display_name(grp) == "Card10 · Wedding cake"
+    from dataclasses import replace
+
+    named = Grouping([replace(grp, name="First dance") if x is grp else x for x in g.groups], its)
+    assert named.display_name(named.group_of("card10/a1")) == "First dance"
+    # A flat folder has no labels at all.
+    flat = suggest([sub_item("", "O1", T0)], {}, folder=FOLDER)
+    assert flat.display_name(flat.groups[0]) == "2026-06-01 09-00-00"

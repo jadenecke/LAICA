@@ -10,7 +10,9 @@ GUI thread even when it is done on another thread (FR-030). ``os.stat`` releases
 works on network shares where native change notification is unreliable, and a hanging drive only
 blocks this thread.
 
-Only the directory itself is watched (subfolders are out of scope). A directory's modification
+Feature 012: every scanned directory of the tree is polled the same way (one ``stat`` each per
+tick); the opened directory alone decides availability, a changed or vanished subfolder is a
+change. New subfolders show up through their parent's modification time. A directory's modification
 time changes when entries are added, removed or renamed. File systems with coarse timestamps
 (FAT: 2 s) could hide a second change within the same tick, so while the timestamp is recent the
 entry names are compared too.
@@ -21,6 +23,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -59,7 +62,7 @@ class FolderWatcher(QObject):
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stopped = False
-        self._watched: tuple[int, Path] | None = None  # (generation, folder)
+        self._watched: tuple[int, Path, tuple[Path, ...]] | None = None  # (generation, folder, subfolders)
         self._generation = 0
         self.folder: Path | None = None
         self.available = True
@@ -73,13 +76,15 @@ class FolderWatcher(QObject):
 
     # -- GUI thread ----------------------------------------------------------------------
 
-    def watch(self, folder: Path) -> None:
+    def watch(self, folder: Path, directories: Sequence[str] | None = None) -> None:
+        """Watch ``folder`` and its scanned subfolders (``directories``: relative, "" = folder)."""
         self._debounce.stop()
         self.folder = Path(folder)
         self.available = True
+        subs = tuple(self.folder / d for d in (directories or ()) if d)
         with self._lock:
             self._generation += 1
-            self._watched = (self._generation, self.folder)
+            self._watched = (self._generation, self.folder, subs)
         self._wake.set()
 
     def stop(self) -> None:
@@ -119,6 +124,7 @@ class FolderWatcher(QObject):
     def _run(self) -> None:
         generation = -1
         last: _Signature | None = None
+        sub_last: list[_Signature | None] = []
         while True:
             self._wake.wait(self._poll_s)
             self._wake.clear()
@@ -129,14 +135,17 @@ class FolderWatcher(QObject):
             if watched is None:
                 generation = -1
                 continue
-            gen, folder = watched
+            gen, folder, subs = watched
             current = _signature(folder)
+            sub_now = [_signature(d) for d in subs]
             if gen != generation:  # newly watched: this is the baseline
-                generation, last = gen, current
+                generation, last, sub_last = gen, current, sub_now
                 continue
             present = current is not None
             if present != self.available:  # self.available is a plain bool set on the GUI thread
                 self._observed.emit("back" if present else "gone")
-            elif current is not None and (last is None or _differs(last, current)):
+            elif current is not None and (last is None or _differs(last, current) or any(
+                    (a is None) != (b is None) or (a is not None and b is not None and _differs(a, b))
+                    for a, b in zip(sub_last, sub_now, strict=True))):
                 self._observed.emit("changed")
-            last = current
+            last, sub_last = current, sub_now

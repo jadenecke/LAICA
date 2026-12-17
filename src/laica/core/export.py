@@ -29,6 +29,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from laica.core.finalize import ConfirmationMismatchError
+from laica.core.folders import folder_order_key
 from laica.core.grouping import Grouping
 from laica.core.imagetypes import stack_name
 from laica.core.models import FileRole, FolderSession, ImageFile, Item, Mark, Stack
@@ -347,8 +348,9 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
              if not it.missing and (only is None or it.base_key in only)}
     kept = {k for k, it in items.items() if it.mark is Mark.KEEP}
     first_number = highest_number(target) + 1 if prefix else 1
-    order = sorted(kept, key=lambda k: (items[k].capture_time is None, items[k].capture_time or datetime.min,
-                                        items[k].display_name.lower(), k))
+    # Gallery order: the subfolder first (feature 012), then capture time.
+    order = sorted(kept, key=lambda k: (folder_order_key(items[k].subfolder), items[k].capture_time is None,
+                                        items[k].capture_time or datetime.min, items[k].display_name.lower(), k))
     number_of = {k: first_number + i for i, k in enumerate(order)} if prefix else {}
 
     # Group the kept photos: own folder for groups of two or more members, Singles otherwise.
@@ -404,8 +406,10 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
             files = _ordered_files(it.files)
             number = number_of.get(key)
             day = _capture_day(it) if number is not None else None
-            base = [prefixed(f.name, day, number) if day is not None and number is not None else f.name
-                    for f in files]
+            # The file's own name: photos of subfolders are exported flat (feature 012).
+            own = [f.name.rsplit("/", 1)[-1] for f in files]
+            base = [prefixed(n, day, number) if day is not None and number is not None else n
+                    for n in own]
             n = 1
             while any(_with_suffix(b, n).lower() in taken for b in base):
                 n += 1

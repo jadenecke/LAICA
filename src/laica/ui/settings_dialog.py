@@ -153,6 +153,10 @@ class SettingsDialog(QDialog):
         self.auto_advance = self._switch(
             lay, "auto_advance", "Move to the next undecided photo after Keep or Reject",
             "Stars do not count as a decision. Shortcut: A.")
+        self.subfolders = self._switch(
+            lay, "folders.subfolders", "Include subfolders",
+            "A folder opens with the photos of all its subfolders. Off: only the photos directly in "
+            "it; decisions in subfolders are kept for later.")
         self.reopen_last = self._switch(
             lay, "startup.reopen_last", "Reopen the last folder at start",
             "Recent folders are also in File ▸ Open Recent (Shortcut: Mod+Shift+O).")

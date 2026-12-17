@@ -7,6 +7,10 @@ What `core/grouping.py` and `core/similarity.py` guarantee. Thresholds are provi
 calibrated on the reference set (SC-001); any change bumps `GROUPING_VERSION` (and
 `DESCRIPTOR_VERSION` if descriptors change). Research: G1–G5.
 
+> **Feature 012 (version 6)**: rule 0 comes before everything here: photos are partitioned by
+> subfolder, and these rules apply inside each folder; see
+> [012 folder-order](../../012-subfolders/contracts/folder-order.md).
+
 ## Inputs
 
 - Items in the folder with capture time (fallback: file time, as feature 001), file name, and

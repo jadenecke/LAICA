@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core.faces import is_auto_name
+from laica.core.folders import FolderBoundaryError
 from laica.core.grouping import (
     ContentVec,
     Grouping,
@@ -354,6 +355,15 @@ class GroupsMixin(WindowBase):
         key = self.loupe.key if self.stack.currentIndex() == LOUPE_PAGE else self.gallery.list.current_key()
         return self.grouping.find(key) if key else None
 
+    def folder_safe(self, edit: Callable[[], tuple[Grouping, GroupingChange] | None]
+                    ) -> tuple[Grouping, GroupingChange] | None:
+        """Run a grouping edit; one that would mix folders (feature 012) is refused with a message."""
+        try:
+            return edit()
+        except FolderBoundaryError as exc:
+            self.notify(str(exc), 3000)
+            return None
+
     def apply_grouping_change(self, result: tuple[Grouping, GroupingChange] | None) -> bool:
         """Apply a user edit through the shared history (undoable, saved at once)."""
         if result is None or self.history is None:
@@ -380,8 +390,9 @@ class GroupsMixin(WindowBase):
         if g is None or other is None:
             self.notify("No next group" if direction > 0 else "No previous group", 2500)
             return
-        self.apply_grouping_change(merge(self.grouping, g, other))
-        self.notify(f"Merged with the {'next' if direction > 0 else 'previous'} group", 2000)
+        grouping = self.grouping
+        if self.apply_grouping_change(self.folder_safe(lambda: merge(grouping, g, other))):
+            self.notify(f"Merged with the {'next' if direction > 0 else 'previous'} group", 2000)
 
     def split_group(self) -> None:
         if not self._can_edit_groups():
@@ -407,7 +418,8 @@ class GroupsMixin(WindowBase):
             self.notify("No next group" if direction > 0 else "No previous group", 2500)
             return
         keys = [k for k in self.decision_targets() if self.grouping.find(k) is not None]
-        if self.apply_grouping_change(move(self.grouping, keys, target, stacks=self.stacks)):
+        grouping = self.grouping
+        if self.apply_grouping_change(self.folder_safe(lambda: move(grouping, keys, target, stacks=self.stacks))):
             n = len(keys)
             self.notify(f"Moved {n} photo{'s' if n != 1 else ''} to the {'next' if direction > 0 else 'previous'} group",
                         2000)
@@ -420,7 +432,13 @@ class GroupsMixin(WindowBase):
         group = None if target.new_group or target.group_id is None else self.grouping.by_id(target.group_id)
         if not target.new_group and group is None:
             return
-        self.apply_grouping_change(move(self.grouping, keys, group, stacks=self.stacks))
+        # Feature 012: a new group at a boundary in another folder would mix folders too.
+        beside = self.proxy.key_at(target.row)
+        if beside is not None and any(self.grouping.folder_of(k) != self.grouping.folder_of(beside) for k in keys):
+            self.notify("Groups stay within their folder", 3000)
+            return
+        grouping = self.grouping
+        self.apply_grouping_change(self.folder_safe(lambda: move(grouping, keys, group, stacks=self.stacks)))
 
     def start_rename(self) -> None:
         """F2 / click / pill double-click: edit the current group's name in the sidebar (US5)."""
@@ -473,7 +491,8 @@ class GroupsMixin(WindowBase):
         if len(groups) < 2:
             self.notify("Select photos of at least two groups to merge them", 3000)
             return
-        if self.apply_grouping_change(merge_many(self.grouping, groups)):
+        grouping = self.grouping
+        if self.apply_grouping_change(self.folder_safe(lambda: merge_many(grouping, groups))):
             self.notify(f"Merged {len(groups)} groups", 2500)
 
     def group_from_selection(self) -> None:
@@ -482,7 +501,8 @@ class GroupsMixin(WindowBase):
             return
         assert self.grouping is not None
         keys = [k for k in self.gallery.list.selected_keys() if self.grouping.find(k) is not None]
-        if self.apply_grouping_change(move(self.grouping, keys, None, stacks=self.stacks)):
+        grouping = self.grouping
+        if self.apply_grouping_change(self.folder_safe(lambda: move(grouping, keys, None, stacks=self.stacks))):
             n = len(keys)
             self.notify(f"New group of {n} photo{'s' if n != 1 else ''}", 2500)
         else:
@@ -615,7 +635,8 @@ class GroupsMixin(WindowBase):
         if a is None or b is None or a.id == b.id:
             return
         name = self.grouping.display_name(b)
-        if self.apply_grouping_change(merge(self.grouping, a, b)):
+        grouping = self.grouping
+        if self.apply_grouping_change(self.folder_safe(lambda: merge(grouping, a, b))):
             self.notify(f"Merged into “{name}”", 2500)
 
     def ask_regroup(self) -> bool:

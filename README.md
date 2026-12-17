@@ -50,6 +50,8 @@ folder only after you have reviewed and confirmed a list of them.
 ## What LAICA does
 
 **Culling**
+- Opens a folder with all its subfolders (one per card, place or part of the day): each folder
+  under its own heading, and a key jumps between folders.
 - Keep, reject, rate and filter from the keyboard; undo everything.
 - The **large view** with zoom to 100 % and 200 %.
 - A **comparison** of a group's candidates, four at a time; zooming moves all of them together,
@@ -58,7 +60,8 @@ folder only after you have reviewed and confirmed a list of them.
 
 **Groups and stacks**
 - Series are grouped automatically by time, look, subject and content (photos of the same scene
-  from another angle stay together). Your corrections are never overridden.
+  from another angle stay together), never across folders; a group's name starts with its
+  folder's name. Your corrections are never overridden.
 - **Stacks**: camera brackets, HDR, panoramas and composites are one item.
 
 **People** (after you allow it once)
