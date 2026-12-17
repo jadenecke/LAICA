@@ -270,6 +270,13 @@ class GalleryModel(QAbstractListModel):
     def in_section(self, key: str) -> bool:
         return key in self._section_set
 
+    def section_heading(self, group_id: str) -> tuple[str, list[str]] | None:
+        """The label and keys of the section heading ``group_id`` (``rejects:<REASON>``)."""
+        keys = [k for k in self.section if (h := self._section_heading.get(k)) is not None and h[0] == group_id]
+        if not keys:
+            return None
+        return self._section_heading[keys[0]][1], keys
+
     def _update_group_info(self) -> None:
         self._group_info = {}
         self._update_section_info()

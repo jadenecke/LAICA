@@ -44,6 +44,7 @@ from laica.imaging.decode_pool import (
 from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, Priority, tagged
 from laica.imaging.thumbnail_cache import THUMB_EDGE
 from laica.ui.compare_view import ComparisonSession, Source
+from laica.ui.gallery_model import is_section
 from laica.ui.gallery_view import DropTarget
 from laica.ui.loupe_view import (
     QUALITY_FULL,
@@ -662,16 +663,21 @@ class GroupsMixin(WindowBase):
         self.notify("Group gallery: pick the best photo of each group" if on else "Gallery: fix the groups", 2500)
 
     def _group_header_text(self, group_id: str) -> tuple[str, str]:
-        g = self.grouping.by_id(group_id) if self.grouping is not None else None
-        if g is None:
-            return ("Not grouped yet", "")
-        items = [it for k in g.members if (it := self.model.item(k)) is not None]
+        section = self.model.section_heading(group_id) if is_section(group_id) else None
+        if section is not None:  # a "Suggested to remove" heading: its reason (feature 006)
+            title, members = section
+        else:
+            g = self.grouping.by_id(group_id) if self.grouping is not None else None
+            if g is None:
+                return ("Not grouped yet", "")
+            title, members = self.grouping.display_name(g), list(g.members)  # type: ignore[union-attr]
+        items = [it for k in members if (it := self.model.item(k)) is not None]
         kept = sum(1 for it in items if it.mark is Mark.KEEP)
         rejected = sum(1 for it in items if it.mark is Mark.REJECT)
         unmarked = len(items) - kept - rejected
         n = len(items)
         detail = f"{n} photo{'s' if n != 1 else ''}   ✓ {kept}   ✕ {rejected}   ○ {unmarked}"
-        return self.grouping.display_name(g), detail  # type: ignore[union-attr]
+        return title, detail
 
     def _group_header_buttons(self) -> list[tuple[str, str]]:
         def label(aid: str) -> str:
@@ -692,11 +698,16 @@ class GroupsMixin(WindowBase):
         """Reject the group's unmarked photos (Shift+X) or all of them (Mod+Shift+X); undoable."""
         if self.session is None or self.history is None or self.grouping is None:
             return
-        g = self.grouping.by_id(group_id) if group_id else self.current_group()
-        if g is None:
+        section = self.model.section_heading(group_id) if group_id and is_section(group_id) else None
+        g = None if section is not None else (self.grouping.by_id(group_id) if group_id else self.current_group())
+        if section is not None:  # a "Suggested to remove" heading in the group gallery
+            name, members = section
+        elif g is not None:
+            name, members = self.grouping.display_name(g), list(g.members)
+        else:
             self.notify("No group here", 2000)
             return
-        items = [it for k in g.members if (it := self.model.item(k)) is not None]
+        items = [it for k in members if (it := self.model.item(k)) is not None]
         keys = [it.base_key for it in items
                 if (it.mark is Mark.NONE if unmarked_only else it.mark is not Mark.REJECT)]
         if not keys:
@@ -709,7 +720,7 @@ class GroupsMixin(WindowBase):
         self.history.apply(mark_change(self.session, keys, Mark.REJECT))
         undo = self.registry.action("edit.undo").shortcut_label()
         n = len(keys)
-        self.notify(f"Rejected {n} photo{'s' if n != 1 else ''} of “{self.grouping.display_name(g)}” ({undo} undoes)",
+        self.notify(f"Rejected {n} photo{'s' if n != 1 else ''} of “{name}” ({undo} undoes)",
                     3500)
         if self.stack.currentIndex() == LOUPE_PAGE:
             self.loupe.update()

@@ -90,6 +90,7 @@ if TYPE_CHECKING:
     from laica.ui.gallery_model import SuggestionInfo
     from laica.ui.gallery_model import TYPE_FILTERS
     from laica.ui.gallery_model import TYPE_FILTERS, GalleryFilterProxy, GalleryModel
+    from laica.ui.gallery_model import is_section
     from laica.ui.gallery_model import sort_items
     from laica.ui.gallery_view import DropTarget
     from laica.ui.gallery_view import GalleryView

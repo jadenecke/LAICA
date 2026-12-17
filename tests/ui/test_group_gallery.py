@@ -102,6 +102,22 @@ def test_header_buttons(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
     assert grouped.compare.session.candidates == list(EXPECTED[1])
 
 
+def test_a_sorted_out_section_is_headed_by_its_reason(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
+    keys = list(EXPECTED[1])
+    gid = "rejects:ACCIDENTAL"
+    grouped.model.set_section(keys, {k: (gid, "Accidental shot", len(keys), False) for k in keys}, {})
+    to_group_gallery(qtbot, grouped)
+    lst = grouped.gallery.list
+    assert gid in [h.group_id for h in lst.header_rects()]
+    title, detail = grouped._group_header_text(gid)
+    assert title == "Accidental shot"
+    assert detail.startswith(f"{len(keys)} photos")
+    grouped.store.set_setting("auto_advance", "false")
+    grouped.on_group_header_action(gid, "reject_rest")
+    assert all(mark(grouped, k) is Mark.REJECT for k in keys)
+    assert all(mark(grouped, k) is Mark.NONE for k in EXPECTED[0])
+
+
 def test_visible_thumbnails_follow_the_rows(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001
     to_group_gallery(qtbot, grouped)
     grouped.gallery.set_thumb_size(512)
