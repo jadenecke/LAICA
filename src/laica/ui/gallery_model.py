@@ -545,6 +545,22 @@ class GalleryFilterProxy(QSortFilterProxyModel):
             return False
         return self.accepts(it)
 
+    def layout_rows(self) -> list[tuple[Item, str]]:
+        """Each shown row's item and group id ("" = none), as the gallery's layout needs them
+        (straight from the source model: much cheaper than ``data()`` per row)."""
+        model = self.sourceModel()
+        assert isinstance(model, GalleryModel)
+        no_groups = self.text_matches is not None  # no group bands in a search's order
+        n = self.rowCount()
+        if n == model.rowCount() and not self._rank:  # nothing filtered or re-sorted: same rows
+            items = list(model.items)
+        else:
+            items = [model.items[self.mapToSource(self.index(r, 0)).row()] for r in range(n)]
+        if no_groups:
+            return [(it, "") for it in items]
+        info = model._group_info
+        return [(it, g.group_id if (g := info.get(it.base_key)) is not None else "") for it in items]
+
     def key_at(self, row: int) -> str | None:
         idx = self.index(row, 0)
         if not idx.isValid():

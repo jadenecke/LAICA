@@ -335,9 +335,7 @@ class FolderMixin(WindowBase):
         for it in self.model.items:
             if not it.full_width or not it.full_height:
                 continue
-            w, h = it.full_width, it.full_height
-            if it.orientation in (5, 6, 7, 8):
-                w, h = h, w
+            w, h = it.full_width, it.full_height  # already upright (metadata applies the orientation)
             aspects.append(h / w)
         if not aspects:
             return 1.0

@@ -9,9 +9,11 @@ onto the boundary between two groups (a new group there). Folders dragged in fro
 still open (the list ignores them, so the main window gets them).
 
 Group gallery (feature 003 US7): the same list, with every group starting on its own row below a
-header (name, counts and buttons). Items are placed explicitly (free movement), so selection,
-keyboard navigation, thumbnails and all actions work as in the gallery; columns still follow the
-width and the thumbnail size.
+header (name, counts and buttons).
+
+Items are always placed explicitly (free movement, ``flow_slots``): each photo's cell is as wide as
+the photo (a portrait one is narrower), the gaps within a row are equal, and full rows are spread
+over the width. Selection, keyboard navigation, thumbnails and all actions work on that layout.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from PySide6.QtCore import (
     QEvent,
     QItemSelectionModel,
     QMimeData,
+    QPersistentModelIndex,
     QPoint,
     QRect,
     QSize,
@@ -60,7 +63,7 @@ from PySide6.QtWidgets import (
 from laica.core.models import THUMBNAIL_MAX, THUMBNAIL_MIN, THUMBNAIL_STEP, clamp_thumbnail_size
 from laica.ui.gallery_delegate import CELL_PAD as CELL_PAD_X
 from laica.ui.gallery_delegate import GalleryDelegate
-from laica.ui.gallery_model import GalleryFilterProxy, GroupInfo, GroupRole, KeyRole
+from laica.ui.gallery_model import GalleryFilterProxy, GroupInfo, GroupRole, ItemRole, KeyRole
 from laica.ui.group_name_edit import GroupNameEdit
 
 WHEEL_STEP = 2 ** 0.25  # thumbnail size factor per Mod+wheel notch (as the large view's zoom)
@@ -74,6 +77,62 @@ AUTOSCROLL_MARGIN = 28
 HEADER_H = 40  # group gallery: header line above each group
 GROUP_HGAP = 20  # gallery with bands: extra horizontal space at a group boundary
 GROUP_GAP = 10  # group gallery: space between one group's last row and the next header
+
+
+@dataclass(frozen=True)
+class Slot:
+    """Where a row's item goes: its line, left edge and width (the cell plus its share of the
+    gaps; the cell is centred in it)."""
+
+    line: int
+    x: int
+    width: int
+
+
+def flow_slots(cells: list[int], groups: list[str], width: int, *, boundary_gap: int = 0,
+               group_lines: bool = False, nominal: float = 0.0) -> list[Slot]:
+    """Lay out cells of the given widths in lines of ``width``, like justified text.
+
+    Every cell gets the same extra space in its line (half on each side), so the gap between two
+    photos is the same whatever their shape. A full line shares out the space left at its end; a
+    group's or the list's last line keeps the extra of the line before (``nominal`` at first),
+    so it does not spread out. ``boundary_gap`` is added between two groups in the same line;
+    ``group_lines`` starts every group on a new line (group gallery).
+    """
+    lines: list[list[tuple[int, int]]] = []  # (row, gap before it)
+    line: list[tuple[int, int]] = []
+    used, last = 0, None
+    breaks: list[bool] = []  # per line: the next line belongs to the same block (justify)
+    for r, (c, g) in enumerate(zip(cells, groups, strict=True)):
+        boundary = r > 0 and g != last
+        if group_lines and boundary and line:
+            lines.append(line)
+            breaks.append(False)
+            line, used = [], 0
+        gap = boundary_gap if boundary and line else 0
+        if line and used + gap + c > width:
+            lines.append(line)
+            breaks.append(True)
+            line, used, gap = [], 0, 0
+        line.append((r, gap))
+        used += gap + c
+        last = g
+    if line:
+        lines.append(line)
+        breaks.append(False)
+    slots: list[Slot] = [Slot(0, 0, 0)] * len(cells)
+    extra = max(0.0, nominal)
+    for n, (row_items, full) in enumerate(zip(lines, breaks, strict=True)):
+        used = sum(cells[r] + gap for r, gap in row_items)
+        share = max(0.0, (width - used) / len(row_items))
+        extra = share if full else min(extra, share)
+        x = 0.0
+        for r, gap in row_items:
+            x += gap
+            left, right = round(x), round(x + cells[r] + extra)
+            slots[r] = Slot(n, left, right - left)
+            x += cells[r] + extra
+    return slots
 
 
 @dataclass(frozen=True)
@@ -136,9 +195,9 @@ class GalleryList(QListView):
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setMovement(QListView.Movement.Static)
-        self.setUniformItemSizes(True)
-        self.setLayoutMode(QListView.LayoutMode.Batched)
-        self.setBatchSize(200)
+        self.setUniformItemSizes(False)  # cells are as wide as their photos (flow_slots)
+        self.setMovement(QListView.Movement.Free)
+        self.setLayoutMode(QListView.LayoutMode.SinglePass)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -162,28 +221,27 @@ class GalleryList(QListView):
         self.verticalScrollBar().setSingleStep(max(16, self.delegate.cell_size().height() // 4))
 
     def layout_grid(self) -> None:
-        """Spread the columns evenly over the whole width, so the grid fills it at every size.
+        """The width the rows fill, and how many landscape photos fit in one.
 
-        Each grid cell gets an equal share of the viewport's width (the delegate centres the
-        thumbnail in it). The width is the one Qt lays out with: while the scroll bar is hidden,
-        Qt keeps room for it, and it wraps a row once it would reach the last pixel. This runs
-        again whenever the viewport changes size, including when the scroll bar appears or
-        disappears.
+        While the scroll bar is hidden, room is kept for it (so rows do not change when it
+        appears). This runs again whenever the viewport changes size; a changed width lays the
+        items out again.
         """
         cell = self.delegate.cell_size()
         width = self.viewport().width() - 1
         if not self.verticalScrollBar().isVisible():
             width -= self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, self)
         width = max(1, width)
+        changed = width != self.flow_width
         self.flow_width = width
-        # With gaps between groups, every row keeps room for one minimum gap, so a group can
-        # begin in a row that ends another without dropping a column.
-        usable = width - GROUP_HGAP if self.group_flow else width
-        columns = max(1, usable // cell.width())
-        self.columns = columns
-        grid = QSize(max(cell.width(), usable // columns) if usable >= cell.width() else cell.width(), cell.height())
-        if grid != self.gridSize():
-            self.setGridSize(grid)
+        self.columns = max(1, width // cell.width())
+        if changed:
+            self.scheduleDelayedItemsLayout()
+
+    def nominal_extra(self) -> float:
+        """The extra space per cell when landscape photos fill a line (the gap of a short line)."""
+        cell = self.delegate.cell_size().width()
+        return max(0.0, self.flow_width / max(1, self.flow_width // cell) - cell)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -238,99 +296,68 @@ class GalleryList(QListView):
         self._visible_timer.start()
 
     def _apply_layout_mode(self) -> None:
-        free = self.group_rows or self.group_flow
-        self.setMovement(QListView.Movement.Free if free else QListView.Movement.Static)
-        self.setLayoutMode(QListView.LayoutMode.SinglePass if free else QListView.LayoutMode.Batched)
-        if not free:
-            self._row_tops = []
+        """Items are always placed by ``doItemsLayout`` (kept for callers)."""
 
     def doItemsLayout(self) -> None:  # noqa: N802
+        slots, groups = self._slots()
+        self.delegate.slot_widths = [s.width for s in slots]
+        self.delegate.slot_height = self.delegate.cell_size().height()
         super().doItemsLayout()
         if self.group_rows:
-            self._place_rows()
-        elif self.group_flow:
-            self._place_flow()
+            self._place_rows(slots, groups)
+        else:
+            self._place_flow(slots)
 
-    def _place_flow(self) -> None:
-        """Rows as in the grid, with space at group boundaries, justified like block text.
-
-        Each boundary gets at least ``GROUP_HGAP``; the space left at the end of a row is shared
-        among the row's boundaries, so rows fill the width. A full row without a boundary is
-        centred; a short last row stays left-aligned.
-        """
+    def _slots(self) -> tuple[list[Slot], list[str]]:
         model = self.model()
-        self._row_tops = []
-        if model is None or model.rowCount() == 0:
-            return
-        grid = self.gridSize()
-        cell = self.delegate.cell_size()
-        gw, gh = max(1, grid.width()), max(1, grid.height())
-        width = max(gw, self.flow_width)
-        x_off = max(0, (gw - cell.width()) // 2)
-        # Pass 1: fill rows greedily with the minimum gap.
-        lines: list[list[tuple[int, bool]]] = []  # (row, boundary before it within the line)
-        line: list[tuple[int, bool]] = []
-        used, last = 0, None
-        for r in range(model.rowCount()):
-            info = model.index(r, 0).data(GroupRole)
-            gid = info.group_id if isinstance(info, GroupInfo) else ""
-            boundary = r > 0 and gid != last
-            need = gw + (GROUP_HGAP if boundary and line else 0)
-            if line and used + need > width + 1:
-                lines.append(line)
-                line, used = [], 0
-                need = gw
-            line.append((r, boundary and bool(line)))
-            used += need
-            last = gid
-        if line:
-            lines.append(line)
-        # Pass 2: place, sharing the leftover space among the boundaries of each full line.
-        for n, row_items in enumerate(lines):
-            y = n * gh
-            gaps = sum(1 for _r, b in row_items if b)
-            used = len(row_items) * gw + gaps * GROUP_HGAP
-            full = n < len(lines) - 1 or len(row_items) * gw + gaps * GROUP_HGAP + gw > width
-            extra = (width - used) / gaps if gaps and full else 0.0
-            # A full row without a boundary is centred: the room kept for a gap splits evenly.
-            x = max(0.0, (width - used) / 2) if not gaps and full else 0.0
-            for r, boundary in row_items:
-                if boundary:
-                    x += GROUP_HGAP + extra
-                self.setPositionForIndex(QPoint(round(x) + x_off, y), model.index(r, 0))
-                self._row_tops.append(y)
-                x += gw
-
-    def _place_rows(self) -> None:
-        """Every group starts a new row below its header; rows wrap at the current width."""
-        model = self.model()
-        self._row_tops = []
         self._headers = []
         if model is None or model.rowCount() == 0:
-            return
-        grid = self.gridSize()
-        cell = self.delegate.cell_size()
-        gw, gh = max(1, grid.width()), max(1, grid.height())
-        cols = max(1, self.columns)
-        x_off = max(0, (gw - cell.width()) // 2)
-        y, col, last = 0, 0, None
-        for r in range(model.rowCount()):
+            return [], []
+        if isinstance(model, GalleryFilterProxy):
+            rows = model.layout_rows()
+        else:
+            rows = []
+            for r in range(model.rowCount()):
+                idx = model.index(r, 0)
+                info = idx.data(GroupRole)
+                rows.append((idx.data(ItemRole), info.group_id if isinstance(info, GroupInfo) else ""))
+        cell_width = self.delegate.cell_width
+        cells = [cell_width(it) for it, _g in rows]
+        groups = [g for _it, g in rows]
+        return flow_slots(cells, groups, max(1, self.flow_width),
+                          boundary_gap=GROUP_HGAP if self.group_flow and not self.group_rows else 0,
+                          group_lines=self.group_rows, nominal=self.nominal_extra()), groups
+
+    def _place_flow(self, slots: list[Slot]) -> None:
+        """Lines of photos (``flow_slots``); with bands, a gap at every group boundary."""
+        model = self.model()
+        self._row_tops = []
+        gh = max(1, self.delegate.cell_size().height())
+        for r, slot in enumerate(slots):
+            y = slot.line * gh
+            self.setPositionForIndex(QPoint(slot.x, y), model.index(r, 0))
+            self._row_tops.append(y)
+
+    def _place_rows(self, slots: list[Slot], groups: list[str]) -> None:
+        """Every group starts a new line below its header; lines wrap at the current width."""
+        model = self.model()
+        self._row_tops = []
+        gh = max(1, self.delegate.cell_size().height())
+        y, line, last = 0, -1, None
+        for r, (slot, gid) in enumerate(zip(slots, groups, strict=True)):  # gid "": not grouped yet
             idx = model.index(r, 0)
-            info = idx.data(GroupRole)
-            gid = info.group_id if isinstance(info, GroupInfo) else ""  # "": not grouped yet, one block
             if gid != last:
                 if r:
                     y += gh + GROUP_GAP
                 if gid:
-                    self._headers.append(GroupHeader(QRect(0, y, cols * gw, HEADER_H), gid, r))
+                    self._headers.append(GroupHeader(QRect(0, y, self.flow_width, HEADER_H), gid, r))
                     y += HEADER_H
-                col, last = 0, gid
-            elif col == cols:
-                col = 0
+                last = gid
+            elif slot.line != line:
                 y += gh
-            self.setPositionForIndex(QPoint(col * gw + x_off, y), idx)
+            line = slot.line
+            self.setPositionForIndex(QPoint(slot.x, y), idx)
             self._row_tops.append(y)
-            col += 1
 
     def header_rects(self) -> list[GroupHeader]:
         return list(self._headers)
@@ -367,7 +394,6 @@ class GalleryList(QListView):
         rows = list(self.visible_rows())
         if model is None or not rows:
             return
-        grid = self.gridSize().width()
         painter = QPainter(self.viewport())
         self.delegate.pill_rects.clear()
         i = 0
@@ -387,8 +413,7 @@ class GalleryList(QListView):
                 run.append(rows[i + len(run)])
             first_rect = self.visualRect(model.index(run[0], 0))
             last_rect = self.visualRect(model.index(run[-1], 0))
-            left = first_rect.center().x() + 1 - grid // 2
-            right = last_rect.center().x() + 1 - grid // 2 + grid
+            left, right = first_rect.left(), last_rect.right() + 1
             keys = [str(model.index(k, 0).data(KeyRole)) for k in run]
             # Offsets inside the cell, so names stay right after scrolling (only part of the view
             # is repainted then).
@@ -623,12 +648,10 @@ class GalleryList(QListView):
         if idx.isValid():
             return idx.row()
         model = self.model()
-        grid = self.gridSize().width()
         for row in self.visible_rows():
             rect = self.visualRect(model.index(row, 0))
-            left = rect.center().x() + 1 - grid // 2
             gap = GROUP_HGAP if self.group_flow else 0  # the gap at a boundary belongs to both sides
-            if left - gap <= pos.x() < left + grid + gap and rect.top() <= pos.y() <= rect.bottom():
+            if rect.left() - gap <= pos.x() <= rect.right() + gap and rect.top() <= pos.y() <= rect.bottom():
                 return row
         return None
 
@@ -649,8 +672,7 @@ class GalleryList(QListView):
         if me is None:
             return None
         rect = self.visualRect(model.index(row, 0))
-        grid = max(1, self.gridSize().width())
-        fx = (pos.x() - (rect.center().x() + 1 - grid // 2)) / grid
+        fx = (pos.x() - rect.left()) / max(1, rect.width())
         for side, other in ((-1, info(row - 1)), (1, info(row + 1))):
             near = fx < BOUNDARY if side < 0 else fx > 1 - BOUNDARY
             if near and other is not None and other.group_id != me.group_id:
@@ -746,23 +768,13 @@ class GalleryList(QListView):
         model = self.model()
         if model is None or model.rowCount() == 0:
             return range(0)
-        if (self.group_rows or self.group_flow) and self._row_tops:
-            gh = self.gridSize().height()
-            top = self.verticalOffset()
-            start = max(0, bisect.bisect_left(self._row_tops, top - gh))
-            end = bisect.bisect_right(self._row_tops, top + self.viewport().height())
-            return range(start, min(model.rowCount(), end))
-        first = self.indexAt(QPoint(4, 4))
-        start = first.row() if first.isValid() else 0
-        end = min(model.rowCount(), start + self._per_page() + self._columns())
-        return range(start, end)
-
-    def _columns(self) -> int:
-        return max(1, self.viewport().width() // max(1, self.gridSize().width()))
-
-    def _per_page(self) -> int:
-        rows = max(1, self.viewport().height() // max(1, self.gridSize().height()) + 1)
-        return self._columns() * rows
+        if not self._row_tops:
+            return range(0)
+        gh = self.delegate.cell_size().height()
+        top = self.verticalOffset()
+        start = max(0, bisect.bisect_left(self._row_tops, top - gh))
+        end = bisect.bisect_right(self._row_tops, top + self.viewport().height())
+        return range(start, min(model.rowCount(), end))
 
     def visible_keys(self) -> list[str]:
         model = self.model()
@@ -884,23 +896,32 @@ class GalleryView(QWidget):
         self.list.visible_changed.emit()
 
     def set_box_ratio(self, ratio: float) -> None:
-        """Thumbnail box height / width (landscape shoots get shorter cells, no empty space)."""
+        """Thumbnail box height / width (landscape shoots get shorter cells, no empty space).
+
+        Called once the metadata is read: the photos' shapes are known now, so the cells are laid
+        out again even when the box stays the same. The layout runs on the next turn of the event
+        loop, not in the same step as the re-sort that follows the metadata (perf P4)."""
         ratio = max(0.5, min(1.0, ratio))
         if abs(ratio - self.delegate.box_ratio) < 0.01:
+            self.list.scheduleDelayedItemsLayout()  # with any other pending layout, once
             return
-        current = self.list.currentIndex()
+        current = QPersistentModelIndex(self.list.currentIndex())
         self.delegate.box_ratio = ratio
         self.list.apply_size()
-        self.list.doItemsLayout()
-        if current.isValid():
-            self.list.scrollTo(current)
-        self.list.visible_changed.emit()
+        self.list.scheduleDelayedItemsLayout()
 
-    def set_band_titles(self, on: bool) -> None:
+        def keep_current() -> None:
+            if current.isValid():
+                self.list.scrollTo(self.list.model().index(current.row(), 0))
+            self.list.visible_changed.emit()
+
+        QTimer.singleShot(0, keep_current)
+
+    def set_band_titles(self, on: bool) -> bool:
         """Gallery with bands: names above the photos (cells grow by a line) and a gap at every
-        group boundary."""
+        group boundary. True when the items were laid out again."""
         if on == self.delegate.band_titles and on == self.list.group_flow:
-            return
+            return False
         current = self.list.currentIndex()
         self.delegate.band_titles = on
         self.list.group_flow = on
@@ -910,6 +931,7 @@ class GalleryView(QWidget):
         if current.isValid():
             self.list.scrollTo(current)
         self.list.visible_changed.emit()
+        return True
 
     def step_size(self, direction: int) -> None:
         base = self.thumb_size

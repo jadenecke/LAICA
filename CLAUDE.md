@@ -83,7 +83,7 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   `ui/key_hints.py` (bottom-left key panel). Custom shortcuts: `ActionRegistry.rebind` /
   `overrides` / `apply_overrides`, stored in the preference `keys.custom`; the contract tests check
   the defaults. The group gallery (G) is a mode of `GalleryList`
-  (`group_rows`: free item positions recomputed in `doItemsLayout`, painted headers). Catalog
+  (`group_rows`: painted headers). The gallery always places items itself (`gallery_view.flow_slots` in `doItemsLayout`): each cell is as wide as its photo (portrait ones are narrower, from the metadata), every cell in a line gets the same extra space, full lines fill the width. Catalog
   schema v2 adds `photo_group`, `group_member`, `item_descriptor`, `export_log`. Grouping edits and
   decisions share one undo history; group writes go through `MainWindow._persist_queue` (ordered,
   off the GUI thread).

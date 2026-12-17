@@ -397,7 +397,7 @@ def test_gap_at_group_boundaries_and_landscape_cells(qtbot, grouped: MainWindow)
         assert b_first.left() - a_last.right() >= inside + GROUP_HGAP
     lst.viewport().repaint()
     title = grouped.gallery.delegate.pill_rects["a_0000"]
-    assert title.width() > lst.gridSize().width() * 0.5  # the name is not squeezed into one photo
+    assert title.width() > grouped.gallery.delegate.cell_size().width() * 0.5  # the name is not squeezed into one photo
 
 
 def test_rename_is_kept_when_leaving_the_field(qtbot, grouped: MainWindow) -> None:  # noqa: ANN001

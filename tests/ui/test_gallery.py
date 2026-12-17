@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from laica.core.models import PairType, PreviewState, SortOrder
 from laica.core.session_store import SessionStore
+from laica.ui.gallery_model import GroupRole, ItemRole
 from laica.ui.main_window import GALLERY_PAGE, MainWindow
 from laica.ui.shortcuts import ActionRegistry
 from tests.helpers.files import touch_files
@@ -65,9 +66,13 @@ def test_slider_resizes(qtbot, window: MainWindow, sample_folder: Path) -> None:
     open_and_wait(qtbot, window, sample_folder)
     window.gallery.size_slider.setValue(320)
     assert window.gallery.thumb_size == 320
-    # Columns are spread over the width (centred grid): each grid cell is at least one thumbnail cell.
-    grid, cell = window.gallery.list.gridSize(), window.gallery.delegate.cell_size()
-    assert grid.height() == cell.height() and cell.width() <= grid.width() < 2 * cell.width()
+    # Each photo's slot is one cell high and at least as wide as its cell (plus its share of the gaps).
+    lst, delegate = window.gallery.list, window.gallery.delegate
+    cell = delegate.cell_size()
+    for r in range(window.proxy.rowCount()):
+        rect = lst.visualRect(window.proxy.index(r, 0))
+        assert rect.height() == cell.height()
+        assert delegate.cell_width(window.proxy.index(r, 0).data(ItemRole)) <= rect.width() < 2 * cell.width()
 
 
 def test_navigation_keys(qtbot, window: MainWindow, sample_folder: Path) -> None:  # noqa: ANN001
@@ -172,3 +177,60 @@ def test_plain_wheel_scrolls(qtbot, window: MainWindow, sample_folder: Path) -> 
     _gallery_wheel(window, -3, Qt.KeyboardModifier.NoModifier)
     window.gallery.flush_zoom()
     assert window.gallery.thumb_size == size
+
+
+def test_portrait_photos_get_narrow_cells_and_the_same_gap(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    from tests.helpers.raw_fixtures import ExifInfo, write_jpeg
+
+    folder = tmp_path / "mixed"
+    folder.mkdir()
+    for i in range(12):
+        if i % 3 != 1:
+            write_jpeg(folder / f"P{i:03d}.JPG", 64, 48)
+        elif i % 2:  # as a camera writes a portrait: landscape pixels, turned by the EXIF orientation
+            write_jpeg(folder / f"P{i:03d}.JPG", 64, 48, exif=ExifInfo(orientation=6))
+        else:  # portrait pixels
+            write_jpeg(folder / f"P{i:03d}.JPG", 48, 64)
+    open_and_wait(qtbot, window, folder)
+    qtbot.waitUntil(lambda: window.metadata_settled, timeout=5000)
+    lst, delegate = window.gallery.list, window.gallery.delegate
+    delegate.box_ratio = 1.0
+    window.gallery.set_thumb_size(160)
+    lst.doItemsLayout()
+    items = [window.proxy.index(r, 0) for r in range(window.proxy.rowCount())]
+    cells = {i.data(ItemRole).base_key: delegate.cell_width(i.data(ItemRole)) for i in items}
+    portrait = [k for k in cells if int(k[1:]) % 3 == 1]
+    landscape = [k for k in cells if k not in portrait]
+    assert all(cells[k] < cells[landscape[0]] for k in portrait)
+    # Within a line every photo has the same extra space, so all gaps between photos are equal.
+    # (A group boundary in the gallery with bands adds its own gap, so only neighbours in the same
+    # group are compared.)
+    by_line: dict[int, list[tuple[int, int, object]]] = {}
+    for i in items:
+        rect = lst.visualRect(i)
+        cell = delegate.cell_width(i.data(ItemRole))
+        left = rect.left() + (rect.width() - cell) // 2
+        group = getattr(i.data(GroupRole), "group_id", None)
+        by_line.setdefault(rect.top(), []).append((left, left + cell, group))
+    for line in by_line.values():
+        line.sort(key=lambda c: c[0])
+        gaps = [b[0] - a[1] for a, b in zip(line, line[1:], strict=False) if a[2] == b[2]]
+        assert not gaps or max(gaps) - min(gaps) <= 2
+
+
+def test_flow_slots_justify_full_lines_and_keep_the_gap_on_the_last() -> None:
+    from laica.ui.gallery_view import flow_slots
+
+    cells = [100, 60, 100, 100, 60, 100]
+    slots = flow_slots(cells, [""] * 6, 300, nominal=10)
+    assert [s.line for s in slots] == [0, 0, 0, 1, 1, 1]  # 260 per line fits, a fourth does not
+    assert slots[0].x == 0 and slots[2].x + slots[2].width == 300  # a full line fills the width
+    extras = {slots[i].width - cells[i] for i in range(3)}
+    assert max(extras) - min(extras) <= 1  # the same extra for wide and narrow cells
+    # The last line keeps the extra of the line before instead of spreading out.
+    assert all(abs((slots[i].width - cells[i]) - (slots[0].width - cells[0])) <= 1 for i in range(3, 6))
+    # Group gallery: each group starts a line; the band gap sits between groups in a line.
+    rows = flow_slots([100] * 4, ["a", "a", "b", "b"], 1000, group_lines=True)
+    assert [s.line for s in rows] == [0, 0, 1, 1]
+    bands = flow_slots([100] * 4, ["a", "a", "b", "b"], 1000, boundary_gap=20)
+    assert bands[2].x - (bands[1].x + bands[1].width) == 20

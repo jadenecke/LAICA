@@ -61,6 +61,10 @@ class GalleryDelegate(QStyledItemDelegate):
         self.image_offsets: dict[str, int] = {}  # photo's top within its cell (names sit above it)
         self.image_lefts: dict[str, int] = {}  # photo's left edge within its cell (names start there)
         self.box_ratio = 1.0  # thumbnail box height / width: < 1 for shoots of landscape photos
+        # Width of each row's slot (the cell plus its share of the gaps), set by the list's layout:
+        # a portrait photo gets a narrower cell, so photos keep the same gap whatever their shape.
+        self.slot_widths: list[int] = []
+        self.slot_height = 0
         self.show_type_badges = True  # feature 004 (preference view.type_badges)
         self.type_badge_rects: dict[str, QRectF] = {}  # where each type badge was drawn (tests)
         self.stack_tiles: dict[str, str] = {}  # feature 004: key → "closed" / "open" as last painted
@@ -82,14 +86,32 @@ class GalleryDelegate(QStyledItemDelegate):
                      self.box_height() + 2 * CELL_PAD + self.caption_height() + self.title_height())
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> QSize:  # noqa: N802
+        row = index.row()
+        if 0 <= row < len(self.slot_widths):
+            return QSize(self.slot_widths[row], self.slot_height)
         return self.cell_size()
+
+    def image_width(self, it: object) -> int:
+        """Width of the photo in the thumbnail box: the full box for landscape photos and photos
+        of unknown shape, narrower for portrait ones (from the metadata, so the layout does not
+        move while thumbnails arrive)."""
+        if not isinstance(it, Item) or not it.full_width or not it.full_height:
+            return self.thumb_size
+        w, h = it.full_width, it.full_height  # already upright (metadata applies the orientation)
+        if w >= h and self.box_ratio * w >= h:
+            return self.thumb_size  # landscape that fills the box's width (the common case)
+        box_h = self.box_height()
+        return max(box_h // 2, min(self.thumb_size, round(box_h * w / h)))
+
+    def cell_width(self, it: object) -> int:
+        return self.image_width(it) + 2 * CELL_PAD
 
     def set_thumb_size(self, size: int) -> None:
         self.thumb_size = size
 
-    def content_rect(self, cell: QRect) -> QRect:
-        """The thumbnail's cell, centred in a grid cell that may be wider (centred gallery)."""
-        w = self.cell_size().width()
+    def content_rect(self, cell: QRect, it: object = None) -> QRect:
+        """The photo's cell, centred in its slot (the slot adds its share of the gaps)."""
+        w = self.cell_width(it)
         if cell.width() <= w:
             return QRect(cell)
         return QRect(cell.x() + (cell.width() - w) // 2, cell.y(), w, cell.height())
@@ -123,7 +145,8 @@ class GalleryDelegate(QStyledItemDelegate):
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        cell = self.content_rect(option.rect)
+        cell = self.content_rect(option.rect, it)
+        width = cell.width() - 2 * CELL_PAD
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         current = bool(option.state & QStyle.StateFlag.State_HasFocus)
 
@@ -143,12 +166,16 @@ class GalleryDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(theme.SELECTED_CELL))
             painter.drawRoundedRect(bg, 6, 6)
 
-        box = QRect(cell.x() + CELL_PAD, cell.y() + CELL_PAD + self.title_height(), self.thumb_size,
+        box = QRect(cell.x() + CELL_PAD, cell.y() + CELL_PAD + self.title_height(), width,
                     self.box_height())
         img = index.data(ThumbRole)
         image_rect = QRect(box)
         if isinstance(img, QImage) and not img.isNull():
-            pm = self._scaled_pixmap(it, img, box.size())
+            # Scaled for the full box (the size prepared on a worker); only a photo wider than
+            # its metadata said is scaled down to its cell.
+            pm = self._scaled_pixmap(it, img, QSize(self.thumb_size, self.box_height()))
+            if pm.width() > width + 1:
+                pm = self._scaled_pixmap(it, img, box.size())
             # Bottom-aligned, so landscape and portrait thumbnails share one baseline.
             image_rect = QRect(
                 box.x() + (box.width() - pm.width()) // 2,
@@ -185,7 +212,10 @@ class GalleryDelegate(QStyledItemDelegate):
         if self.caption_height():
             painter.setPen(QColor(theme.TEXT if selected else theme.TEXT_DIM))
             painter.setFont(theme.resized_font(painter.font(), -1))
-            cap = QRect(cell.x() + CELL_PAD, box.bottom() + 3, self.thumb_size, self.caption_height())
+            # A narrow (portrait) cell lends its name the slot's share of the gaps.
+            slot = QRect(option.rect)
+            cap_w = max(width, slot.width() - 2 * CELL_PAD)
+            cap = QRect(slot.center().x() + 1 - cap_w // 2, box.bottom() + 3, cap_w, self.caption_height())
             text = painter.fontMetrics().elidedText(it.display_name, Qt.TextElideMode.ElideMiddle, cap.width())
             painter.drawText(cap, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, text)
 
@@ -199,13 +229,8 @@ class GalleryDelegate(QStyledItemDelegate):
 
     @staticmethod
     def grid_rect(option: QStyleOptionViewItem) -> QRect:
-        """The whole grid cell around the item (Qt centres the item in it), so bands join."""
-        rect = QRect(option.rect)
-        view = option.widget
-        grid = view.gridSize() if view is not None and hasattr(view, "gridSize") else None
-        if grid is None or not grid.isValid() or grid.width() <= rect.width():
-            return rect
-        return QRect(rect.center().x() + 1 - grid.width() // 2, rect.y(), grid.width(), rect.height())
+        """The item's whole slot (the cell and its share of the gaps), so bands join."""
+        return QRect(option.rect)
 
     @staticmethod
     def _neighbour_info(index: QModelIndex | QPersistentModelIndex, step: int) -> GroupInfo | None:

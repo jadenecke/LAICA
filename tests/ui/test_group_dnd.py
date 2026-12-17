@@ -22,14 +22,12 @@ NOMOD = Qt.KeyboardModifier.NoModifier
 
 
 def cell_point(window: MainWindow, key: str, fx: float) -> QPoint:
-    """A point at fraction ``fx`` across the grid cell of ``key`` (vertical centre)."""
+    """A point at fraction ``fx`` across the slot of ``key`` (vertical centre)."""
     lst = window.gallery.list
     row = window.proxy.row_of(key)
     assert row is not None
     rect = lst.visualRect(window.proxy.index(row, 0))
-    grid = lst.gridSize().width()
-    left = rect.center().x() + 1 - grid // 2
-    return QPoint(int(left + fx * grid), rect.center().y())
+    return QPoint(int(rect.left() + fx * rect.width()), rect.center().y())
 
 
 def drop(lst: GalleryList, mime: QMimeData, pos: QPoint) -> None:

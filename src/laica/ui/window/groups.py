@@ -290,10 +290,10 @@ class GroupsMixin(WindowBase):
             self.rejects.groups_changed(old_groups, grouping.groups)  # feature 006: duplicate switch
             grouping.content_names = self.content_names(grouping)  # feature 010
         self.model.set_grouping(grouping, enabled)
-        self._sync_band_titles()
-        lst_free = self.gallery.list.group_flow or self.gallery.list.group_rows
-        if lst_free and self.model.keys() == before:
-            self.gallery.list.doItemsLayout()  # same order, other groups: gaps and rows move
+        laid_out = self._sync_band_titles()
+        lst = self.gallery.list
+        if not laid_out and (lst.group_flow or lst.group_rows) and self.model.keys() == before:
+            lst.doItemsLayout()  # same order, other groups: gaps and rows move
         if self.model.keys() != before:
             self.proxy.invalidate()
             self._restore_selection(current, selected)
@@ -307,9 +307,10 @@ class GroupsMixin(WindowBase):
         if self.rejects.dup_groups or self.rejects.duplicates_everywhere:
             self.rejects.recompute()
 
-    def _sync_band_titles(self) -> None:
+    def _sync_band_titles(self) -> bool:
+        """Band titles on or off as the groups are shown; True when the gallery was laid out."""
         on = self.model.groups_shown and self.model.groups_enabled and not self.gallery.list.group_rows
-        self.gallery.set_band_titles(on)
+        return self.gallery.set_band_titles(on)
 
     @property
     def groups_visible(self) -> bool:
