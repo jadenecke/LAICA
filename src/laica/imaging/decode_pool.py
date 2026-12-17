@@ -275,26 +275,37 @@ def subject_batch_task(items: list[Item], folder: Path, gpu: bool = True) -> lis
 DESCRIPTION_EDGE = 1024  # long edge of the preview the description models see (feature 010)
 
 
-def description_batch_task(items: list[Item], folder: Path, workers: int = 1
-                           ) -> list[tuple[str, str, bytes | None, str, str]]:
-    """Image vector, English sentence and detailed description of several photos (feature 010,
-    research R4): ``(item key, signature, packed vector, caption, detail)`` per item, in order;
-    vector ``None`` if the photo cannot be read or a model fails. Never raises for one item. Runs
-    in the analysis process; ``workers`` photos at once (each on one core: more while the user is
-    idle, ui/descriptions.py)."""
+DescribePart = str  # "all", "vector" (first pass) or "caption" (second pass)
+
+
+def description_batch_task(items: list[Item], folder: Path, workers: int = 1, part: DescribePart = "all"
+                           ) -> list[tuple[str, str, bytes | None, str | None, str | None]]:
+    """Image vector and / or sentences of several photos (feature 010, research R4; two passes,
+    feature 011): ``(item key, signature, packed vector, caption, detail)`` per item, in order.
+
+    ``part`` "vector" gives the vector only (caption and detail ``None``), "caption" the
+    sentences only (vector ``None``), "all" both. A photo that cannot be read or whose model fails
+    gives ``None`` for everything it was asked for. Never raises for one item. Runs in the
+    analysis process; ``workers`` threads share the photos (each on one core: more while the user
+    is idle, ui/descriptions.py)."""
     import laica.imaging.description_models as description_models
     from laica.core.descriptions import pack
 
-    def one(it: Item) -> tuple[str, str, bytes | None, str, str]:
+    def one(it: Item) -> tuple[str, str, bytes | None, str | None, str | None]:
         try:
             res = load_preview(it, folder, DESCRIPTION_EDGE)
             if isinstance(res, PreviewFailure):
-                return (it.base_key, it.signature, None, "", "")
+                return (it.base_key, it.signature, None, None, None)
+            if part == "vector":
+                return (it.base_key, it.signature, pack(description_models.image_vector(res.image)), None, None)
+            if part == "caption":
+                caption, detail = description_models.sentences(res.image)
+                return (it.base_key, it.signature, None, caption, detail)
             vector, caption, detail = description_models.describe(res.image)
             return (it.base_key, it.signature, pack(vector), caption, detail)
         except Exception:  # noqa: BLE001 - one bad photo must not fail the batch
             log.debug("description failed for %s", it.base_key, exc_info=True)
-            return (it.base_key, it.signature, None, "", "")
+            return (it.base_key, it.signature, None, None, None)
 
     if workers > 1 and len(items) > 1:
         from concurrent.futures import ThreadPoolExecutor

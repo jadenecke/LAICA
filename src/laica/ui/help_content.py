@@ -200,7 +200,8 @@ works as before.</p>
 
 <h3>9b. Descriptions and search</h3>
 <p>LAICA describes every photo in a few English sentences, on this computer (it takes a while
-in the background; the selected photo comes first). The description is in the sidebar's Type
+in the background; the selected photo comes first). It first reads what every photo shows — enough
+for search, similar photos and groups, and several times faster — and writes the sentences after. The description is in the sidebar's Type
 section — a suggestion, not a label; click a word to search for it, or
 {key:describe.search_caption} to search for its short summary. {key:people.find} also takes free text (“rings on hands”,
 “dog jumping into water”): the gallery shows the photos that match, best first, and

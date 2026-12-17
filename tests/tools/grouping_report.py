@@ -47,7 +47,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from laica.core import grouping as rules
-from laica.core.descriptions import MODEL_ID
+from laica.core.descriptions import MODEL_ID, VECTOR_MODEL_ID
 from laica.core.descriptions import unpack as unpack_vector
 from laica.core.grouping import DEFAULT_THRESHOLDS, ContentVec, Grouping, Thresholds, suggest
 from laica.core.models import FileRole, Group, GroupOrigin, ImageFile, Item
@@ -172,7 +172,7 @@ def read_catalog(db: Path, folder: Path) -> Catalog:
             for r in conn.execute("SELECT base_key, signature, model, vector FROM item_description "
                                   "WHERE folder_path=?", (fkey,)):
                 it = by_key.get(r["base_key"])
-                if it is None or r["model"] != MODEL_ID or r["signature"] != it.signature:
+                if it is None or r["model"] not in (MODEL_ID, VECTOR_MODEL_ID) or r["signature"] != it.signature:
                     continue
                 try:
                     content[r["base_key"]] = unpack_vector(bytes(r["vector"]))

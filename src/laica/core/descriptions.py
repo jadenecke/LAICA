@@ -17,6 +17,8 @@ from numpy.typing import NDArray
 DIM = 512
 # Both model versions (research R1, R2); another value means "describe again".
 MODEL_ID = "clip-vitb32-datacompxl-int8+florence2-base-int8:2"  # :2 adds the detailed description
+# A row with only the image vector (first pass; its sentences follow in the second pass).
+VECTOR_MODEL_ID = "clip-vitb32-datacompxl-int8:vector"
 
 Vec = NDArray[np.float32]
 
@@ -26,7 +28,7 @@ class Description:
     key: str
     signature: str
     vector: Vec  # data-model.md Description.vector: 512, L2-normalised
-    caption: str  # data-model.md Description.caption: one sentence, stripped
+    caption: str | None  # data-model.md Description.caption: one sentence, stripped (None: not yet)
     detail: str = ""  # data-model.md Description.detail: two or three sentences ("" = none)
 
 
@@ -78,7 +80,10 @@ def clean_detail(text: str) -> str:
 
 
 class DescriptionIndex:
-    """The described photos of one folder: keys, an ``n × 512`` matrix and the captions."""
+    """The described photos of one folder: keys, an ``n × 512`` matrix and the captions.
+
+    A photo is in the index once it has its vector; its sentences may follow later
+    (``captioned``)."""
 
     def __init__(self) -> None:
         self.keys: list[str] = []
@@ -92,11 +97,12 @@ class DescriptionIndex:
     def from_rows(cls, rows: Mapping[str, tuple[str, str, bytes, str, str]], current: Mapping[str, str],
                   model: str = MODEL_ID) -> DescriptionIndex:
         """Rows from the catalog; only those whose signature and model still match ``current``
-        (item key → signature) are kept (data-model.md Description.signature, .model)."""
+        (item key → signature) are kept (data-model.md Description.signature, .model). A
+        vector-only row (``VECTOR_MODEL_ID``) gives a photo without its sentences yet."""
         idx = cls()
-        idx.add(Description(k, sig, unpack(blob), caption, detail)
+        idx.add(Description(k, sig, unpack(blob), caption if m == model else None, detail if m == model else "")
                 for k, (sig, m, blob, caption, detail) in rows.items()
-                if m == model and current.get(k) == sig)
+                if m in (model, VECTOR_MODEL_ID) and current.get(k) == sig)
         return idx
 
     def add(self, items: Iterable[Description]) -> None:
@@ -109,8 +115,9 @@ class DescriptionIndex:
                 self._row[d.key] = self.matrix.shape[0] + len(new)
                 new.append(normalise(d.vector))
                 self.keys.append(d.key)
-            self.captions[d.key] = d.caption
-            self.details[d.key] = d.detail
+            if d.caption is not None:
+                self.captions[d.key] = d.caption
+                self.details[d.key] = d.detail
             self.signatures[d.key] = d.signature
         if new:
             self.matrix = np.vstack([self.matrix, np.stack(new)]).astype(np.float32)
@@ -124,6 +131,16 @@ class DescriptionIndex:
     def vector_of(self, key: str) -> Vec | None:
         row = self._row.get(key)
         return None if row is None else self.matrix[row]
+
+    def captioned(self, key: str) -> bool:
+        """The photo's sentences are known (the second pass is done for it)."""
+        return key in self.captions
+
+    def set_caption(self, key: str, caption: str, detail: str) -> None:
+        """The sentences of a photo that already has its vector."""
+        if key in self._row:
+            self.captions[key] = caption
+            self.details[key] = detail
 
     def caption_of(self, key: str) -> str | None:
         return self.captions.get(key)
@@ -258,7 +275,7 @@ def content_names(groups: Sequence[GroupRef], index: DescriptionIndex,
     members: dict[str, list[str]] = {}
     for g in groups:
         keys = list(dict.fromkeys(rep(k) for k in g.members))
-        if not keys or any(k not in index for k in keys):
+        if not keys or not all(index.captioned(k) for k in keys):
             continue
         vecs = np.stack([index.vector_of(k) for k in keys])  # type: ignore[misc]
         mean = normalise(vecs.mean(axis=0))

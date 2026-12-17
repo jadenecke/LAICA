@@ -308,7 +308,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             "Checking sharpness and exposure": lambda: len(self.rejects._pending),  # noqa: SLF001
             "Checking faces for focus": lambda: len(self.rejects._focus_pending),  # noqa: SLF001
             "Checking subjects for focus": lambda: len(self.subjects._focus_pending),  # noqa: SLF001
-            "Describing photos": lambda: len(self.descriptions._pending),  # noqa: SLF001
+            "Describing photos": self.descriptions.pending_count,
             "Downloading description models (MB)": lambda: self.model_download.remaining_mb(),
         }, waiting={
             "Reading photo details": lambda: self._analysis_open() and not self.metadata_settled,

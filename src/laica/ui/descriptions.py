@@ -2,7 +2,9 @@
 
 The window owns one ``DescriptionsController``. It loads the folder's cached descriptions,
 describes the photos that have none (analysis process, last in the analysis lane after faces,
-subjects and quality — research R4), puts the selected photo first, and runs text searches and
+subjects and quality — research R4) in two passes: first the image vectors of all photos (fast;
+grouping, search and similar photos need nothing else), then their sentences (slow; group names
+and the sidebar). It puts the selected photo first, and runs text searches and
 "similar photos" over the folder's ``DescriptionIndex``. New results are announced together, at
 most every ``RESULT_DELAY_MS``. Switched off (``descriptions.enabled``) or without intact model
 files, nothing is described and LAICA behaves as before the feature (research R9). Writes go
@@ -19,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from laica.core import text_search as ts
 from laica.core.descriptions import (
     MODEL_ID,
+    VECTOR_MODEL_ID,
     Description,
     DescriptionIndex,
     Vec,
@@ -36,19 +39,21 @@ if TYPE_CHECKING:
     from laica.ui.main_window import MainWindow
 
 RESULT_DELAY_MS = 500
-BATCH = 1  # while the user is active: one photo per job (≈ 1.5 s): the selected photo waits ≤ 3 s
+BATCH = 1  # sentences while the user is active: one photo per job (≈ 3 s)
+VECTOR_BATCH = 4  # vectors: photos per job and thread (≈ 0.6 s each on one core: ≈ 2.4 s per job)
 IDLE_SHARE = 0.8  # while idle: up to 80 % of the cores, one photo per core, in one job
 IDLE_AFTER_S = 3.0  # idle: no key, click or scroll for this long
 MEMORY_SHARE = 0.5  # ... and at most half of the memory still available
 PHOTO_BYTES = 200_000_000  # memory per photo described at the same time (measured ≈ 180 MB)
+VECTOR_PHOTO_BYTES = 50_000_000  # the same for a vector only (preview + CLIP)
 
 
-def idle_workers(cpus: int | None = None, free: int | None = None) -> int:
+def idle_workers(cpus: int | None = None, free: int | None = None, photo_bytes: int = PHOTO_BYTES) -> int:
     """Photos described at once while the user is idle: 80 % of the cores, but no more than
     half of the available memory ``free`` holds (``None``: no memory limit); at least 1."""
     n = max(1, int((cpus if cpus is not None else (os.cpu_count() or 1)) * IDLE_SHARE))
     if free is not None:
-        n = min(n, int(free * MEMORY_SHARE) // PHOTO_BYTES)
+        n = min(n, int(free * MEMORY_SHARE) // photo_bytes)
     return max(1, n)
 
 
@@ -63,10 +68,12 @@ class DescriptionsController:
         self.w = window
         self.index = DescriptionIndex()
         self.unreadable: set[str] = set()
-        self._pending: set[str] = set()
+        self._pending: set[str] = set()  # waiting for their vector (grouping waits for these)
+        self._pending_text: set[str] = set()  # waiting for their sentences (second pass)
         self._first: set[str] = set()  # asked for first (the selected photo)
         self._batches: dict[str, list[str]] = {}
-        self._queue: list[Item] = []  # waiting to be described, in gallery order
+        self._queue: list[Item] = []  # waiting for their vector, in gallery order
+        self._text_queue: list[Item] = []  # waiting for their sentences, in gallery order
         self._running: str | None = None  # the background job in flight (its key), at most one
         self.last_input = 0.0  # time.monotonic() of the user's last key, click or scroll
         self.cpus: int | None = None  # tests: the number of cores (None: os.cpu_count())
@@ -122,9 +129,11 @@ class DescriptionsController:
             self.index = DescriptionIndex()
         self.unreadable = set()
         self._pending.clear()
+        self._pending_text.clear()
         self._first.clear()
         self._batches.clear()
         self._queue.clear()
+        self._text_queue.clear()
         self._running = None
         self._buffer.clear()
         self._result_timer.stop()
@@ -149,11 +158,16 @@ class DescriptionsController:
         return self.index.detail_of(key)
 
     def described(self, key: str) -> bool:
+        """The photo has its vector (or cannot be read): what grouping and search need."""
         return key in self.index or key in self.unreadable
 
     @property
     def busy(self) -> bool:
-        return bool(self._pending)
+        return bool(self._pending or self._pending_text)
+
+    def pending_count(self) -> int:
+        """Photos still waiting for their vector or their sentences (background-work box)."""
+        return len(self._pending | self._pending_text)
 
     def missing_count(self) -> int:
         return sum(1 for it in self.w.model.items if not it.missing and not self.w.model.is_hidden_frame(it.base_key)
@@ -164,17 +178,22 @@ class DescriptionsController:
     def _todo(self) -> list[Item]:
         model = self.w.model
         return [it for it in model.items if not it.missing and not model.is_hidden_frame(it.base_key)
-                and it.base_key not in self.index and it.base_key not in self.unreadable
-                and it.base_key not in self._pending]
+                and it.base_key not in self.unreadable
+                and (it.base_key not in self.index or not self.index.captioned(it.base_key))]
 
     def start(self) -> None:
-        """After quality: describe the photos without a description (lane order, research R4)."""
+        """After quality: describe the photos without a description (lane order, research R4):
+        first every missing vector, then every missing sentence."""
         w = self.w
         if w.session is None or w._shut_down or not self.ready():  # noqa: SLF001
             return
         todo = self._todo()
-        self._queue.extend(todo)
-        self._pending.update(it.base_key for it in todo)
+        vectors = [it for it in todo if it.base_key not in self.index and it.base_key not in self._pending]
+        texts = [it for it in todo if it.base_key not in self._pending_text]
+        self._queue.extend(vectors)
+        self._pending.update(it.base_key for it in vectors)
+        self._text_queue.extend(texts)
+        self._pending_text.update(it.base_key for it in texts)
         self._pump()
 
     def note_input(self) -> None:
@@ -183,44 +202,58 @@ class DescriptionsController:
     def user_idle(self) -> bool:
         return time.monotonic() - self.last_input >= IDLE_AFTER_S
 
-    def workers(self) -> int:
-        """Photos per background job: one while the user is active, more while idle."""
-        return idle_workers(self.cpus, self.free_memory()) if self.user_idle() else BATCH
+    def workers(self, photo_bytes: int = PHOTO_BYTES) -> int:
+        """Threads per background job: one while the user is active, more while idle."""
+        return idle_workers(self.cpus, self.free_memory(), photo_bytes) if self.user_idle() else BATCH
 
     def _pump(self) -> None:
-        """One background job at a time; its size is chosen when it is sent (idle or not)."""
+        """One background job at a time; its size is chosen when it is sent (idle or not). The
+        vectors of all photos come first (``VECTOR_BATCH`` photos per thread), then the sentences
+        (one photo per thread)."""
         if self._running is not None or self.w.session is None:
             return
         self._queue = [it for it in self._queue
                        if it.base_key not in self.index and it.base_key not in self.unreadable]
-        if not self._queue:
+        if self._queue:
+            n = self.workers(VECTOR_PHOTO_BYTES)
+            batch, self._queue = self._queue[:n * VECTOR_BATCH], self._queue[n * VECTOR_BATCH:]
+            self._running = batch[0].base_key
+            self._submit(batch, Priority.ANALYSIS, workers=n, part="vector")
+            return
+        self._text_queue = [it for it in self._text_queue
+                            if it.base_key in self.index and not self.index.captioned(it.base_key)]
+        self._pending_text.intersection_update(it.base_key for it in self._text_queue)
+        if not self._text_queue:
             return
         n = self.workers()
-        batch, self._queue = self._queue[:n], self._queue[n:]
+        batch, self._text_queue = self._text_queue[:n], self._text_queue[n:]
         self._running = batch[0].base_key
-        self._submit(batch, Priority.ANALYSIS, workers=n)
+        self._submit(batch, Priority.ANALYSIS, workers=n, part="caption")
 
-    def _submit(self, batch: list[Item], priority: Priority, workers: int = 1) -> None:
+    def _submit(self, batch: list[Item], priority: Priority, workers: int = 1, part: str = "all") -> None:
         w = self.w
         assert w.session is not None
         folder, gen = w.session.folder_path, w._generation  # noqa: SLF001
         keys = [it.base_key for it in batch]
-        self._pending.update(keys)
+        if part != "caption":
+            self._pending.update(keys)
         self._batches[keys[0]] = keys
         w.jobs.submit(("describe", keys[0]), priority,
-                      tagged(gen, w.analysis_pool.run, description_batch_task, batch, folder, workers))
+                      tagged(gen, w.analysis_pool.run, description_batch_task, batch, folder, workers, part))
 
     def prioritise(self, key: str | None) -> None:
-        """The selected photo is described next when it has no description (spec US2 scenario 3)."""
+        """The selected photo is described next when it has no description (spec US2 scenario 3):
+        everything when it has no vector yet, else its sentences."""
         w = self.w
         if key is None or w.session is None or not self.ready():
             return
         k = key
         it = w.model.item(k)
-        if it is None or it.missing or k in self.index or k in self.unreadable or k in self._first:
+        if it is None or it.missing or k in self.unreadable or k in self._first or self.index.captioned(k):
             return
         self._first.add(k)
-        self._submit([it], Priority.BACKGROUND)  # ahead of every queued analysis job
+        # ahead of every queued analysis job
+        self._submit([it], Priority.BACKGROUND, part="caption" if k in self.index else "all")
 
     def on_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
@@ -233,8 +266,9 @@ class DescriptionsController:
             self._pump()
 
     def _take(self, keys: list[str], result: Any) -> None:
+        vectors = len(self.index) + len(self.unreadable)
         self._read(keys, result)
-        if self._completes_a_day(keys):
+        if len(self.index) + len(self.unreadable) != vectors and self._completes_a_day(keys):
             self.w.request_regroup()  # feature 011, rule 4c: a day is refined once fully described
 
     def _completes_a_day(self, keys: Sequence[str]) -> bool:
@@ -257,29 +291,51 @@ class DescriptionsController:
         if isinstance(result, Exception):
             self._pending.difference_update(keys)
             self.unreadable.update(k for k in keys if k not in self.index)
+            for k in keys:  # a photo with a vector whose sentences failed: no sentence
+                if k in self.index and not self.index.captioned(k):
+                    self.index.set_caption(k, "", "")
+            self._pending_text.difference_update(keys)
             return
         gen, rows = result
         if gen != self.w._generation:  # noqa: SLF001
             return
         new: list[Description] = []
+        got: set[str] = set()
         for item_key, sig, blob, caption, detail in rows:
             self._pending.discard(item_key)
-            if item_key in self.index:
+            if caption is not None or blob is None:
+                self._pending_text.discard(item_key)
+            vec = self.index.vector_of(item_key)
+            if vec is None:  # first result for this photo: it needs a vector
+                if blob is None:
+                    self.unreadable.add(item_key)
+                    continue
+                try:
+                    vec = unpack(blob)
+                except ValueError:
+                    self.unreadable.add(item_key)
+                    continue
+                if caption is None:  # first pass: the vector only, sentences follow
+                    new.append(Description(item_key, sig, vec, None))
+                    self._buffer.append((item_key, sig, VECTOR_MODEL_ID, blob, "", ""))
+                    got.add(item_key)
+                    continue
+            elif self.index.captioned(item_key) or caption is None and blob is not None:
                 continue  # described twice (asked first while queued): the first result counts
-            if blob is None:
-                self.unreadable.add(item_key)
+            elif caption is None:  # its sentences failed: none this time (not saved: tried again)
+                self.index.set_caption(item_key, "", "")
                 continue
-            text, more = clean_caption(caption), clean_detail(detail)
-            try:
-                new.append(Description(item_key, sig, unpack(blob), text, more))
-            except ValueError:
-                self.unreadable.add(item_key)
-                continue
-            self._buffer.append((item_key, sig, MODEL_ID, blob, text, more))
+            text, more = clean_caption(caption or ""), clean_detail(detail or "")
+            if item_key in self.index:
+                self.index.set_caption(item_key, text, more)
+            else:
+                new.append(Description(item_key, sig, vec, text, more))
+            self._buffer.append((item_key, sig, MODEL_ID, pack(vec), text, more))
+            got.add(item_key)
         self.index.add(new)
-        if not self._pending or len(self._buffer) >= 32:
+        if not self.busy or len(self._buffer) >= 32:
             self.flush()
-        if any(d.key in self._first for d in new) or not self._pending:
+        if got & self._first or not self.busy:
             self._result_timer.stop()
             self._changed()  # the selected photo's sentence at once
         elif not self._result_timer.isActive():

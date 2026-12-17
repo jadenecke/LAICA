@@ -120,6 +120,11 @@ the repository and outside the photo folder (research C4).
 
 ---
 
+## Phase 8: Follow-up — vectors first (research C9)
+
+- [X] T022 Two passes in src/laica/ui/descriptions.py and src/laica/imaging/decode_pool.py (`part` "vector" / "caption" / "all"), vector-only rows `VECTOR_MODEL_ID` and `DescriptionIndex.captioned` / `set_caption` in src/laica/core/descriptions.py; content names wait for every member's sentence
+- [X] T023 Tests: tests/ui/test_text_search.py (vectors of all photos first, then sentences; a folder with vectors only continues), tests/unit/test_descriptions_store.py, tests/unit/test_descriptions.py; perf: vector pass ≤ a third of a full description (tests/perf/test_budgets.py)
+
 ## Dependencies & Execution Order
 
 - Phase 1 → Phase 2 → US1 (Phase 3) → US2 (Phase 4) → Calibration (Phase 6) → Polish (Phase 7).

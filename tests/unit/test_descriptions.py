@@ -85,6 +85,16 @@ def test_content_names_use_the_most_typical_photo_and_wait_for_all() -> None:
     assert names == {"g1": ("Beach at sunset", "a2")}  # g2: b2 not described yet
 
 
+def test_content_names_wait_for_the_sentences_of_every_member() -> None:
+    """Feature 011, two passes: a member with only its vector has no sentence yet; no name."""
+    idx = _index({"a1": (axis(10), "A beach at sunset.")})
+    idx.add([Description("a2", "s", axis(10), None)])
+    groups = [GroupRef("g1", ("a1", "a2"), "d", "09-00")]
+    assert content_names(groups, idx) == {}
+    idx.set_caption("a2", "A beach.", "")
+    assert content_names(groups, idx)["g1"][0] in {"Beach at sunset", "Beach"}
+
+
 def test_equal_names_get_the_time_when_no_word_tells_them_apart() -> None:
     idx = _index({"a": (axis(1), "A beach."), "b": (axis(1), "The beach."), "c": (axis(1), "A beach.")})
     groups = [GroupRef("g1", ("a",), "d1", "09-00"), GroupRef("g2", ("b",), "d1", "10-00"),

@@ -633,9 +633,15 @@ def test_010_p15_descriptions_and_search(tmp_path: Path) -> None:
     t0 = time.perf_counter()
     ts.similar_matches(idx, "k0")
     similar = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    vectors = description_batch_task(items, folder, 1, "vector")
+    per_vector = (time.perf_counter() - t0) / len(items)
+    assert all(blob is not None for _k, _s, blob, _c, _d in vectors)
+    RESULTS["011 vector pass per photo"] = f"{per_vector * 1000:.0f} ms → 1,000 photos ≈ {per_vector * 1000 / 60:.0f} min"
     RESULTS["010-P15 description per photo"] = f"{per_photo * 1000:.0f} ms → 1,000 photos ≈ {per_photo * 1000 / 60:.0f} min"
     RESULTS["010-P15 text search, 1,000"] = f"{search * 1000:.0f} ms (text model warm)"
     RESULTS["010-P15 similar photos, 1,000"] = f"{similar * 1000:.1f} ms"
+    assert per_vector <= per_photo / 3  # the first pass is what grouping waits for
     assert per_photo <= 1.8
     assert search <= 1.0 and similar <= 1.0
 

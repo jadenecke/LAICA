@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from laica.core import session_store
-from laica.core.descriptions import MODEL_ID, DescriptionIndex, pack, unpack
+from laica.core.descriptions import MODEL_ID, VECTOR_MODEL_ID, DescriptionIndex, pack, unpack
 from laica.core.models import Mark
 from laica.core.session_store import SCHEMA_V1, SCHEMA_VERSION, SessionStore
 from tests.helpers.descriptions import axis, toward
@@ -72,6 +72,19 @@ def test_changed_signature_or_model_is_not_described(tmp_path: Path) -> None:
     assert idx.keys == ["a"]
     idx = DescriptionIndex.from_rows(store.load_descriptions(folder), {"a": "changed", "b": "s2"})
     assert len(idx) == 0
+
+
+def test_a_vector_only_row_is_a_photo_without_sentences_yet(tmp_path: Path) -> None:
+    """Feature 011, two passes: the first pass stores the vector alone; the second completes it."""
+    store, folder = _store(tmp_path)
+    store.save_descriptions(folder, [("a", "s1", VECTOR_MODEL_ID, pack(axis(1)), "", "")])
+    idx = DescriptionIndex.from_rows(store.load_descriptions(folder), {"a": "s1"})
+    assert "a" in idx and not idx.captioned("a") and idx.caption_of("a") is None
+    assert float(idx.vector_of("a") @ axis(1)) > 0.999  # type: ignore[operator]
+    idx.set_caption("a", "A dog.", "A dog on grass.")
+    assert idx.captioned("a") and idx.caption_of("a") == "A dog." and idx.detail_of("a") == "A dog on grass."
+    store.save_descriptions(folder, [("a", "s1", MODEL_ID, pack(axis(1)), "A dog.", "A dog on grass.")])
+    assert DescriptionIndex.from_rows(store.load_descriptions(folder), {"a": "s1"}).captioned("a")
 
 
 def test_forget_folder_removes_descriptions(tmp_path: Path) -> None:

@@ -1,5 +1,7 @@
 """Both description models of one process (feature 010): ``describe(img)`` gives the image vector
-(CLIP), the English sentence and the detailed description (Florence-2); ``text_vector(text)`` the vector of a search text.
+(CLIP), the English sentence and the detailed description (Florence-2); ``image_vector`` and
+``sentences`` each half (the two passes, each model loaded only when needed); ``text_vector(text)``
+the vector of a search text.
 Created lazily, one instance per process (the analysis process describes, the window encodes
 search texts). ``available()`` checks every bundled file's SHA-256 (contracts/licenses.md).
 """
@@ -32,23 +34,37 @@ def available() -> bool:
     return clip_model.available() and all(clip_model.file_ok(n) for n in cm.FILES)
 
 
-def _models() -> tuple[clip_model.ClipModel, cm.CaptionModel]:
-    global _clip, _caption
+def _clip_model() -> clip_model.ClipModel:
+    global _clip
     with _lock:
         if _clip is None:
             _clip = clip_model.ClipModel()
+        return _clip
+
+
+def _caption_model() -> cm.CaptionModel:
+    global _caption
+    with _lock:
         if _caption is None:
             _caption = cm.CaptionModel()
-        return _clip, _caption
+        return _caption
+
+
+def image_vector(img: Image.Image) -> Vec:
+    """The image vector only (first pass: grouping and search need nothing else)."""
+    return _clip_model().image_vector(img)
+
+
+def sentences(img: Image.Image) -> tuple[str, str]:
+    """``(short caption, detailed description)`` only (second pass)."""
+    return _caption_model().describe(img)
 
 
 def describe(img: Image.Image) -> tuple[Vec, str, str]:
     """``(image vector, short caption, detailed description)``."""
-    clip, caption = _models()
-    short, detail = caption.describe(img)
-    return clip.image_vector(img), short, detail
+    short, detail = sentences(img)
+    return image_vector(img), short, detail
 
 
 def text_vector(text: str) -> Vec:
-    clip, _caption_model = _models()
-    return clip.text_vector(text)
+    return _clip_model().text_vector(text)

@@ -171,3 +171,22 @@ off at these bars, so it stays off.
 Kept / repairable over all three: version 4 85.1 %, chosen 83.2 %. SC-001 (≥ 25 % fewer
 corrections) and the wrong-join half of SC-002 (≤ 2 %) hold over the three shoots; on shoot C
 alone the change is −21 % with 3 wrong joins (2.8 %).
+
+## C9. Vectors first, sentences after (2026-12-16)
+
+Rule 4c waits until every photo of a day has its content vector, but feature 010 computed the
+vector together with the two sentences, which take most of the time. Measured on this Mac (one
+core, 1024 px preview): vector 0.3 s + preview 0.26 s; sentences ≈ 2.7 s. On 6000 × 4000 photos:
+vector pass 0.41 s per photo, full description 2.41 s (≈ 6×).
+
+Decision: describe in two passes. First the vectors of all photos (`VECTOR_BATCH` 4 photos per
+thread and job; while idle `idle_workers` threads with 50 MB per photo: 4 threads 0.2 s per photo),
+stored as rows with `VECTOR_MODEL_ID`; then the sentences, which complete each row with
+`MODEL_ID`. The selected photo still gets both at once. A day is regrouped when its vectors are
+complete; group names wait until every member has its sentence.
+
+Alternatives: one ONNX run over several photos — the exported image model has a fixed batch of 1
+(its graph broadcasts with batch 1), so it would need a new export and a new download for every
+user, for an uncertain CPU gain; threads give the parallelism instead. A smaller preview for the
+vector (512 px) saved only 0.05 s and changed the vectors (cosine 0.998), so the calibrated
+thresholds might shift; kept at 1024 px.
