@@ -42,7 +42,7 @@ class StacksMixin(WindowBase):
         frames = self._stack_frames()
         fkey = SessionStore.key(self.session.folder_path)
         new = recognise(frames, folder=fkey, stored=self.stacks, dismissed=self.dismissed,
-                        descriptors=self.descriptors, pano_pairs=self.pano_pairs)
+                        descriptors=self.descriptors, pano_pairs=self.pano_pairs, by_folder=self.folders_separated)
         if new == self.stacks:
             return
         self._show_stacks(new)
@@ -53,7 +53,8 @@ class StacksMixin(WindowBase):
             self.request_regroup(immediate=True)
 
     def _stack_frames(self) -> list[Frame]:
-        items = [it for it in sort_items(list(self.model.items), SortOrder.CAPTURE_TIME) if not it.missing]
+        items = [it for it in sort_items(list(self.model.items), SortOrder.CAPTURE_TIME, self.folders_separated)
+                 if not it.missing]
         return [Frame(it.base_key, it.capture_time, it.display_name, it.shot) for it in items]
 
     def queue_pano_pairs(self) -> None:
@@ -221,7 +222,8 @@ class StacksMixin(WindowBase):
         fkey = SessionStore.key(self.session.folder_path)
         shots = {k: it.shot for k in members if (it := self.model.item(k)) is not None}
         try:
-            change = stack_edits.create(keys, self.stacks, self.model.keys(), folder=fkey, shots=shots)
+            change = stack_edits.create(keys, self.stacks, self.model.keys(), folder=fkey, shots=shots,
+                                        by_folder=self.folders_separated)
         except FolderBoundaryError as exc:  # feature 012
             self.notify(str(exc), 3000)
             return

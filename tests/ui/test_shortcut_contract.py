@@ -102,6 +102,8 @@ CONTRACT = [
     (G, "Shift+U", "stack.dissolve"), (L, "Shift+U", "stack.dissolve"),
     (G, "Alt+Shift+Down", "stack.next"), (L, "Alt+Shift+Down", "stack.next"),
     (G, "Alt+Shift+Up", "stack.prev"), (L, "Alt+Shift+Up", "stack.prev"),
+    # Feature 015 (specs/015-duplicates-and-folders/contracts/keyboard-shortcuts.md)
+    (G, "Mod+Shift+E", "view.folder_sections"), (L, "Mod+Shift+E", "view.folder_sections"),
     # Feature 013 (specs/013-anonymous-mode/contracts/keyboard-shortcuts.md)
     (G, "Mod+Alt+O", "file.open_anonymous"), (L, "Mod+Alt+O", "file.open_anonymous"),
     (G, "Mod+Shift+Y", "status.anonymous"), (L, "Mod+Shift+Y", "status.anonymous"),

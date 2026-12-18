@@ -423,6 +423,7 @@ class ViewerMixin(WindowBase):
         self.rejects.flush()
         self.subjects.flush()
         self.descriptions.flush()
+        self.duplicates.flush()
         self._persist_queue.shutdown(wait=True)  # a suggestion still being saved finishes first
         self.gallery.flush_pending_save()
         self.flush_metadata(background=False)

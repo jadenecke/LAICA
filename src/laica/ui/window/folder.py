@@ -110,6 +110,7 @@ class FolderMixin(WindowBase):
         rejects = self.rejects
         subjects = self.subjects
         descriptions = self.descriptions
+        dups = self.duplicates
 
         def work() -> FolderSession | LargeTree:
             pending_saves.result()  # groups saved for the previous folder are in the catalog first
@@ -123,7 +124,7 @@ class FolderMixin(WindowBase):
             descs = valid_descriptors(session.items, store.load_descriptors(folder))
             stored = store.load_groups(folder)
             extra["descriptors"] = descs
-            extra["stored"] = Grouping(stored, session.items) if stored else None
+            extra["stored"] = Grouping(stored, session.items, session.folder_sections) if stored else None
             extra["stacks"] = store.load_stacks(folder)
             extra["dismissed"] = store.dismissed_sets(folder)
             extra["pano_pairs"] = store.load_pano_pairs(folder)
@@ -131,9 +132,11 @@ class FolderMixin(WindowBase):
             extra["rejects"] = rejects.load(folder)
             extra["subjects"] = subjects.load(folder)
             extra["descriptions"] = descriptions.load(folder)
+            extra["dups"] = dups.load(folder)
             if stored:
                 extra["grouping"] = suggest(session.items, descs, keep=extra["stored"],
-                                            folder=SessionStore.key(folder), stacks=extra["stacks"])
+                                            folder=SessionStore.key(folder), stacks=extra["stacks"],
+                                            by_folder=session.folder_sections)
             return session
 
         run_in_thread(self.bridge, work, lambda res: self._on_session_loaded(gen, folder, res, extra))
@@ -207,6 +210,8 @@ class FolderMixin(WindowBase):
         self._pano_batches.clear()
         self._pano_buffer.clear()
         self.model.open_stacks.clear()
+        self.model.by_folder = session.folder_sections  # feature 015
+        self.gallery.list.folder_sections = session.folder_sections
         self.model.set_items(session.items, self._initial_order(session))
         self.model.set_stacks(self.stacks)
         self.proxy.person_filter = None
@@ -215,6 +220,8 @@ class FolderMixin(WindowBase):
         self.subjects.folder_loaded(SessionStore.key(session.folder_path), session.items, extra.get("subjects"))
         self.rejects.folder_loaded(SessionStore.key(session.folder_path), session.items, extra.get("rejects"))
         self.descriptions.folder_loaded(session.items, extra.get("descriptions"))  # feature 010
+        self.duplicates.folder_loaded(session.items, extra.get("dups"))  # feature 015
+        self.rejects.copy_of = {}
         self.proxy.set_text_matches(None)
         if self._pending_person_filter is not None:
             self.proxy.person_filter = PersonFilter(frozenset({self._pending_person_filter}))
@@ -364,6 +371,7 @@ class FolderMixin(WindowBase):
         self.recognise_stacks()
         self.update_photo_info()
         self.start_grouping()
+        self.duplicates.update()  # feature 015: candidates from stored descriptors and sizes
 
     def thumbnail_box_ratio(self) -> float:
         """Height / width of the thumbnail box: the landscape shape if (almost) every photo is
@@ -526,6 +534,7 @@ class FolderMixin(WindowBase):
         self.rejects.flush()
         self.subjects.flush()
         self.descriptions.flush()
+        self.duplicates.flush()
         self._persist_queue.submit(lambda: None).result()  # every queued write of the old session
         self.session = None
         self.history = None

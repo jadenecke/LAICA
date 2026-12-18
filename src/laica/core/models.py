@@ -372,6 +372,7 @@ class FolderSession:
     folder_path: Path
     items: list[Item] = field(default_factory=list)
     sort_order: SortOrder = SortOrder.CAPTURE_TIME
+    folder_sections: bool = True  # feature 015: subfolders separated (feature 012) or as one folder
     last_selected_key: str | None = None
     restore_decision: RestoreDecision = RestoreDecision.NONE
     restored_from: str | None = None

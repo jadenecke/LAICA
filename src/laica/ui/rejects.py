@@ -30,6 +30,7 @@ from laica.core.rejects import (
     FaceBox,
     Level,
     Reason,
+    ReasonHit,
     Role,
     SubjectBox,
     duplicate_marks,
@@ -78,6 +79,7 @@ class RejectsController:
         self.entries: dict[str, Entry] = {}  # section members by tile key
         self.order: list[str] = []  # section keys in section order
         self.dup_of: dict[str, str] = {}  # weaker frame → the sharper one (tabs in groups)
+        self.copy_of: dict[str, str] = {}  # feature 015: exact duplicate → its original
         self._pending: set[str] = set()
         self._batches: dict[str, list[str]] = {}
         self._buffer: list[tuple[str, str, int, bytes]] = []
@@ -310,6 +312,11 @@ class RejectsController:
                 if model.is_hidden_frame(key):
                     continue
                 hits = self.hits_for(key) if key in self.measures or model.stack_of(key) else ()
+                original = self.copy_of.get(key)  # feature 015: an exact duplicate of another photo
+                if original is not None and Reason.COPY not in self.off:
+                    other = model.item(original)
+                    name = other.display_name if other is not None else original
+                    hits = (ReasonHit(Reason.COPY, 1.0, f"same picture as {name}"), *hits)
                 e = entry(key, hits, it.mark, self.states.get(key), it.signature)
                 if e is not None:
                     entries[key] = e

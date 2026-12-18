@@ -90,6 +90,7 @@ if TYPE_CHECKING:
     from laica.ui.compare_view import CompareView
     from laica.ui.compare_view import ComparisonSession, Source
     from laica.ui.descriptions import DescriptionsController
+    from laica.ui.duplicates import DuplicatesController
     from laica.ui.folder_watcher import FolderWatcher
     from laica.ui.gallery_model import SuggestionInfo
     from laica.ui.gallery_model import TYPE_FILTERS
@@ -197,6 +198,7 @@ if TYPE_CHECKING:
         descriptions: DescriptionsController
         descriptors: dict[str, Descriptor | None]
         dismissed: set[frozenset[str]]
+        duplicates: DuplicatesController
         empty_label: QLabel
         exposure_cache: OrderedDict[str, ExposureInfo]
         exposure_requests: int
@@ -639,6 +641,9 @@ if TYPE_CHECKING:
             ...
         def folder_step(self, step: int) -> None:
             ...
+        @property
+        def folders_separated(self) -> bool:
+            ...
         def gallery_menu(self) -> QMenu:
             ...
         def group_finish_scope(self, group_id: str) -> Any:
@@ -880,6 +885,8 @@ if TYPE_CHECKING:
         def toggle_face_frames(self) -> None:
             ...
         def toggle_faces_enabled(self) -> None:
+            ...
+        def toggle_folder_sections(self) -> None:
             ...
         def toggle_fullscreen(self) -> None:
             ...

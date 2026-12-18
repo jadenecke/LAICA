@@ -274,6 +274,7 @@ def recognise(
     frames: Sequence[Frame], *, folder: str, stored: Sequence[Stack] = (),
     dismissed: Iterable[frozenset[str]] = (), patterns: bool = True,
     descriptors: Mapping[str, object] | None = None, pano_pairs: Mapping[tuple[str, str], PanoPair] | None = None,
+    by_folder: bool = True,
 ) -> list[Stack]:
     """All stacks of a folder (rules 1–11). ``frames`` in gallery order (capture time, name).
 
@@ -281,6 +282,9 @@ def recognise(
     their frames are not stacked again; CAMERA / SUGGESTED ones only lend their ids and covers.
     Feature 012: recognition runs per subfolder, so no stack spans two folders.
     """
+    if not by_folder:  # feature 015: folders not separated, the whole tree is one folder
+        return _recognise_folder(frames, folder=folder, stored=stored, dismissed=dismissed, patterns=patterns,
+                                 descriptors=descriptors, pano_pairs=pano_pairs)
     parts: dict[str, list[Frame]] = {}
     for f in frames:
         parts.setdefault(subfolder_of(f.key), []).append(f)
@@ -627,13 +631,13 @@ def confirm(stack: Stack) -> StackChange:
 
 
 def create(keys: Sequence[str], existing: Sequence[Stack], order: Sequence[str], *, folder: str,
-           shots: Mapping[str, ShotInfo | None] | None = None) -> StackChange:
+           shots: Mapping[str, ShotInfo | None] | None = None, by_folder: bool = True) -> StackChange:
     """One USER stack of the selected photos; selected stacks are merged into it whole.
 
     Feature 012: photos of two folders make no stack (``FolderBoundaryError``)."""
     involved = [s for s in existing if set(s.members) & set(keys)]
     members = set(keys) | {k for s in involved for k in s.members}
-    if len({subfolder_of(k) for k in members}) > 1:
+    if by_folder and len({subfolder_of(k) for k in members}) > 1:
         raise FolderBoundaryError("Stacks stay within their folder")
     pos = {k: i for i, k in enumerate(order)}
     ordered = tuple(sorted(members, key=lambda k: (pos.get(k, len(pos)), k)))

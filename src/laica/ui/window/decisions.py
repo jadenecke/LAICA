@@ -176,6 +176,9 @@ class DecisionsMixin(WindowBase):
         if not any(folders):
             self.notify("No subfolders", 2000)
             return
+        if not self.folders_separated:
+            self.notify("Folders are not separated (View ▸ Separate folders)", 3000)
+            return
         row = self.proxy.row_of(current) if current else None
         r = row if row is not None else 0
         if step > 0:

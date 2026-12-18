@@ -349,7 +349,9 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
     kept = {k for k, it in items.items() if it.mark is Mark.KEEP}
     first_number = highest_number(target) + 1 if prefix else 1
     # Gallery order: the subfolder first (feature 012), then capture time.
-    order = sorted(kept, key=lambda k: (folder_order_key(items[k].subfolder), items[k].capture_time is None,
+    by_folder = grouping.by_folder  # feature 015: no folder order when folders are not separated
+    order = sorted(kept, key=lambda k: (folder_order_key(items[k].subfolder) if by_folder else (),
+                                        items[k].capture_time is None,
                                         items[k].capture_time or datetime.min, items[k].display_name.lower(), k))
     number_of = {k: first_number + i for i, k in enumerate(order)} if prefix else {}
 

@@ -35,7 +35,7 @@ from PIL import Image
 from laica.core.anonymous import THUMB_PREFIX
 from laica.core.fingerprint import fingerprint
 from laica.core.metadata import read_exposure, read_metadata
-from laica.core.models import ExposureInfo, Fingerprint, Item, ItemMetadata, PreviewState
+from laica.core.models import ExposureInfo, FileRole, Fingerprint, Item, ItemMetadata, PreviewState
 from laica.core.similarity import compute_descriptor
 from laica.imaging.previews import PreviewFailure, load_preview
 from laica.imaging.thumbnail_cache import THUMB_EDGE, DatasetThumbCache, ThumbnailCache, cache_key
@@ -152,6 +152,38 @@ def descriptor_signature(item: Item) -> str:
     """data-model.md Descriptor.signature: primary file name, size and mtime."""
     src = item.preview_source
     return f"{src.name}:{src.size_bytes}:{src.mtime_ns}"
+
+
+def _pixel_hash(path: Path, role: FileRole) -> str | None:
+    """SHA-256 of the stored image data (feature 015): a JPEG's decoded pixels, a RAW file's sensor
+    data. Names, file dates and metadata do not enter it; orientation is not applied."""
+    import hashlib
+
+    try:
+        if role is FileRole.RAW:
+            import rawpy
+
+            with rawpy.imread(str(path)) as raw:
+                data = raw.raw_image_visible
+                head = f"raw:{data.shape}:{data.dtype}".encode()
+                return hashlib.sha256(head + data.tobytes()).hexdigest()
+        with Image.open(path) as im:
+            im.load()
+            head = f"jpeg:{im.mode}:{im.size}".encode()
+            return hashlib.sha256(head + im.tobytes()).hexdigest()
+    except Exception:  # noqa: BLE001 - unreadable: never counted as a duplicate
+        return None
+
+
+def content_hash_task(items: list[Item], folder: Path) -> list[tuple[str, str, str, str | None]]:
+    """``(item key, signature, kind, hash)`` for each photo's first RAW and first JPEG (feature 015,
+    contracts/duplicates.md). Only called for candidates: it reads the whole files."""
+    out: list[tuple[str, str, str, str | None]] = []
+    for it in items:
+        for kind, files in (("raw", it.raw_files), ("jpeg", it.jpeg_files)):
+            if files:
+                out.append((it.base_key, it.signature, kind, _pixel_hash(folder / files[0].name, files[0].role)))
+    return out
 
 
 def descriptor_batch_task(

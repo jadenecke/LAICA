@@ -197,3 +197,27 @@ def test_band_titles_show_the_folder_and_leave_out_the_date(qtbot, window: MainW
     assert info is not None and info.folder_start and info.subfolder == "Card2"
     assert window.gallery.delegate.pill_text(info, None) == "Card2 · 14-30 Series 1"
     assert window.gallery.delegate.day_text(info, window.model.group_info("img_0003")) is not None  # new folder, date again
+
+
+def test_folder_separation_can_be_switched_off_per_folder(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    """Feature 015 (US1): off → one folder (no headings, groups across folders); remembered."""
+    root = quickstart_tree(tmp_path / "tree")
+    open_and_wait(qtbot, window, root)
+    qtbot.waitUntil(lambda: window.grouping is not None and window.grouping_settled, timeout=20000)
+    assert headings(window) != []
+    press(qtbot, window, Qt.Key.Key_E, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+    assert not window.folders_separated and headings(window) == []
+    qtbot.waitUntil(lambda: window.grouping is not None and not window.grouping.by_folder
+                    and window.grouping_settled, timeout=20000)
+    g = window.grouping
+    spans = [grp for grp in g.groups if len({window.model.item(k).subfolder for k in grp.members}) > 1]
+    assert spans  # Card2 and Card10 were shot in the same minute: one series now
+    assert not any(g.display_name(grp).startswith(("Card2 · ", "Card10 · ")) for grp in g.groups)
+    open_and_wait(qtbot, window, root)  # remembered with the folder
+    assert not window.folders_separated and headings(window) == []
+    window.toggle_folder_sections()
+    assert window.folders_separated and headings(window) != []
+    qtbot.waitUntil(lambda: window.grouping is not None and window.grouping.by_folder
+                    and window.grouping_settled, timeout=20000)
+    for grp in window.grouping.groups:
+        assert len({window.model.item(k).subfolder for k in grp.members}) == 1

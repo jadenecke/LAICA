@@ -232,3 +232,13 @@ def test_a_user_stack_across_folders_is_refused() -> None:
     with pytest.raises(FolderBoundaryError):
         stacks.create(["a/x", "b/y"], [], ["a/x", "b/y"], folder=FOLDER)
     assert stacks.create(["a/x", "a/y"], [], ["a/x", "a/y"], folder=FOLDER).after
+
+
+def test_folders_not_separated_stack_across_folders() -> None:
+    from dataclasses import replace as dc_replace
+
+    frames = bracket(10, 0.0, 3, iso=[2500, 5000, 1250])
+    moved = [frames[0]] + [dc_replace(f, key=f"b/{f.key}") for f in frames[1:]]
+    got = recognise(moved, folder=FOLDER, by_folder=False)
+    assert [len(s.members) for s in got] == [3]
+    assert stacks.create(["a/x", "b/y"], [], ["a/x", "b/y"], folder=FOLDER, by_folder=False).after

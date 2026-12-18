@@ -596,3 +596,33 @@ def test_names_start_with_the_folder_label() -> None:
     # A flat folder has no labels at all.
     flat = suggest([sub_item("", "O1", T0)], {}, folder=FOLDER)
     assert flat.display_name(flat.groups[0]) == "2026-06-01 09-00-00"
+
+
+# -- feature 015: folder separation off ---------------------------------------------------------
+
+
+def test_folders_not_separated_group_across_folders_without_labels() -> None:
+    from laica.core.grouping import merge
+
+    a = [sub_item("100_FUJI", f"A{i}", T0 + timedelta(seconds=i)) for i in range(3)]
+    b = [sub_item("101_FUJI", f"B{i}", T0 + timedelta(seconds=3 + i)) for i in range(3)]
+    descs = {it.base_key: SAME for it in a + b}
+    on = suggest(a + b, descs, folder=FOLDER)
+    assert len(on.groups) == 2
+    off = suggest(a + b, descs, folder=FOLDER, by_folder=False)
+    assert members(off) == [tuple(it.base_key for it in a + b)]
+    assert off.display_name(off.groups[0]).startswith("2026-06-01")  # no folder label
+    loose = Grouping(on.groups, a + b, False)  # the same groups, folders not separated
+    merged, _ = merge(loose, on.groups[0], on.groups[1])  # allowed now
+    assert len(merged.groups) == 1 and not merged.by_folder
+
+
+def test_turning_separation_on_splits_user_groups_by_folder() -> None:
+    a = [sub_item("A", f"X{i}", T0 + timedelta(seconds=i)) for i in range(2)]
+    b = [sub_item("B", f"Y{i}", T0 + timedelta(seconds=2 + i)) for i in range(2)]
+    user = Group("u1", FOLDER, "Ceremony", GroupOrigin.USER, tuple(it.base_key for it in a + b), T0.date())
+    keep = Grouping([user], a + b, by_folder=False)
+    split = suggest(a + b, {}, keep=keep, folder=FOLDER)
+    parts = sorted(g.members for g in split.groups if g.name == "Ceremony")
+    assert parts == [("a/x0", "a/x1"), ("b/y0", "b/y1")]
+    assert any(g.id == "u1" for g in split.groups)

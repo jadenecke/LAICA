@@ -62,6 +62,7 @@ from laica.platform import reveal
 from laica.platform.paths import app_cache_dir
 from laica.ui.compare_view import CompareView
 from laica.ui.descriptions import DescriptionsController
+from laica.ui.duplicates import DuplicatesController
 from laica.ui.folder_watcher import FolderWatcher
 from laica.ui.gallery_model import (
     TYPE_FILTERS,
@@ -163,6 +164,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             "describe": lambda key, result: self.descriptions.on_result(key, result),
             "describe_text": lambda key, result: self.descriptions.on_text_vector(key, result),
             "pano": self._on_pano_result,
+            "dups": lambda key, result: self.duplicates.on_result(key, result),
             "mask": self._on_mask_result,
         }
         # Exposure data for the sidebar: read on demand, kept in memory (H7).
@@ -299,6 +301,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.model.suggestion_of = self._suggestion_info
         # Feature 010: descriptions (vector + sentence per photo), text search, content names
         self.descriptions = DescriptionsController(self)
+        self.duplicates = DuplicatesController(self)  # feature 015: exact duplicates
         self.registry.on_input = self.descriptions.note_input  # idle → more cores for describing
         self.model_download = ModelDownloadController(self)  # feature 010: missing models
         self.descriptions.on_changed = self.on_descriptions_changed
@@ -324,6 +327,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             "Checking faces for focus": lambda: len(self.rejects._focus_pending),  # noqa: SLF001
             "Checking subjects for focus": lambda: len(self.subjects._focus_pending),  # noqa: SLF001
             "Describing photos": self.descriptions.pending_count,
+            "Checking for duplicates": lambda: self.duplicates.pending_count(),
             "Downloading description models (MB)": lambda: self.model_download.remaining_mb(),
         }, waiting={
             "Reading photo details": lambda: self._analysis_open() and not self.metadata_settled,
@@ -465,6 +469,9 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                    lambda: self.set_sort_order(SortOrder.CAPTURE_TIME), group="View")
         r.register("view.sort_name", "Sort by file name", [], [G, L],
                    lambda: self.set_sort_order(SortOrder.FILE_NAME), group="View")
+        # Feature 015 (specs/015-duplicates-and-folders/contracts/keyboard-shortcuts.md)
+        r.register("view.folder_sections", "Separate folders (on / off)", ["Mod+Shift+E"], [G, L],
+                   self.toggle_folder_sections, group="View")
 
         # Decisions (US2)
         r.register("cull.keep", "Keep", ["P"], [G, L], lambda: self.set_mark(Mark.KEEP), group="Cull")
@@ -852,6 +859,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.menus["View"].addSeparator()
         self.add_menu_action("View", "view.sort_time")
         self.add_menu_action("View", "view.sort_name")
+        self.add_menu_action("View", "view.folder_sections")
         self.menus["View"].addSeparator()
         self.add_menu_action("View", "view.fullscreen")
         self.add_menu_action("View", "view.chrome")

@@ -235,10 +235,10 @@ def test_level_switches_and_off(qtbot, window: MainWindow, tmp_path: Path) -> No
     folder = photos(tmp_path, 4)
     keys = seed(window, folder, {1: "blurred", 2: "black"})
     opened(qtbot, window, folder)
-    window.store.set_setting("rejects.off", "BLACK")
+    window.store.set_setting("rejects.off", "BLACK,COPY")
     window.suggestion_settings_changed()
     assert set(window.rejects.entries) == {keys[1]}
-    window.store.set_setting("rejects.off", "")
+    window.store.set_setting("rejects.off", "COPY")
     window.store.set_setting("rejects.level", "off")
     window.suggestion_settings_changed()
     assert window.rejects.entries == {} and not window.model.section

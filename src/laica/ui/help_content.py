@@ -97,7 +97,10 @@ overview at the end, and every decision can be undone.</p>
 name are shown as one photo. {key:file.open_recent} lists recent folders. The photos of all
 subfolders are shown too, each folder under its own heading; photos of two folders never share a
 group, and a group's name starts with its folder's name. {key:folder.next} / {key:folder.prev}
-jump between the folders. Settings ▸ General ▸ Include subfolders switches this off.</p>
+jump between the folders. {key:view.folder_sections} (“Separate folders”) treats the folder and its
+subfolders as one folder instead — no headings, groups across folders — for this folder only; for
+example when the camera split one series into 100… and 101… folders. Settings ▸ General ▸ Include
+subfolders leaves the subfolders out entirely.</p>
 
 <h3>2. Move through the photos</h3>
 <p>Arrow keys move the selection. {key:view.larger} / {key:view.smaller} change the thumbnail
@@ -187,6 +190,10 @@ areas of any photo in the large view and the comparison. {key:rejects.group_dupl
 marks the clearly softer photos of a group in place (dashed orange frame, “Weaker than …”, compared
 with the group's sharpest photo); {key:rejects.group_reject_marked} rejects them.
 How eager LAICA is, and which reasons it uses, is in the settings.</p>
+<p><b>Duplicate</b>: a photo whose image is exactly the same as another one's — a second copy with
+another name, other file dates or less EXIF. LAICA keeps the most complete copy (a JPG+RAW pair,
+a real capture time, more camera details) and lists the others as “same picture as …”. To find
+them it compares the thumbnails first and reads only those files in full.</p>
 
 <h3>9a. Subjects and objects</h3>
 <p>LAICA also finds, on this computer, what each photo is about: the <b>main subject</b> (whatever

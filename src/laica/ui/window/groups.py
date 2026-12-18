@@ -168,6 +168,7 @@ class GroupsMixin(WindowBase):
             self._flush_descriptors()
         self.request_regroup(immediate=not self._desc_pending)
         if not self._desc_pending:
+            self.duplicates.update()  # feature 015: the grids of every photo are known now
             self.queue_pano_pairs()  # feature 004: patterns need the analysis first
             self.people.start()  # feature 005: faces after the descriptors
             self.subjects.start()  # feature 007: subjects first — the suggestions judge them
@@ -205,8 +206,9 @@ class GroupsMixin(WindowBase):
         signs = self.subject_signs()
         content = self.content_vectors()
         self._grouping_busy = True
+        by_folder = self.folders_separated
         run_in_thread(self.bridge, lambda: suggest(items, descs, keep=keep, folder=fkey, stacks=stacks,
-                                                   subjects=signs, content=content),
+                                                   subjects=signs, content=content, by_folder=by_folder),
                       lambda res: self._on_suggested(gen, epoch, res))
 
     def subject_signs(self) -> dict[str, SubjectSign | None] | None:
@@ -434,7 +436,8 @@ class GroupsMixin(WindowBase):
             return
         # Feature 012: a new group at a boundary in another folder would mix folders too.
         beside = self.proxy.key_at(target.row)
-        if beside is not None and any(self.grouping.folder_of(k) != self.grouping.folder_of(beside) for k in keys):
+        if self.grouping.by_folder and beside is not None and any(
+                self.grouping.folder_of(k) != self.grouping.folder_of(beside) for k in keys):
             self.notify("Groups stay within their folder", 3000)
             return
         grouping = self.grouping
@@ -1086,6 +1089,30 @@ class GroupsMixin(WindowBase):
             self.compare.setFocus()
 
     # -- sorting -------------------------------------------------------------------------
+
+    @property
+    def folders_separated(self) -> bool:
+        """Feature 015: the open folder's subfolders are separated (feature 012) or one folder."""
+        return self.session.folder_sections if self.session is not None else True
+
+    def toggle_folder_sections(self) -> None:
+        """Mod+Shift+E: separate the subfolders, or treat the tree as one folder (per folder)."""
+        if self.session is None:
+            return
+        on = not self.session.folder_sections
+        self.session.folder_sections = on
+        if not self.store.read_only:
+            self._persist_queue.submit(self.store.set_folder_sections, self.session.folder_path, on)
+        self.model.by_folder = on
+        self.gallery.list.folder_sections = on
+        if self.grouping is not None:  # the same groups under the new rule; suggested again below
+            self.show_grouping(Grouping(self.grouping.groups, self.grouping.items, on))
+        self._resort(self.session.sort_order)
+        self.gallery.list.doItemsLayout()
+        self.recognise_stacks()
+        if self.grouping is not None:
+            self.request_regroup(immediate=True)
+        self.notify("Folders separated" if on else "Folders not separated: the tree counts as one folder", 3000)
 
     def set_sort_order(self, order: SortOrder) -> None:
         if self.session is None:

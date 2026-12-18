@@ -263,7 +263,8 @@ def _distinguishing(groups: Sequence[list[str]], index: DescriptionIndex, name: 
 
 
 def content_names(groups: Sequence[GroupRef], index: DescriptionIndex,
-                  representative: Callable[[str], str] | None = None) -> dict[str, tuple[str, str]]:
+                  representative: Callable[[str], str] | None = None,
+                  per_folder: bool = True) -> dict[str, tuple[str, str]]:
     """``group id → (name, source key)`` for groups whose members are all described.
 
     The source is the member closest to the group's mean vector (data-model.md
@@ -290,7 +291,7 @@ def content_names(groups: Sequence[GroupRef], index: DescriptionIndex,
     by_name: dict[tuple[str, str], list[GroupRef]] = {}
     for g in groups:
         if g.group_id in out:
-            by_name.setdefault((subfolder_of(g.members[0]), out[g.group_id][0].lower()), []).append(g)
+            by_name.setdefault((subfolder_of(g.members[0]) if per_folder else "", out[g.group_id][0].lower()), []).append(g)
     for same in by_name.values():
         if len(same) < 2:
             continue
@@ -303,7 +304,7 @@ def content_names(groups: Sequence[GroupRef], index: DescriptionIndex,
         if g.group_id not in out:
             continue
         name, source = out[g.group_id]
-        slot = (subfolder_of(g.members[0]), name.lower())
+        slot = (subfolder_of(g.members[0]) if per_folder else "", name.lower())
         n = seen[slot] = seen.get(slot, 0) + 1
         if n > 1:
             out[g.group_id] = (f"{name} ({n})", source)

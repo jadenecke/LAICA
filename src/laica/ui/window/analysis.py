@@ -121,7 +121,8 @@ class AnalysisMixin(WindowBase):
             members = tuple(k for k in g.members if not self.model.is_hidden_frame(k))
             refs.append(GroupRef(g.id, members, t.strftime("%Y-%m-%d") if t else "",
                                  t.strftime("%H-%M") if t else ""))
-        return {gid: name for gid, (name, _src) in content_names(refs, self.descriptions.index).items()}
+        return {gid: name for gid, (name, _src)
+                in content_names(refs, self.descriptions.index, per_folder=grouping.by_folder).items()}
 
     def text_search(self, query: str) -> None:
         self.descriptions.search_text(query)

@@ -6,6 +6,7 @@ written to the user's photo folders. Every mutating call is committed before it 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -280,6 +281,18 @@ CREATE TABLE IF NOT EXISTS item_description (
     PRIMARY KEY (folder_path, base_key),
     FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
 );
+
+-- Feature 015: content hashes for exact duplicates (additive: the schema version is unchanged, so
+-- older LAICA versions keep opening the catalog normally and ignore this table).
+CREATE TABLE IF NOT EXISTS item_content (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    signature    TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    hash         TEXT NOT NULL,
+    PRIMARY KEY (folder_path, base_key, kind),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
 """
 
 _SCHEMA = SCHEMA_V1 + _SCHEMA_V2 + _SCHEMA_V3 + _SCHEMA_V4 + _SCHEMA_V5 + _SCHEMA_V6
@@ -291,6 +304,13 @@ def _migrate_v7(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(item_description)")}
     if "detail" not in cols:
         conn.execute("ALTER TABLE item_description ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
+
+
+def _migrate_folder_sections(conn: sqlite3.Connection) -> None:
+    """folder_session.folder_sections (feature 015), default on; additive, version unchanged."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(folder_session)")}
+    if "folder_sections" not in cols:
+        conn.execute("ALTER TABLE folder_session ADD COLUMN folder_sections INTEGER NOT NULL DEFAULT 1")
 
 
 def _migrate_v4(conn: sqlite3.Connection) -> None:
@@ -394,6 +414,7 @@ class SessionStore:
             conn.executescript(_SCHEMA)
             _migrate_v4(conn)
             _migrate_v7(conn)
+            _migrate_folder_sections(conn)
             if version < SCHEMA_VERSION:
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("PRAGMA foreign_keys=ON")
@@ -533,6 +554,8 @@ class SessionStore:
         session = FolderSession(folder_path=folder, items=items, is_new=is_new)
         if srow is not None:
             session.sort_order = SortOrder(srow["sort_order"])
+            with contextlib.suppress(IndexError, KeyError):  # read-only newer / older catalogs
+                session.folder_sections = bool(srow["folder_sections"])
             session.last_selected_key = srow["last_selected_key"]
             session.restore_decision = RestoreDecision(srow["restore_decision"])
             session.restored_from = srow["restored_from"]
@@ -1231,6 +1254,31 @@ class SessionStore:
                 "UPDATE folder_session SET last_selected_key=?, sort_order=? WHERE folder_path=?",
                 (last_selected_key, SortOrder(sort_order).value, fkey),
             )
+
+    def set_folder_sections(self, folder: Path, on: bool) -> None:
+        """Feature 015: separate the subfolders of ``folder`` (on) or treat them as one folder."""
+        with self._tx() as c:
+            c.execute("UPDATE folder_session SET folder_sections=? WHERE folder_path=?",
+                      (1 if on else 0, self.key(folder)))
+
+    # -- content hashes (feature 015) --------------------------------------------------------
+
+    def load_content_hashes(self, folder: Path) -> dict[tuple[str, str], tuple[str, str]]:
+        """``(item key, kind) → (signature, hash)``."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM item_content WHERE folder_path=?", (fkey,)).fetchall()
+        return {(r["base_key"], r["kind"]): (r["signature"], r["hash"]) for r in rows}
+
+    def save_content_hashes(self, folder: Path, rows: Sequence[tuple[str, str, str, str]]) -> None:
+        """Store ``(item key, signature, kind, hash)`` rows in one transaction."""
+        if not rows:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            known = {r["base_key"] for r in c.execute("SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            c.executemany("INSERT OR REPLACE INTO item_content(folder_path, base_key, signature, kind, hash) "
+                          "VALUES (?,?,?,?,?)", [(fkey, k, sig, kind, h) for k, sig, kind, h in rows if k in known])
 
     # -- starting over ---------------------------------------------------------------------
 

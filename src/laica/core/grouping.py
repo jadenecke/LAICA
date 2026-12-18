@@ -109,11 +109,13 @@ class Grouping:
     member. Groups whose members are all gone are dropped; unknown keys are ignored.
     """
 
-    def __init__(self, groups: Iterable[Group], items: Sequence[Item]) -> None:
+    def __init__(self, groups: Iterable[Group], items: Sequence[Item], by_folder: bool = True) -> None:
         self.items = list(items)
+        self.by_folder = by_folder
         self._time = {it.base_key: it.capture_time for it in self.items}
-        # Feature 012: the folder comes first in every order (contracts/folder-order.md).
-        self._folder = {it.base_key: it.subfolder for it in self.items}
+        # Feature 012: the folder comes first in every order (contracts/folder-order.md); with
+        # folder separation off (feature 015) every photo counts as being in one folder.
+        self._folder = {it.base_key: it.subfolder if by_folder else "" for it in self.items}
         self._folder_key = {f: folder_order_key(f) for f in set(self._folder.values())}
         # Group names start with the subfolder's label when the folder has subfolders with photos.
         self._labels = folder_labels(self._folder.values()) if any(self._folder.values()) else {}
@@ -238,7 +240,7 @@ class Grouping:
             keys = tuple(k for k in g.members if k not in claimed)
             if keys:
                 cleaned.append(g if keys == g.members else replace(g, members=keys))
-        return Grouping(cleaned, self.items)
+        return Grouping(cleaned, self.items, self.by_folder)
 
     def day_of(self, key: str) -> date | None:
         return _day(self._time.get(key))
@@ -343,8 +345,12 @@ def suggest(
     stacks: Sequence[Stack] = (),
     subjects: Mapping[str, SubjectSign | None] | None = None,
     content: Mapping[str, ContentVec | None] | None = None,
+    by_folder: bool = True,
 ) -> Grouping:
     """Suggest a grouping of ``items``.
+
+    ``by_folder`` (feature 015): rule 0, photos of different folders never share a group; user
+    groups that span folders are split by folder (names kept). Off: as if all were in one folder.
 
     ``descriptors`` maps each analysed item to its descriptor (``None``: analysed but unreadable);
     a day is refined (rule 4) only when all its photos outside user groups are analysed,
@@ -359,8 +365,8 @@ def suggest(
     """
     index = _StackIndex(stacks)
     by_key = {it.base_key: it for it in items}
-    ordered = sorted(by_key.values(), key=lambda it: (folder_order_key(it.subfolder), _time_key(it.capture_time),
-                                                      it.base_key))
+    ordered = sorted(by_key.values(), key=lambda it: (folder_order_key(it.subfolder) if by_folder else (),
+                                                      _time_key(it.capture_time), it.base_key))
     user_groups: list[Group] = []
     in_user: set[str] = set()
     old_ids: dict[frozenset[str], Group] = {}
@@ -368,16 +374,22 @@ def suggest(
         for g in keep.groups:
             if g.is_user:
                 keys = tuple(k for k in g.members if k in by_key)
-                if keys:
-                    user_groups.append(replace(g, members=keys))
-                    in_user.update(keys)
+                if not keys:
+                    continue
+                parts: dict[str, list[str]] = {}
+                for k in keys:
+                    parts.setdefault(by_key[k].subfolder if by_folder else "", []).append(k)
+                for n, part in enumerate(parts.values()):  # the first part keeps the id
+                    user_groups.append(replace(g, members=tuple(part)) if n == 0
+                                       else replace(g, id=new_id(), members=tuple(part)))
+                in_user.update(keys)
             else:
                 old_ids[frozenset(g.members)] = g
 
     # Rule 0 (feature 012): photos of different folders never share a group; days inside a folder.
     days: dict[tuple[str, date | None], list[Item]] = {}
     for it in ordered:
-        days.setdefault((it.subfolder, _day(it.capture_time)), []).append(it)
+        days.setdefault((it.subfolder if by_folder else "", _day(it.capture_time)), []).append(it)
 
     segments: list[list[Item]] = []
     for (_folder, day), day_items in days.items():
@@ -412,7 +424,7 @@ def suggest(
         gid = old.id if old is not None else new_id()
         name = old.name if old is not None else None
         groups.append(Group(gid, folder, name, GroupOrigin.SUGGESTED, keys, _day(seg[0].capture_time)))
-    return Grouping(groups, list(by_key.values()))
+    return Grouping(groups, list(by_key.values()), by_folder)
 
 
 def _unite_stacks(segments: list[list[Item]], index: _StackIndex) -> list[list[Item]]:
@@ -576,6 +588,7 @@ def regroup_all(grouping: Grouping, descriptors: Mapping[str, Descriptor | None]
                 ) -> tuple[Grouping, GroupingChange]:
     """Discard every manual change and name and suggest anew (the user confirmed)."""
     folder = grouping.groups[0].folder if grouping.groups else ""
-    fresh = suggest(grouping.items, descriptors, keep=None, folder=folder, stacks=stacks, subjects=subjects)
+    fresh = suggest(grouping.items, descriptors, keep=None, folder=folder, stacks=stacks, subjects=subjects,
+                    by_folder=grouping.by_folder)
     change = GroupingChange(tuple(grouping.groups), tuple(fresh.groups), "Regroup")
     return fresh, change

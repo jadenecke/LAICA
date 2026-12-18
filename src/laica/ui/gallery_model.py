@@ -95,26 +95,29 @@ def _qimage_bytes(img: QImage) -> int:
     return int(img.sizeInBytes())
 
 
-def _time_key(it: Item) -> tuple[Any, datetime, str]:
-    """Folder first (feature 012, contracts/folder-order.md), then capture time, then key."""
+def _time_key(it: Item, by_folder: bool = True) -> tuple[Any, datetime, str]:
+    """Folder first (feature 012, contracts/folder-order.md; not when folders are not separated,
+    feature 015), then capture time, then key."""
     t = it.capture_time
     if t is not None and t.tzinfo is not None:
         t = t.replace(tzinfo=None)
-    return (folder_order_key(it.subfolder), t or _MAX_TIME, it.base_key)
+    return (folder_order_key(it.subfolder) if by_folder else (), t or _MAX_TIME, it.base_key)
 
 
-def sort_items(items: list[Item], order: SortOrder) -> list[Item]:
+def sort_items(items: list[Item], order: SortOrder, by_folder: bool = True) -> list[Item]:
     if order is SortOrder.FILE_NAME:
+        if not by_folder:  # one folder: by file name, wherever the file is
+            return sorted(items, key=lambda it: (it.display_name.lower(), it.base_key))
         return sorted(items, key=lambda it: (folder_order_key(it.subfolder), it.base_key))
-    return sorted(items, key=_time_key)
+    return sorted(items, key=lambda it: _time_key(it, by_folder))
 
 
-def sort_items_into(ordered: list[Item], rest: list[Item]) -> list[Item]:
+def sort_items_into(ordered: list[Item], rest: list[Item], by_folder: bool = True) -> list[Item]:
     """Insert ``rest`` (photos not grouped yet) into the grouped order by capture time."""
     result = list(ordered)
     for it in rest:
-        key = _time_key(it)
-        pos = next((i for i, o in enumerate(result) if _time_key(o) > key), len(result))
+        key = _time_key(it, by_folder)
+        pos = next((i for i, o in enumerate(result) if _time_key(o, by_folder) > key), len(result))
         result.insert(pos, it)
     return result
 
@@ -122,6 +125,7 @@ def sort_items_into(ordered: list[Item], rest: list[Item]) -> list[Item]:
 class GalleryModel(QAbstractListModel):
     def __init__(self, memory_bytes: int = 256 * 1024 * 1024) -> None:
         super().__init__()
+        self.by_folder = True  # feature 015: subfolders separated (headings, folder-first order)
         self.items: list[Item] = []
         self._rows: dict[str, int] = {}
         self.thumbs: ByteLRU[str, QImage] = ByteLRU(memory_bytes, _qimage_bytes)
@@ -224,9 +228,9 @@ class GalleryModel(QAbstractListModel):
             if len(ordered) == len(by_key):
                 return ordered
             seen = {it.base_key for it in ordered}
-            rest = sort_items([it for it in items if it.base_key not in seen], self.sort_order)
-            return sort_items_into(ordered, rest)
-        return sort_items(items, self.sort_order)
+            rest = sort_items([it for it in items if it.base_key not in seen], self.sort_order, self.by_folder)
+            return sort_items_into(ordered, rest, self.by_folder)
+        return sort_items(items, self.sort_order, self.by_folder)
 
     def _rearrange(self) -> None:
         """Re-order in place, keeping persistent indexes (selection, current item)."""

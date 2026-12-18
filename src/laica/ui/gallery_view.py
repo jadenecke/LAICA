@@ -216,6 +216,7 @@ class GalleryList(QListView):
         self._headers: list[GroupHeader] = []
         self._folder_headers: list[FolderHeader] = []  # feature 012
         self._folders: list[str] = []  # each row's subfolder while folders have headings
+        self.folder_sections = True  # feature 015: off = no headings, no folder boundaries
         self.folder_title: Callable[[str], str] = lambda path: heading_name(path)
         self._button_rects: list[tuple[QRect, str, str]] = []  # (viewport rect, group id, action)
         self.setItemDelegate(delegate)
@@ -356,7 +357,7 @@ class GalleryList(QListView):
         # search shows its matches in match order.
         searching = isinstance(model, GalleryFilterProxy) and model.text_matches is not None
         folders = [it.subfolder if isinstance(it, Item) else "" for it, _g in rows]
-        self._folders = folders if not searching and any(folders) else []
+        self._folders = folders if not searching and self.folder_sections and any(folders) else []
         return flow_slots(cells, groups, max(1, self.flow_width),
                           boundary_gap=GROUP_HGAP if self.group_flow and not self.group_rows else 0,
                           group_lines=self.group_rows, nominal=self.nominal_extra(),
@@ -760,7 +761,7 @@ class GalleryList(QListView):
             return None
         # Feature 012: groups stay within their folder, so another folder's group is no target.
         here = subfolder_of(str(model.index(row, 0).data(KeyRole)))
-        if any(subfolder_of(k) != here for k in keys):
+        if self.folder_sections and any(subfolder_of(k) != here for k in keys):
             return None
         rect = self.visualRect(model.index(row, 0))
         fx = (pos.x() - rect.left()) / max(1, rect.width())

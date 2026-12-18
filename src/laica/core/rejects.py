@@ -21,6 +21,7 @@ from laica.core.quality import QualityMeasure
 class Reason(StrEnum):
     """data-model.md Reason; the order is the section's heading order."""
 
+    COPY = "COPY"  # feature 015: an exact duplicate of another photo (same stored image data)
     BLACK = "BLACK"
     BLURRED = "BLURRED"
     SUBJECT_SOFT = "SUBJECT_SOFT"
@@ -33,6 +34,7 @@ class Reason(StrEnum):
 
 ORDER = {r: i for i, r in enumerate(Reason)}
 LABELS = {
+    Reason.COPY: "Duplicate",
     Reason.BLACK: "Black frame",
     Reason.BLURRED: "Blurred",
     Reason.SUBJECT_SOFT: "Subject out of focus",

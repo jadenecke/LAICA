@@ -15,8 +15,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 008 (cleanup and polish; `specs/008-cleanup-polish/`), 009 (finish and export;
 `specs/009-finish-and-export/`), 010 (image descriptions; `specs/010-image-descriptions/`), 011
 (content-aware grouping; `specs/011-content-grouping/`), 012 (subfolders;
-`specs/012-subfolders/`), 013 (anonymous mode; `specs/013-anonymous-mode/`) and 014 (macOS app;
-`specs/014-packaging/`) are implemented.
+`specs/012-subfolders/`), 013 (anonymous mode; `specs/013-anonymous-mode/`), 014 (macOS app;
+`specs/014-packaging/`) and 015 (duplicates and folder separation; `specs/015-duplicates-and-folders/`)
+are implemented.
 
 ## Environment and commands
 
@@ -230,6 +231,18 @@ one short connection per call, `imaging/thumbnail_cache.DatasetThumbCache`); eve
   their parent (`decode_pool._watch_parent`) and exit when LAICA dies. CI: `.github/workflows/
   package-macos.yml` (tags `v*` = `__version__`, manual runs). A new runtime data file or native
   dependency must still pass `packaging/build_macos.sh`.
+- Feature 015: **folder separation** per folder (`FolderSession.folder_sections`, additive column;
+  `view.folder_sections`, Mod+Shift+E, `toggle_folder_sections` in `ui/window/groups.py`). A
+  `by_folder` flag goes to `suggest` / `Grouping` (off: every photo in folder "", no labels, no
+  boundary errors; on: user groups spanning folders are split), `stacks.recognise` / `create`,
+  `sort_items`, `content_names(per_folder=)`, export numbering, and `GalleryList.folder_sections`
+  (no headings). **Exact duplicates**: `core/duplicates.py` (candidates from equal file sizes and
+  the descriptors' colour grids turned back to the stored orientation, `GRID_BITS` / `GRID_DIFF`;
+  `duplicate_sets`; `copies` with `original_order`), `decode_pool.content_hash_task` (SHA-256 of
+  JPEG pixels / RAW sensor data), additive table `item_content`, `ui/duplicates.py`
+  (`DuplicatesController`, after the descriptors, analysis priority) → `RejectsController.copy_of`
+  → `Reason.COPY` ("Duplicate", first heading). Additive storage keeps `SCHEMA_VERSION` 7 so older
+  LAICA versions still open the catalog read-write.
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.

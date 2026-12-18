@@ -58,7 +58,8 @@ folder only after you have reviewed and confirmed a list of them.
 
 **Culling**
 - Opens a folder with all its subfolders (one per card, place or part of the day): each folder
-  under its own heading, and a key jumps between folders.
+  under its own heading, and a key jumps between folders; "Separate folders" can be switched off
+  per folder (e.g. a series the camera split into two folders).
 - Keep, reject, rate and filter from the keyboard; undo everything.
 - The **large view** with zoom to 100 % and 200 %.
 - A **comparison** of a group's candidates, four at a time; zooming moves all of them together,
@@ -86,7 +87,8 @@ folder only after you have reviewed and confirmed a list of them.
   selected one (Alt+S). Groups are named by what they show unless you named them.
 
 **Suggested to remove**
-- Obvious failures with their reason. "Show why" outlines what was judged.
+- Obvious failures with their reason, and exact duplicates (the same picture under another name,
+  with other file dates or less EXIF; the most complete copy is kept). "Show why" outlines what was judged.
 - A **sharpness mask** shows the sharp areas of any photo.
 
 **Finish**
