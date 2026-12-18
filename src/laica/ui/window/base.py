@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Hashable
     from datetime import datetime
     from functools import partial
-    from laica.core import recent
+    from laica.core import anonymous, recent
     from laica.core import stacks as stack_edits
     from laica.core.faces import FilterMode
     from laica.core.faces import FilterMode, PersonFilter
@@ -172,9 +172,12 @@ if TYPE_CHECKING:
         _pending_meta: set[str]
         _pending_person_filter: str | None
         _persist_queue: Any
+        _pick_override: Callable[[str], Path | None] | None
+        _quit: Callable[[], None]
         _raw_dev: RawDeveloper | None
         _regroup_timer: QTimer
         _renaming: str | None
+        _reset_override: Callable[[], tuple[str, bool] | None] | None
         _result_handlers: dict[str, Callable[[Hashable, Any], None]]
         _save_view_timer: QTimer
         _search_label: str
@@ -185,9 +188,11 @@ if TYPE_CHECKING:
         _unavailable_banner: InfoBanner | None
         _was_maximized: bool
         analysis_pool: Any
+        anonymous: bool
         banner_slot: QVBoxLayout
         bridge: GuiBridge
         compare: CompareView
+        dataset_path: Path | None
         decode_pool: Any
         descriptions: DescriptionsController
         descriptors: dict[str, Descriptor | None]
@@ -197,6 +202,8 @@ if TYPE_CHECKING:
         exposure_requests: int
         full_cache: OrderedDict[str, tuple[QImage, bool]]
         gallery: GalleryView
+        general_people: Any
+        general_store: Any
         grouping: Grouping | None
         history: DecisionHistory | None
         jobs: JobScheduler
@@ -215,6 +222,7 @@ if TYPE_CHECKING:
         recent_menu: Any
         registry: ActionRegistry
         rejects: RejectsController
+        reset_result: list[str]
         restore_banner: RestoreBanner | None
         scan: ScanResult | None
         scope: Any
@@ -227,7 +235,7 @@ if TYPE_CHECKING:
         store: SessionStore
         subjects: SubjectsController
         tasks: TaskTracker
-        thumb_cache_dir: Any
+        thumb_cache_dir: str | None
         thumb_memory: ByteLRU[str, QImage]
         toast: Toast
         trash_factory: Callable[[], object] | None
@@ -482,6 +490,8 @@ if TYPE_CHECKING:
             ...
         def _suggestion_info(self, key: str) -> SuggestionInfo | None:
             ...
+        def _switch_stores(self, dataset: Path | None) -> None:
+            ...
         def _sync_band_titles(self) -> bool:
             ...
         def _sync_compare(self, change: DecisionChange) -> None:
@@ -524,6 +534,8 @@ if TYPE_CHECKING:
             ...
         def apply_setting(self, key: str) -> None:
             ...
+        def ask_delete_dataset(self, path: Path) -> bool:
+            ...
         def ask_face_consent(self) -> bool:
             ...
         def ask_large_tree(self, folder: Path) -> bool | None:
@@ -531,6 +543,8 @@ if TYPE_CHECKING:
         def ask_regroup(self) -> bool:
             ...
         def ask_remove_recent(self, path: str) -> bool:
+            ...
+        def ask_replace_dataset(self, path: Path) -> bool:
             ...
         def ask_reset_folder(self, folder: Path) -> bool:
             ...
@@ -584,6 +598,10 @@ if TYPE_CHECKING:
         def current_stack(self) -> Stack | None:
             ...
         def decision_targets(self) -> list[str]:
+            ...
+        def delete_all_data(self) -> None:
+            ...
+        def delete_anonymous_dataset(self) -> None:
             ...
         def descriptors_missing(self) -> list[Item]:
             ...
@@ -700,6 +718,10 @@ if TYPE_CHECKING:
             ...
         def open_about(self) -> AboutDialog:
             ...
+        def open_anonymous_dataset(self, path: Path | None=None) -> None:
+            ...
+        def open_anonymous_folder(self) -> None:
+            ...
         def open_compare(self) -> None:
             ...
         def open_export(self) -> None:
@@ -708,7 +730,7 @@ if TYPE_CHECKING:
             ...
         def open_finish(self, scope: Any=None, focus: str='trash', title: str='Finish') -> Any:
             ...
-        def open_folder(self, folder: Path, *, scope: Scope | None=None, large_ok: bool=False) -> None:
+        def open_folder(self, folder: Path, *, scope: Scope | None=None, large_ok: bool=False, dataset: Path | None=None) -> None:
             ...
         def open_loupe(self) -> None:
             ...
@@ -727,6 +749,8 @@ if TYPE_CHECKING:
         def open_stack(self, st: Stack) -> None:
             ...
         def people_menu(self) -> QMenu:
+            ...
+        def pick_path(self, title: str, *, folder: bool, save: bool=False, start: str='', default: str='') -> Path | None:
             ...
         def popup_recent(self) -> None:
             ...

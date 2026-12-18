@@ -142,7 +142,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                                  background=(Priority.OFFSCREEN, 2))
         self.previews = PreviewScheduler(self.jobs, self._load_preview_job)
         # 512 px thumbnails: on disk (written by the decode processes) and in memory here.
-        self.thumb_cache_dir = str(app_cache_dir())
+        self.thumb_cache_dir: str | None = str(app_cache_dir())  # None in anonymous sessions
         self.thumb_memory: ByteLRU[str, QImage] = ByteLRU(DEFAULT_MEMORY_BYTES, lambda q: q.sizeInBytes())
         # Thumbnails and metadata are decoded in worker processes (research R6): the
         # scheduler's threads only wait for them, so the GUI thread keeps the interpreter.
@@ -272,6 +272,17 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.sidebar.sizes_changed.connect(self._save_sidebar_layout)
         # Feature 005: people (a separate database next to the catalog, research F7)
         self.people = PeopleController(self, PeopleStore(self.store.db_path.parent / "people.sqlite3"))
+        # Feature 013: the general stores, kept while an anonymous session uses its dataset file
+        self.general_store = self.store
+        self.general_people = self.people.store
+        self.anonymous = False
+        self.dataset_path: Path | None = None
+        self._pick_override: Callable[[str], Path | None] | None = None  # tests choose paths
+        # Reset (delete all LAICA data): tests answer the dialog (typed word, keep models) and
+        # replace quitting the app.
+        self._reset_override: Callable[[], tuple[str, bool] | None] | None = None
+        self._quit: Callable[[], None] = lambda: QApplication.instance().quit()  # type: ignore[union-attr]
+        self.reset_result: list[str] = []
         self.people.on_changed = self._refresh_people
         self._consent_override: bool | None = None  # tests answer the consent dialog
         self._last_person_filter: PersonFilter | None = None
@@ -423,6 +434,15 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         r.register("file.open", "Open folder…", ["Mod+O"], [G, L], self.choose_folder, group="File")
         r.register("file.open_recent", "Open recent folder…", ["Mod+Shift+O"], [G, L], self.popup_recent,
                    group="File")
+        # Feature 013 (specs/013-anonymous-mode/contracts/keyboard-shortcuts.md)
+        r.register("file.open_anonymous", "Open folder anonymously…", ["Mod+Alt+O"], [G, L],
+                   self.open_anonymous_folder, group="File")
+        r.register("file.open_dataset", "Open anonymous dataset…", ["Mod+Alt+Shift+O"], [G, L],
+                   lambda: self.open_anonymous_dataset(), group="File")
+        r.register("file.delete_dataset", "Delete this anonymous dataset…", ["Mod+Alt+Shift+Delete"], [G, L],
+                   self.delete_anonymous_dataset, group="File")
+        r.register("app.delete_all_data", "Delete all LAICA data…", ["Mod+Alt+Shift+R"], [G, L],
+                   self.delete_all_data, group="File")
         r.register("file.reveal", reveal.reveal_label(), ["Mod+Shift+F"], [G, L], self.reveal_current,
                    group="File")
         r.register("file.copy_path", "Copy file path", ["Mod+Shift+C"], [G, L], self.copy_current_path,
@@ -634,6 +654,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                    group="View")
         r.register("status.folder", "Folder details", ["Mod+Shift+L"], [G, L], lambda: self.status.show_folder(),
                    group="View")
+        r.register("status.anonymous", "Anonymous session details", ["Mod+Shift+Y"], [G, L],
+                   lambda: self.status.show_anonymous(), group="View")
         r.register("status.progress", "Culling progress details", ["Mod+Shift+I"], [G, L],
                    lambda: self.status.show_progress(), group="View")
         r.register("status.tasks", "Background work details", ["Mod+Shift+J"], [G, L],
@@ -736,12 +758,16 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                    group="Comparison")
 
         self.add_menu_action("File", "file.open")
+        self.add_menu_action("File", "file.open_anonymous")
+        self.add_menu_action("File", "file.open_dataset")
+        self.add_menu_action("File", "file.delete_dataset")
         self.recent_menu = self.menus["File"].addMenu("Open Recent")
         self.recent_menu.setToolTipsVisible(True)
         self.recent_menu.aboutToShow.connect(self._build_recent_menu)
         self.menus["File"].addSeparator()
         self.add_menu_action("File", "file.export")
         self.add_menu_action("File", "file.reset_folder")
+        self.add_menu_action("File", "app.delete_all_data")
         self.menus["File"].addSeparator()
         self.add_menu_action("File", "file.reveal")
         self.add_menu_action("File", "file.copy_path")
@@ -877,6 +903,32 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
 
     # -- starting over -----------------------------------------------------------------------
 
+    def delete_all_data(self) -> None:
+        """Delete everything LAICA created on this computer (reset), after a warning and the typed
+        confirmation; LAICA closes afterwards."""
+        from laica.platform import app_files
+        from laica.ui.reset_dialog import ResetDialog
+
+        if self._reset_override is not None:
+            answer = self._reset_override()
+        else:
+            dialog = ResetDialog(self, app_files.inventory())
+            accepted = dialog.exec() == ResetDialog.DialogCode.Accepted
+            answer = (dialog.typed, dialog.keep_models.isChecked()) if accepted else None
+            dialog.deleteLater()
+        if answer is None or not ResetDialog.confirmed(answer[0]):
+            return
+        typed, keep_models = answer
+        self.shutdown()  # stops the work and closes the people store (and an anonymous dataset)
+        self.general_store.close()
+        problems = app_files.delete_all(typed, keep_models=keep_models)
+        text = ("All LAICA data was deleted. LAICA closes now; the next start begins fresh."
+                if not problems else "Some files could not be deleted:\n" + "\n".join(problems[:8]))
+        if self._reset_override is None:
+            QMessageBox.information(self, "LAICA reset", text)
+        self.reset_result = problems
+        self._quit()
+
     def ask_reset_folder(self, folder: Path) -> bool:
         box = QMessageBox(QMessageBox.Icon.Warning, "Clear culling progress",
                           f"Clear everything LAICA knows about “{folder.name}”?\n\n"
@@ -910,7 +962,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             keys.append(cache_key(folder / src.name, src.size_bytes, src.mtime_ns))
         from laica.imaging.thumbnail_cache import ThumbnailCache
 
-        ThumbnailCache(Path(self.thumb_cache_dir), memory_bytes=0).discard(keys)
+        if self.thumb_cache_dir is not None:  # None: anonymous session, nothing on disk (feature 013)
+            ThumbnailCache(Path(self.thumb_cache_dir), memory_bytes=0).discard(keys)
         for k in keys:
             self.thumb_memory.discard(k)
         self.store.forget_folder(folder)
@@ -1115,7 +1168,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                                 on_suggestions=self.suggestion_settings_changed,
                                 on_subjects=self.set_subjects_enabled,
                                 on_setting=self.apply_setting,
-                                on_download_models=lambda: self.offer_model_download())
+                                on_download_models=lambda: self.offer_model_download(),
+                                on_delete_all=self.delete_all_data)
         self.registry.attach(dialog)
         dialog.exec()
         if self.stack.currentIndex() == LOUPE_PAGE:

@@ -33,7 +33,14 @@ folder only after you have reviewed and confirmed a list of them.
     (`2026-06-01_0001_DSCF1234.RAF`); files in the shoot folder are never renamed.
 - **Only two modules move or remove files**: `src/laica/core/finalize.py` and
   `src/laica/core/export.py`, with its file operations in `src/laica/platform/fs_move.py`. A lint
-  rule and a test enforce it.
+  rule and a test enforce it. (LAICA's own files are the exception: the thumbnail cache, an
+  anonymous dataset that you delete from LAICA, and Settings ▸ Storage ▸ "Delete all LAICA data",
+  which lists every file LAICA created and deletes them after you type "confirm".)
+- **Anonymous mode keeps a shoot apart.** A folder opened anonymously is stored only in one
+  dataset file at a place you choose; nothing goes into LAICA's catalog, people database or
+  caches, and nothing from them is used. Delete the file (or use "Delete this anonymous dataset")
+  and LAICA keeps nothing of the shoot. A test checks LAICA's folders byte for byte after an
+  anonymous session.
 - **Originals are never modified.** Marks and ratings live in LAICA's own catalog in the per-user
   data folder, not in your photo folders.
 - **Faces stay on your computer.** Face recognition (find the people in a shoot, filter by person)

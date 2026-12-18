@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from laica.core.anonymous import META_SCHEMA
 from laica.core.folders import Scope, in_scope
 from laica.core.models import (
     RESTORE_MATCH_THRESHOLD,
@@ -343,11 +344,24 @@ class _ReadOnlyConnection:
         return _EmptyCursor()
 
 
-class SessionStore:
-    """Thread-safe access to the sessions database (one connection, guarded by a lock)."""
+# Feature 013: settings about which folders were used; an anonymous dataset never takes them from
+# the general catalog (data-model.md "Settings overlay").
+FOLDER_SETTINGS = frozenset({"recent.folders", "export.last_target_parent"})
 
-    def __init__(self, db_path: Path) -> None:
+
+class SessionStore:
+    """Thread-safe access to the sessions database (one connection, guarded by a lock).
+
+    Feature 013: ``anonymous`` opens an anonymous dataset file (rollback journal, ``secure_delete``,
+    ``dataset_meta``: one file at rest). ``settings_from`` is a store whose settings serve as
+    starting values; it is only ever read, and never for the folder settings.
+    """
+
+    def __init__(self, db_path: Path, *, anonymous: bool = False,
+                 settings_from: SessionStore | None = None) -> None:
         self.db_path = Path(db_path)
+        self.anonymous = anonymous
+        self.settings_from = settings_from
         self.read_only = False
         self._lock = threading.RLock()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -365,8 +379,14 @@ class SessionStore:
             conn = sqlite3.connect(uri, uri=True, check_same_thread=False, isolation_level=None)
             self.read_only = True
         else:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
+            if self.anonymous:  # one file at rest, freed pages overwritten (research A3)
+                conn.execute("PRAGMA journal_mode=DELETE")
+                conn.execute("PRAGMA synchronous=FULL")
+                conn.execute("PRAGMA secure_delete=ON")
+                conn.execute(META_SCHEMA)
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(_SCHEMA)
             _migrate_v4(conn)
             _migrate_v7(conn)
@@ -1230,6 +1250,8 @@ class SessionStore:
             row = self._conn.execute("SELECT value FROM preference WHERE key=?", (key,)).fetchone()
         if row is not None:
             return str(row["value"])
+        if self.settings_from is not None and key not in FOLDER_SETTINGS:
+            return self.settings_from.get_setting(key)  # read only (feature 013)
         return SETTING_DEFAULTS.get(key)
 
     def set_setting(self, key: str, value: str) -> None:

@@ -22,6 +22,8 @@ ALLOWED = {
     SRC / "core" / "export.py",
     SRC / "platform" / "fs_move.py",
     SRC / "imaging" / "thumbnail_cache.py",  # its own cache directory only
+    SRC / "core" / "anonymous.py",  # feature 013: identified anonymous dataset files only
+    SRC / "platform" / "app_files.py",  # reset: what LAICA created in its own folders, after "confirm"
 }
 
 

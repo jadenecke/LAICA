@@ -432,3 +432,5 @@ class ViewerMixin(WindowBase):
         if self._raw_dev is not None:
             self._raw_dev.shutdown()
         self.people.store.close()
+        if self.anonymous:  # feature 013: the dataset file is complete and alone on disk now
+            self.store.close()

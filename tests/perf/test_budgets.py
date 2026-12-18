@@ -124,6 +124,30 @@ def test_012_p1_tree_first_thumbnails(perf_window: MainWindow, big_tree: Path) -
     assert elapsed <= 3.0, f"first thumbnails after {elapsed:.2f}s"
 
 
+def test_013_p1_anonymous_first_thumbnails(perf_window: MainWindow, big_folder: Path,
+                                           tmp_path: Path) -> None:
+    """SC-004: an anonymous session (no disk thumbnail cache, rollback journal) shows its first
+    thumbnails within the P1 budget."""
+    w = perf_window
+    dataset = tmp_path / "vault" / "perf.laica"
+    answers = [big_folder, dataset]
+    w._pick_override = lambda _title: answers.pop(0)
+    t0 = time.perf_counter()
+    w.open_anonymous_folder()
+    _wait_until(lambda: w.session is not None and w.model.rowCount() > 0)
+
+    def first_screen_ready() -> bool:
+        keys = w.gallery.list.visible_keys()
+        return bool(keys) and all(k in w.model.thumbs for k in keys)
+
+    _wait_until(first_screen_ready)
+    elapsed = time.perf_counter() - t0
+    _wait_until(lambda: w.metadata_settled, timeout=120)
+    assert w.anonymous and w.thumb_cache_dir is None
+    RESULTS["013 P1 first thumbnails (anonymous)"] = f"{elapsed:.2f} s"
+    assert elapsed <= 3.0, f"first thumbnails after {elapsed:.2f}s"
+
+
 def _open_loupe_warm(qtbot, w: MainWindow, folder: Path) -> None:  # noqa: ANN001
     if w.session is None:
         w.open_folder(folder)

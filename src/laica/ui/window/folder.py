@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
-from laica.core import recent
+from laica.core import anonymous, recent
 from laica.core.faces import PersonFilter
 from laica.core.folders import Scope, heading_name
 from laica.core.grouping import Grouping, suggest
@@ -33,6 +33,7 @@ from laica.core.models import (
     SessionMatch,
     SortOrder,
 )
+from laica.core.people_store import PeopleStore
 from laica.core.recent import RecentFolder
 from laica.core.scanner import FolderUnavailableError, ScanResult, diff_scan, scan_tree
 from laica.core.session_store import SessionStore
@@ -44,6 +45,7 @@ from laica.imaging.decode_pool import (
 from laica.imaging.prefetch import Priority, tagged
 from laica.imaging.previews import PreviewImage, load_preview
 from laica.imaging.thumbnail_cache import THUMB_EDGE, cache_key
+from laica.platform.paths import app_cache_dir
 from laica.ui.qt_util import packed_to_qimage, pil_to_qimage, run_in_thread
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.window.base import WindowBase
@@ -76,15 +78,20 @@ class FolderMixin(WindowBase):
         if folder:
             self.open_folder(Path(folder))
 
-    def open_folder(self, folder: Path, *, scope: Scope | None = None, large_ok: bool = False) -> None:
+    def open_folder(self, folder: Path, *, scope: Scope | None = None, large_ok: bool = False,
+                    dataset: Path | None = None) -> None:
         """Open ``folder``. Feature 012: with its subfolders unless the preference
         ``folders.subfolders`` is off or ``scope`` says otherwise for this opening; a tree of more
-        than ``LARGE_TREE`` photos asks first unless ``large_ok``."""
+        than ``LARGE_TREE`` photos asks first unless ``large_ok``. Feature 013: with ``dataset``,
+        as an anonymous session stored only in that dataset file; without it, a running anonymous
+        session ends and the general catalog is used again."""
+        self.flush_metadata(background=False)
+        self._save_view_state()
+        if dataset is not None or self.anonymous:
+            self._switch_stores(dataset)
         chosen = scope if scope is not None else (
             Scope.TREE if self.store.get_bool("folders.subfolders") else Scope.TOP)
         self.scope = chosen
-        self.flush_metadata(background=False)
-        self._save_view_state()
         self._generation += 1
         gen = self._generation
         self.jobs.clear()
@@ -174,8 +181,9 @@ class FolderMixin(WindowBase):
         root_name = session.folder_path.name
         self.gallery.list.folder_title = lambda path: heading_name(path, root_name)  # feature 012
         self._close_restore_banner()
-        self.setWindowTitle(f"{session.folder_path.name} — LAICA")
-        self._remember_recent(session.folder_path)
+        self.setWindowTitle(f"{session.folder_path.name} — LAICA" + (" — Anonymous" if self.anonymous else ""))
+        if not self.anonymous:  # feature 013: an anonymous folder is never listed anywhere
+            self._remember_recent(session.folder_path)
         self.model.thumbs.clear()
         self.exposure_cache.clear()
         self.screen_cache.clear()
@@ -377,8 +385,8 @@ class FolderMixin(WindowBase):
 
     def _maybe_offer_restore(self) -> None:
         session = self.session
-        if session is None or self.restore_banner is not None or self.store.read_only:
-            return
+        if session is None or self.restore_banner is not None or self.store.read_only or self.anonymous:
+            return  # feature 013: nothing from other sessions flows into an anonymous one
         if session.restore_decision is not RestoreDecision.NONE:
             return
         if any(it.mark is not Mark.NONE or it.rating for it in session.items):
@@ -441,7 +449,7 @@ class FolderMixin(WindowBase):
         self.store.set_setting("recent.folders", recent.serialise(entries))
 
     def _remember_recent(self, folder: Path) -> None:
-        if not self.store.read_only:
+        if not self.store.read_only and not self.anonymous:
             self._save_recent(recent.add(self.recent_folders(), str(folder), datetime.now(), SessionStore.key))
 
     def _build_recent_menu(self) -> None:
@@ -506,6 +514,160 @@ class FolderMixin(WindowBase):
                 self.set_empty_message(f"{self.welcome_text()}\n\nLast folder not available:\n{folder}")
 
         run_in_thread(self.bridge, folder.is_dir, done)
+
+    # -- anonymous sessions (feature 013) ------------------------------------------------
+
+    def _switch_stores(self, dataset: Path | None) -> None:
+        """End the current session's writes, then use ``dataset`` (anonymous) or, with ``None``,
+        the general catalog and people database again (data-model.md "Session mode")."""
+        self._generation += 1  # late results of the old session go nowhere
+        self.jobs.clear()
+        self._flush_descriptors()
+        self.rejects.flush()
+        self.subjects.flush()
+        self.descriptions.flush()
+        self._persist_queue.submit(lambda: None).result()  # every queued write of the old session
+        self.session = None
+        self.history = None
+        self.grouping = None
+        self.model.set_items([])
+        self.thumb_memory.clear()
+        self.model.thumbs.clear()
+        if self.anonymous:
+            self.store.close()
+            self.people.store.close()
+        if dataset is None:
+            self.store = self.general_store
+            self.people.store = self.general_people
+            self.thumb_cache_dir = str(app_cache_dir())
+            self.anonymous, self.dataset_path = False, None
+        else:
+            self.store = SessionStore(dataset, anonymous=True, settings_from=self.general_store)
+            self.people.store = PeopleStore(dataset, embedded=True)
+            self.thumb_cache_dir = None  # thumbnails only in memory (research A6)
+            self.anonymous, self.dataset_path = True, Path(dataset)
+        self.status.set_anonymous(str(self.dataset_path) if self.anonymous else None)
+        self.setWindowTitle("LAICA — Anonymous" if self.anonymous else "LAICA")
+
+    def pick_path(self, title: str, *, folder: bool, save: bool = False, start: str = "",
+                  default: str = "") -> Path | None:
+        """A file or folder chosen in Qt's own dialog (not the platform's, which may remember the
+        place outside LAICA; research A7). Tests replace ``_pick_override``."""
+        if self._pick_override is not None:
+            return self._pick_override(title)
+        dlg = QFileDialog(self, title, start)
+        dlg.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+        dlg.setHistory([])
+        if folder:
+            dlg.setFileMode(QFileDialog.FileMode.Directory)
+            dlg.setOption(QFileDialog.Option.ShowDirsOnly, True)
+        elif save:
+            dlg.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+            dlg.setNameFilter(f"Anonymous datasets (*{anonymous.SUFFIX});;All files (*)")
+            dlg.setDefaultSuffix(anonymous.SUFFIX.lstrip("."))
+            dlg.selectFile(default)
+        else:
+            dlg.setFileMode(QFileDialog.FileMode.ExistingFile)
+            dlg.setNameFilter(f"Anonymous datasets (*{anonymous.SUFFIX});;All files (*)")
+        chosen = dlg.selectedFiles()[0] if dlg.exec() and dlg.selectedFiles() else None
+        dlg.deleteLater()
+        return Path(chosen) if chosen else None
+
+    def open_anonymous_folder(self) -> None:
+        """Mod+Alt+O: a folder, then where its dataset goes; opens it anonymously (US1)."""
+        folder = self.pick_path("Open folder anonymously", folder=True, start=str(Path.home()))
+        if folder is None:
+            return
+        while True:
+            path = self.pick_path("Save the anonymous dataset", folder=False, save=True,
+                                  start=str(Path.home()), default=anonymous.default_name())
+            if path is None:
+                return
+            if not anonymous.location_allowed(path, folder):
+                self.notify("The dataset may not be inside the photo folder: choose another place", 4000)
+                continue
+            if path.exists():
+                try:
+                    anonymous.read_identity(path)
+                except anonymous.NotADatasetError:
+                    self.notify("That file is not an anonymous dataset: choose another name", 4000)
+                    continue
+                if not self.ask_replace_dataset(path):
+                    continue
+            break
+        try:
+            anonymous.create_dataset(path, folder)
+        except (OSError, anonymous.NotADatasetError) as exc:
+            self.notify(f"Could not create the dataset: {exc}", 5000)
+            return
+        self.open_folder(folder, dataset=path)
+
+    def open_anonymous_dataset(self, path: Path | None = None) -> None:
+        """Mod+Alt+Shift+O: continue an anonymous dataset (US3); a moved folder is located."""
+        if path is None:
+            path = self.pick_path("Open anonymous dataset", folder=False, start=str(Path.home()))
+            if path is None:
+                return
+        try:
+            ident = anonymous.read_identity(path)
+        except anonymous.NotADatasetError:
+            self.notify("This is not an anonymous LAICA dataset", 4000)
+            return
+        if ident.newer:
+            self.notify("This dataset was made by a newer LAICA", 4000)
+            return
+        folder = ident.folder
+        if not folder.is_dir():
+            moved = self.pick_path(f"Where is “{folder.name}” now?", folder=True, start=str(Path.home()))
+            if moved is None:
+                return
+            if not anonymous.location_allowed(path, moved):
+                self.notify("The dataset may not be inside the photo folder", 4000)
+                return
+            anonymous.set_folder(path, moved)
+            folder = moved
+        self.open_folder(folder, dataset=path)
+
+    def delete_anonymous_dataset(self) -> None:
+        """Mod+Alt+Shift+Delete (US4): after confirmation, end the session and overwrite and remove
+        its dataset file (contracts/dataset-file.md "Deleting")."""
+        if not self.anonymous or self.dataset_path is None:
+            self.notify("No anonymous dataset is open", 2500)
+            return
+        path = self.dataset_path
+        if not self.ask_delete_dataset(path):
+            return
+        self.watcher.stop()
+        self._switch_stores(None)  # closes the dataset; back to the general catalog
+        try:
+            anonymous.delete_dataset(path)
+        except (OSError, anonymous.NotADatasetError) as exc:
+            self.notify(f"Could not delete the dataset: {exc}", 5000)
+            return
+        self.set_empty_message("The anonymous dataset was deleted.")
+        self.stack.setCurrentIndex(EMPTY_PAGE)
+        self.notify("Anonymous dataset deleted", 3000)
+
+    def ask_delete_dataset(self, path: Path) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Warning, "Delete anonymous dataset",
+                          f"Delete “{path.name}”?\n\nEverything LAICA kept about this shoot (decisions, groups, "
+                          "analysis, faces and names) is overwritten and removed. Your photos are not touched. "
+                          "This cannot be undone.\n\nOn SSDs and some file systems old copies of the data "
+                          "can remain on the disk until it is reused; an encrypted drive protects them.",
+                          parent=self)
+        ok = box.addButton("Delete dataset", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def ask_replace_dataset(self, path: Path) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Warning, "Replace anonymous dataset",
+                          f"“{path.name}” is an anonymous dataset already.\n\nReplace it with a new, empty one? "
+                          "Everything in it is deleted; nothing is merged.", parent=self)
+        ok = box.addButton("Replace", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is ok
 
     # -- rescans -------------------------------------------------------------------------
 

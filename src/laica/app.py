@@ -48,8 +48,16 @@ def main(argv: list[str] | None = None) -> int:
     window = create_window()
     window.show()
     QTimer.singleShot(0, lambda: window.offer_model_download(startup=True))  # feature 010
+    # Feature 013: --anonymous-dataset FILE continues a dataset (recorded nowhere).
+    dataset = None
+    if "--anonymous-dataset" in argv[1:]:
+        i = argv.index("--anonymous-dataset")
+        dataset = argv[i + 1] if i + 1 < len(argv) else None
+        argv = argv[:i] + argv[i + 2:]
     folder = next((a for a in argv[1:] if not a.startswith("-")), None)
-    if folder:
+    if dataset:
+        window.open_anonymous_dataset(Path(dataset))
+    elif folder:
         window.open_folder(Path(folder))
     elif window.store.get_bool("startup.reopen_last"):
         window.reopen_last_folder()

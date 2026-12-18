@@ -102,6 +102,12 @@ CONTRACT = [
     (G, "Shift+U", "stack.dissolve"), (L, "Shift+U", "stack.dissolve"),
     (G, "Alt+Shift+Down", "stack.next"), (L, "Alt+Shift+Down", "stack.next"),
     (G, "Alt+Shift+Up", "stack.prev"), (L, "Alt+Shift+Up", "stack.prev"),
+    # Feature 013 (specs/013-anonymous-mode/contracts/keyboard-shortcuts.md)
+    (G, "Mod+Alt+O", "file.open_anonymous"), (L, "Mod+Alt+O", "file.open_anonymous"),
+    (G, "Mod+Shift+Y", "status.anonymous"), (L, "Mod+Shift+Y", "status.anonymous"),
+    (G, "Mod+Alt+Shift+O", "file.open_dataset"), (L, "Mod+Alt+Shift+O", "file.open_dataset"),
+    (G, "Mod+Alt+Shift+Delete", "file.delete_dataset"), (L, "Mod+Alt+Shift+Delete", "file.delete_dataset"),
+    (G, "Mod+Alt+Shift+R", "app.delete_all_data"), (L, "Mod+Alt+Shift+R", "app.delete_all_data"),
     # Feature 012 (specs/012-subfolders/contracts/keyboard-shortcuts.md)
     (G, "Mod+Alt+Down", "folder.next"), (L, "Mod+Alt+Down", "folder.next"),
     (G, "Mod+Alt+Up", "folder.prev"), (L, "Mod+Alt+Up", "folder.prev"),

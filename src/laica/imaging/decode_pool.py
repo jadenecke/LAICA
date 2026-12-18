@@ -72,7 +72,23 @@ class ThumbnailResult:
 _caches: dict[str, ThumbnailCache] = {}
 
 
-def _cache(directory: str) -> ThumbnailCache:
+class _NoDiskCache:
+    """Feature 013 (research A6): anonymous sessions keep thumbnails in memory only; the workers
+    then never read or write a disk cache."""
+
+    def get(self, _key: str) -> None:
+        return None
+
+    def put(self, _key: str, _img: Image.Image) -> None:
+        return None
+
+
+_NO_DISK = _NoDiskCache()
+
+
+def _cache(directory: str | None) -> ThumbnailCache | _NoDiskCache:
+    if directory is None:
+        return _NO_DISK
     cache = _caches.get(directory)
     if cache is None:
         # Disk cache only: the GUI process keeps the in-memory copies.
@@ -94,7 +110,7 @@ def _display_copy(img: Image.Image, box: int) -> PackedImage:
     return pack_rgb32(small)
 
 
-def thumbnail_task(item: Item, folder: Path, cache_dir: str, key: str, box: int) -> ThumbnailResult:
+def thumbnail_task(item: Item, folder: Path, cache_dir: str | None, key: str, box: int) -> ThumbnailResult:
     """Disk-cache lookup, otherwise decode and cache; plus a display-size copy."""
     cache = _cache(cache_dir)
     img = cache.get(key)
@@ -132,7 +148,7 @@ def descriptor_signature(item: Item) -> str:
 
 
 def descriptor_batch_task(
-    items: list[Item], folder: Path, cache_dir: str
+    items: list[Item], folder: Path, cache_dir: str | None
 ) -> list[tuple[str, str, bytes | None]]:
     """Similarity descriptors (feature 003, research G4) from the cached 512 px thumbnails.
 
@@ -163,7 +179,7 @@ def descriptor_batch_task(
 
 
 def panorama_pair_task(
-    pairs: list[tuple[Item, Item]], folder: Path, cache_dir: str
+    pairs: list[tuple[Item, Item]], folder: Path, cache_dir: str | None
 ) -> list[tuple[str, str, str, str, float, float, float]]:
     """Shift between neighbouring photos (feature 004, research T6) from the cached thumbnails.
 

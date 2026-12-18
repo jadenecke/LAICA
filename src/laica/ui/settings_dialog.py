@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 from laica.core.models import THUMBNAIL_MAX, THUMBNAIL_MIN, THUMBNAIL_STEP
 from laica.core.session_store import SessionStore
 
-PAGES = ("General", "View", "Comparison", "Finish", "Suggestions", "AI and people")
+PAGES = ("General", "View", "Comparison", "Finish", "Suggestions", "AI and people", "Storage")
 
 
 def _hint(text: str, indent: int = 28) -> QLabel:
@@ -54,8 +54,10 @@ class SettingsDialog(QDialog):
                  on_suggestions: Callable[[], None] | None = None,
                  on_subjects: Callable[[bool], None] | None = None,
                  on_setting: Callable[[str], None] | None = None,
-                 on_download_models: Callable[[], None] | None = None) -> None:
+                 on_download_models: Callable[[], None] | None = None,
+                 on_delete_all: Callable[[], None] | None = None) -> None:
         super().__init__(parent)
+        self.on_delete_all = on_delete_all
         self.store = store
         self.on_suggestions = on_suggestions or (lambda: None)
         self.on_setting = on_setting or (lambda _key: None)
@@ -85,6 +87,7 @@ class SettingsDialog(QDialog):
         self._finish()
         self._suggestions()
         self._ai(on_toggle_faces, on_clear_people, on_subjects)
+        self._storage()
         self.nav.setCurrentRow(0)
 
         row = QHBoxLayout()
@@ -315,6 +318,41 @@ class SettingsDialog(QDialog):
         if self.on_download_models is not None:
             self.on_download_models()
         self._show_models_status()
+
+    def _storage(self) -> None:
+        """Every file and folder LAICA created on this computer, and deleting them all (reset)."""
+        from laica.platform import app_files
+        from laica.platform.reveal import reveal
+        from laica.ui.reset_dialog import files_tree
+
+        lay = self._page("Storage")
+        lay.addWidget(_hint("LAICA writes only these files, in its own folders (never into your photo "
+                            "folders). Anonymous datasets are stored where you saved them and are not "
+                            "listed here.", 0))
+        files = app_files.inventory()
+        self.storage_tree = files_tree(files)
+        lay.addWidget(self.storage_tree, 1)
+        ours = sum(f.size for f in files if f.ours)
+        lay.addWidget(_hint(f"Together {app_files.human_size(ours)}.", 0))
+        row = QHBoxLayout()
+        for label, folder in (("Show data folder", app_files.folders()[0]),
+                              ("Show cache folder", app_files.folders()[1])):
+            b = QPushButton(label)
+            b.clicked.connect(lambda _c=False, f=folder: reveal(f))
+            row.addWidget(b)
+        row.addStretch(1)
+        self.delete_all_button = QPushButton("Delete all LAICA data…")
+        self.delete_all_button.setToolTip("Reset LAICA completely: asks first, then deletes the files listed here")
+        if self.on_delete_all is not None:
+            on_delete_all = self.on_delete_all
+
+            def delete_all() -> None:
+                self.accept()
+                on_delete_all()
+
+            self.delete_all_button.clicked.connect(delete_all)
+        row.addWidget(self.delete_all_button)
+        lay.addLayout(row)
 
     def _ai(self, on_toggle_faces: Callable[[], None] | None, on_clear_people: Callable[[], None] | None,
             on_subjects: Callable[[bool], None] | None) -> None:

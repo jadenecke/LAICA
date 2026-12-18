@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from laica.core.anonymous import META_SCHEMA
 from laica.core.models import ExampleFace, Face, FaceState, Person
 
 PEOPLE_SCHEMA_VERSION = 1
@@ -97,8 +98,13 @@ def name_key(name: str) -> str:
 
 
 class PeopleStore:
-    def __init__(self, path: Path) -> None:
+    """Faces and people. Feature 013: ``embedded`` keeps the tables inside an anonymous dataset file
+    (rollback journal; the schema version in ``dataset_meta``, since ``user_version`` belongs to
+    the catalog)."""
+
+    def __init__(self, path: Path, *, embedded: bool = False) -> None:
         self.path = Path(path)
+        self.embedded = embedded
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._conn = self._connect()
@@ -106,13 +112,22 @@ class PeopleStore:
     # -- connection ------------------------------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=30)
+        if self.embedded:
+            conn.execute("PRAGMA journal_mode=DELETE")
+            conn.execute("PRAGMA synchronous=FULL")
+        else:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA secure_delete=ON")  # removed rows are overwritten (FR-019)
         conn.execute("PRAGMA foreign_keys=ON")
         conn.executescript(_SCHEMA)
-        conn.execute(f"PRAGMA user_version = {PEOPLE_SCHEMA_VERSION}")
+        if self.embedded:
+            conn.execute(META_SCHEMA)
+            conn.execute("INSERT INTO dataset_meta(key, value) VALUES ('people_schema', ?) "
+                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(PEOPLE_SCHEMA_VERSION),))
+        else:
+            conn.execute(f"PRAGMA user_version = {PEOPLE_SCHEMA_VERSION}")
         conn.row_factory = sqlite3.Row
         return conn
 

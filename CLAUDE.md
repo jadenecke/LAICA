@@ -14,8 +14,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 `specs/006-reject-suggestions/`), 007 (subjects and objects; `specs/007-object-recognition/`),
 008 (cleanup and polish; `specs/008-cleanup-polish/`), 009 (finish and export;
 `specs/009-finish-and-export/`), 010 (image descriptions; `specs/010-image-descriptions/`), 011
-(content-aware grouping; `specs/011-content-grouping/`) and 012 (subfolders;
-`specs/012-subfolders/`) are implemented.
+(content-aware grouping; `specs/011-content-grouping/`), 012 (subfolders;
+`specs/012-subfolders/`) and 013 (anonymous mode; `specs/013-anonymous-mode/`) are implemented.
 
 ## Environment and commands
 
@@ -206,6 +206,19 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   `folders.subfolders` off, or "Only this folder") subfolder rows are not loaded, not missing, not
   pruned. The watcher polls every scanned directory. `folder.next` / `folder.prev`
   (`folder_step` in `ui/window/decisions.py`).
+- Feature 013 (anonymous mode): an **anonymous dataset** is one SQLite file chosen by the user
+  (`core/anonymous.py`: identity in `dataset_meta`, `create_dataset`, `read_identity`,
+  `set_folder` re-keys a moved folder, `delete_dataset`). It holds the catalog schema
+  (`SessionStore(path, anonymous=True, settings_from=general)`: rollback journal, `secure_delete`;
+  settings read from the general store as starting values, never `FOLDER_SETTINGS`) and the people
+  tables (`PeopleStore(path, embedded=True)`). The window keeps `general_store` / `general_people`
+  and `_switch_stores` (in `ui/window/folder.py`) swaps `self.store`, `self.people.store` and
+  `thumb_cache_dir = None` (workers decode without a disk cache); every controller reads
+  `window.store` at call time, so features need no anonymous code. Guards: no recent folders, no
+  moved-folder restore. **Any new writer to LAICA's data or cache folders must go through
+  `self.store` or be listed in `specs/013-anonymous-mode/contracts/trace-guarantees.md`;
+  `tests/ui/test_anonymous_mode.py` snapshots both folders byte for byte.** Dialogs for datasets
+  use Qt's own dialog (`pick_path`, `_pick_override` in tests).
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.
@@ -216,7 +229,11 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   a parent lists its subfolders' photos.
 - Only `core/finalize.py` and `core/export.py` (through `platform/fs_move.py`, which only
   `export.py` may import) may remove or move files (ruff `banned-api`, plus
-  `tests/unit/test_removal_isolation.py`). Never write into the user's photo folders; the export
+  `tests/unit/test_removal_isolation.py`). Exceptions for LAICA's own files only:
+  `imaging/thumbnail_cache.py` (its cache folder), `core/anonymous.py` (files identified as
+  anonymous datasets) and `platform/app_files.py` (the reset: only the names LAICA creates in its
+  data and cache folders, after the typed word "confirm"); user decisions 2026-12-18. A new file
+  LAICA writes to its folders must be added to `app_files._DATA` / `_CACHE` (Settings ▸ Storage). Never write into the user's photo folders; the export
   writes only into the target the user confirmed.
 - Every user action needs a shortcut registered in `ui/shortcuts.py`'s registry (one meaning per
   context; contexts G, L, C comparison, F Finish, R restore). `tests/ui/test_shortcut_contract.py`

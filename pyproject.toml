@@ -85,6 +85,10 @@ ignore = ["E501"]  # long lines are handled by the formatter
 "src/laica/platform/fs_move.py" = ["TID251"]
 # Caches in the per-user cache directory (never the photo folder) may replace their own files.
 "src/laica/imaging/thumbnail_cache.py" = ["TID251"]
+# LAICA's own files only (user decisions 2026-12-18): identified anonymous datasets, and the reset
+# that deletes what LAICA created in its per-user folders after the typed confirmation.
+"src/laica/core/anonymous.py" = ["TID251"]
+"src/laica/platform/app_files.py" = ["TID251"]
 # Tests create and clean up their own temporary files and use the trash backends directly.
 "tests/**" = ["TID251"]
 

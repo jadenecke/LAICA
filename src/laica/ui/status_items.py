@@ -202,6 +202,13 @@ class StatusPanel(QWidget):
         self.tasks_item.clicked.connect(self.show_tasks)
         lay.addWidget(self.tasks_bar)
         lay.addWidget(self.tasks_item)
+        # Feature 013: shown during an anonymous session
+        self.anonymous_item = StatusItem("Anonymous session: stored only in its dataset file (click for details)")
+        self.anonymous_item.setText("◐  Anonymous")
+        self.anonymous_item.clicked.connect(self.show_anonymous)
+        self.anonymous_item.hide()
+        lay.addWidget(self.anonymous_item)
+        self.dataset_path = ""
         self.folder_item = StatusItem("The open folder (click for details)")
         self.folder_item.clicked.connect(self.show_folder)
         lay.addWidget(self.folder_item)
@@ -434,6 +441,32 @@ class StatusPanel(QWidget):
             popup.lay.addWidget(note)
         self._key_note(popup, "status.folder")
         popup.show_above(self.folder_item)
+
+    def set_anonymous(self, dataset: str | None) -> None:
+        """Feature 013: the "Anonymous" item while a dataset is open (``None``: normal session)."""
+        self.dataset_path = dataset or ""
+        self.anonymous_item.setVisible(dataset is not None)
+
+    def show_anonymous(self) -> None:
+        if not self.dataset_path:
+            return
+        popup = self._open("anonymous", "Anonymous session", self.anonymous_item)
+        for text, dim in (
+            ("Everything about this folder is stored only in its dataset file:", False),
+            (self.dataset_path, True),
+            ("Nothing goes into LAICA's general catalog, the people database or the thumbnail cache, "
+             "and nothing from them is used here. Deleting the dataset file removes what LAICA kept "
+             "of this shoot.", True),
+        ):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            label.setMaximumWidth(420)
+            if dim:
+                label.setObjectName("dim")
+                label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            popup.lay.addWidget(label)
+        self._key_note(popup, "status.anonymous")
+        popup.show_above(self.anonymous_item)
 
     def show_progress(self) -> None:
         popup = self._open("progress", "Culling progress", self.counts_item)

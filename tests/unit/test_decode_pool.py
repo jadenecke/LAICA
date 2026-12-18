@@ -98,3 +98,24 @@ def test_descriptor_batch_task(tmp_path: Path) -> None:
     assert rows[1][2] is None
     # The thumbnail was cached: a second run gives the same descriptor.
     assert descriptor_batch_task([good], folder, str(tmp_path / "cache"))[0][2] == rows[0][2]
+
+
+def test_no_cache_dir_keeps_everything_in_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Feature 013 (research A6): anonymous sessions pass no cache directory; nothing is written."""
+    from laica.imaging.decode_pool import descriptor_batch_task
+    from tests.helpers.files import item_from_files
+    from tests.helpers.scenes import scene
+
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("LAICA_CACHE_DIR", str(cache_root))
+    folder = tmp_path / "shoot"
+    folder.mkdir()
+    scene("bird", 1).save(folder / "good.jpg", quality=90)
+    good = item_from_files(folder, "good")
+    src = good.preview_source
+    key = cache_key(folder / src.name, src.size_bytes, src.mtime_ns)
+    res = thumbnail_task(good, folder, None, key, 160)
+    assert res.state is PreviewState.READY and res.thumb is not None
+    assert descriptor_batch_task([good], folder, None)[0][2] is not None
+    assert not cache_root.exists() or not any(cache_root.rglob("*"))
+    assert sorted(p.name for p in folder.iterdir()) == ["good.jpg"]

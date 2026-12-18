@@ -229,6 +229,27 @@ both. {key:cull.finish_group} finishes just the current group once all its photo
 rejected — handy when you cull group by group. Photos from subfolders are exported as if they came
 from one folder; their group names tell which folder they came from.</p>
 
+<h3>11. Anonymous mode</h3>
+<p>{key:file.open_anonymous} opens a folder <b>anonymously</b>: you choose where its dataset file
+goes (for example an encrypted drive, not inside the photo folder). Everything LAICA learns about
+the shoot — decisions, groups, analysis, faces and names, the export log — is kept only in that one
+file. Nothing goes into LAICA's general catalog, the people database or the thumbnail cache, and
+nothing from them is used: no earlier decisions, no names from other folders, no recent-folders
+entry. Your normal settings apply; settings you change here stay in the dataset.
+{key:file.open_dataset} continues a dataset later (if the folder moved, LAICA asks where it is
+now). {key:file.delete_dataset} ends it: the file is overwritten and removed, and LAICA keeps
+nothing of the shoot. {key:status.anonymous} shows where the dataset is.</p>
+<p>What LAICA cannot control: photos moved to the Trash by Finish, the system's search index and
+memory swap, and recent-items lists of the operating system. On SSDs and some file systems,
+overwritten data can remain on the disk until it is reused; an encrypted drive protects it. LAICA
+does not encrypt the dataset itself.</p>
+
+<h3>12. What LAICA stores</h3>
+<p>Settings ▸ Storage lists every file LAICA created on this computer — the catalog, the people
+database, downloaded models and the caches — with size and location. {key:app.delete_all_data}
+deletes all of them after you type <b>confirm</b> (the downloaded models can be kept); LAICA
+closes and starts fresh next time. Your photos and anonymous datasets are not touched.</p>
+
 <p>All shortcuts: {key:help.reference} (searchable) or {key:help.shortcuts} (quick sheet).</p>
 """
 
