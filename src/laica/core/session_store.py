@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from laica.core.anonymous import META_SCHEMA
+from laica.core.anonymous import META_SCHEMA, THUMB_SCHEMA
 from laica.core.folders import Scope, in_scope
 from laica.core.models import (
     RESTORE_MATCH_THRESHOLD,
@@ -370,7 +370,10 @@ class SessionStore:
     # -- connection ----------------------------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None)
+        # Anonymous datasets are shared with worker processes writing thumbnails: wait for their
+        # short write locks instead of failing (feature 013).
+        conn = sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None,
+                               timeout=30 if self.anonymous else 5)
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             # Newer schema: never overwrite it; open read-only and let the UI warn.
@@ -384,6 +387,7 @@ class SessionStore:
                 conn.execute("PRAGMA synchronous=FULL")
                 conn.execute("PRAGMA secure_delete=ON")
                 conn.execute(META_SCHEMA)
+                conn.execute(THUMB_SCHEMA)
             else:
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.execute("PRAGMA synchronous=NORMAL")

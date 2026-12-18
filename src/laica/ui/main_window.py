@@ -332,6 +332,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             "Recognising subjects and objects": self._subjects_waiting,
             "Checking sharpness and exposure": self._quality_waiting,
             "Describing photos": self._descriptions_waiting,
+        }, totals={
+            "Reading photo details": lambda: sum(1 for it in self.model.items if not it.missing),
         })
         self._task_timer = QTimer(self)
         self._task_timer.setInterval(300)
@@ -960,9 +962,12 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         for it in self.model.items:
             src = it.preview_source
             keys.append(cache_key(folder / src.name, src.size_bytes, src.mtime_ns))
-        from laica.imaging.thumbnail_cache import ThumbnailCache
+        from laica.core import anonymous
+        from laica.imaging.thumbnail_cache import DatasetThumbCache, ThumbnailCache
 
-        if self.thumb_cache_dir is not None:  # None: anonymous session, nothing on disk (feature 013)
+        if self.thumb_cache_dir is not None and self.thumb_cache_dir.startswith(anonymous.THUMB_PREFIX):
+            DatasetThumbCache(Path(self.thumb_cache_dir[len(anonymous.THUMB_PREFIX):])).discard(keys)
+        elif self.thumb_cache_dir is not None:
             ThumbnailCache(Path(self.thumb_cache_dir), memory_bytes=0).discard(keys)
         for k in keys:
             self.thumb_memory.discard(k)

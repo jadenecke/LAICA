@@ -233,7 +233,8 @@ from one folder; their group names tell which folder they came from.</p>
 <p>{key:file.open_anonymous} opens a folder <b>anonymously</b>: you choose where its dataset file
 goes (for example an encrypted drive, not inside the photo folder). Everything LAICA learns about
 the shoot — decisions, groups, analysis, faces and names, the export log — is kept only in that one
-file. Nothing goes into LAICA's general catalog, the people database or the thumbnail cache, and
+file, together with the thumbnails (so a slow photo drive is read only once; about 50 kB per
+photo). Nothing goes into LAICA's general catalog, the people database or the thumbnail cache, and
 nothing from them is used: no earlier decisions, no names from other folders, no recent-folders
 entry. Your normal settings apply; settings you change here stay in the dataset.
 {key:file.open_dataset} continues a dataset later (if the folder moved, LAICA asks where it is

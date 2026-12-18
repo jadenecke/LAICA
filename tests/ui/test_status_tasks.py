@@ -69,3 +69,19 @@ def test_box_lists_waiting_steps(qtbot, window: MainWindow) -> None:  # noqa: AN
     window.status.set_tasks([], [Stage("Recognising subjects and objects", "waiting")])
     assert not window.status.tasks_item.isHidden()
     assert window.status.tasks_item.text().startswith("⟳  Waiting: Recognising subjects")
+
+
+def test_a_total_counts_earlier_progress() -> None:
+    """A reopened folder: 275 of 6,000 photos were read before; the step shows 275 done."""
+    from laica.ui.status_items import TaskTracker
+
+    pending = {"a": 5725}
+    t = TaskTracker({"Details": lambda: pending["a"]}, totals={"Details": lambda: 6000})
+    (task,) = t.update()
+    assert (task.done, task.total) == (275, 6000)
+    pending["a"] = 5625
+    (task,) = t.update()
+    assert (task.done, task.total) == (375, 6000)
+    pending["a"] = 0
+    assert t.update() == []
+    assert [(s.done, s.total) for s in t.stages()] == [(6000, 6000)]

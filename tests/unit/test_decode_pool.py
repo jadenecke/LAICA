@@ -163,3 +163,36 @@ def _alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     return True
+
+
+def test_anonymous_thumbnails_live_in_the_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Feature 013 (revised): thumbnails are kept inside the dataset file, read once from the photo
+    drive, and nothing goes to the cache folder; a deleted dataset is never re-created."""
+    from laica.core import anonymous
+    from tests.helpers.files import item_from_files
+    from tests.helpers.scenes import scene
+
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("LAICA_CACHE_DIR", str(cache_root))
+    folder = tmp_path / "shoot"
+    folder.mkdir()
+    scene("bird", 1).save(folder / "good.jpg", quality=90)
+    good = item_from_files(folder, "good")
+    src = good.preview_source
+    key = cache_key(folder / src.name, src.size_bytes, src.mtime_ns)
+    dataset = tmp_path / "vault" / "d.laica"
+    anonymous.create_dataset(dataset, folder)
+    spec = anonymous.THUMB_PREFIX + str(dataset)
+    assert thumbnail_task(good, folder, spec, key, 160).thumb is not None
+    (folder / "good.jpg").unlink()  # only the dataset can serve the second request
+    again = thumbnail_task(good, folder, spec, key, 160)
+    assert again.state is PreviewState.READY and again.thumb is not None
+    assert not cache_root.exists() or not any(cache_root.rglob("*"))
+    assert sorted(p.name for p in dataset.parent.iterdir()) == [dataset.name]
+    anonymous.delete_dataset(dataset)
+    from PIL import Image
+
+    from laica.imaging.thumbnail_cache import DatasetThumbCache
+
+    DatasetThumbCache(dataset).put("k", Image.new("RGB", (8, 8)))
+    assert not dataset.exists()

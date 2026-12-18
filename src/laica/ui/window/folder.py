@@ -544,7 +544,9 @@ class FolderMixin(WindowBase):
         else:
             self.store = SessionStore(dataset, anonymous=True, settings_from=self.general_store)
             self.people.store = PeopleStore(dataset, embedded=True)
-            self.thumb_cache_dir = None  # thumbnails only in memory (research A6)
+            # Thumbnails inside the dataset file: a slow photo drive is read once (research A6,
+            # revised 2026-12-18 after a 6,000-photo session on a USB drive).
+            self.thumb_cache_dir = anonymous.THUMB_PREFIX + str(Path(dataset).resolve())
             self.anonymous, self.dataset_path = True, Path(dataset)
         self.status.set_anonymous(str(self.dataset_path) if self.anonymous else None)
         self.setWindowTitle("LAICA — Anonymous" if self.anonymous else "LAICA")

@@ -41,7 +41,8 @@ Writers outside the open session, searched in `src/laica` (`SessionStore(`, `Peo
   `descriptions.download_ask` …) are written through the window's current `store`, which is the
   dataset during an anonymous session; controllers read `window.store` at call time.
 - The people controller's store is swapped with the session (`_switch_stores`).
-- Thumbnail disk cache: `thumb_cache_dir` is `None` (workers decode in memory; discard skips disk).
+- Thumbnails: `thumb_cache_dir` is `dataset:<path>`; workers store them in the dataset's
+  `dataset_thumb` table (revised 2026-12-18; nothing in the cache folder).
 - No `QSettings`, no saved window geometry, no log files, no temporary files.
 - Writers to `models/` (model download) and `coreml/` (compiled models) hold no shoot data.
 - File dialogs of the anonymous actions: Qt's own dialog with empty history (research A7); a probe

@@ -24,6 +24,10 @@ DATASET_KIND = "laica-anonymous-dataset"
 FORMAT = 1
 SUFFIX = ".laica"
 META_SCHEMA = "CREATE TABLE IF NOT EXISTS dataset_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+# Thumbnails of the session (512 px JPEG, keyed like the disk cache): kept inside the dataset so a
+# slow photo drive is read once, and they go with the dataset when it is deleted.
+THUMB_SCHEMA = "CREATE TABLE IF NOT EXISTS dataset_thumb (key TEXT PRIMARY KEY, jpeg BLOB NOT NULL)"
+THUMB_PREFIX = "dataset:"  # a thumbnail "cache directory" that means: this dataset file
 _CHUNK = 1 << 20
 
 

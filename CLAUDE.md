@@ -214,7 +214,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   settings read from the general store as starting values, never `FOLDER_SETTINGS`) and the people
   tables (`PeopleStore(path, embedded=True)`). The window keeps `general_store` / `general_people`
   and `_switch_stores` (in `ui/window/folder.py`) swaps `self.store`, `self.people.store` and
-  `thumb_cache_dir = None` (workers decode without a disk cache); every controller reads
+  `thumb_cache_dir = "dataset:<path>"` (workers keep thumbnails in the dataset's `dataset_thumb` table,
+one short connection per call, `imaging/thumbnail_cache.DatasetThumbCache`); every controller reads
   `window.store` at call time, so features need no anonymous code. Guards: no recent folders, no
   moved-folder restore. **Any new writer to LAICA's data or cache folders must go through
   `self.store` or be listed in `specs/013-anonymous-mode/contracts/trace-guarantees.md`;

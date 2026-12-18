@@ -11,10 +11,11 @@ import contextlib
 import hashlib
 import io
 import os
+import sqlite3
 import tempfile
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import TypeVar
 
@@ -85,6 +86,70 @@ def pil_bytes(img: Image.Image) -> int:
 def cache_key(path: Path, size: int, mtime_ns: int) -> str:
     raw = f"{Path(path).resolve()}|{size}|{mtime_ns}".encode()
     return hashlib.sha1(raw).hexdigest()  # noqa: S324 - not security relevant
+
+
+def _jpeg(img: Image.Image) -> tuple[Image.Image, bytes]:
+    if max(img.size) > THUMB_EDGE:
+        img = img.copy()
+        img.thumbnail((THUMB_EDGE, THUMB_EDGE), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=85)
+    return img, buf.getvalue()
+
+
+class DatasetThumbCache:
+    """Feature 013: the thumbnails of an anonymous session, inside its dataset file (one file;
+    nothing in LAICA's cache folder). Every call opens and closes its own short connection, so no
+    worker process keeps the dataset open (it can be closed, moved or deleted at any time);
+    SQLite's locking makes it safe from several processes."""
+
+    def __init__(self, dataset: Path) -> None:
+        self.dataset = Path(dataset)
+
+    @contextlib.contextmanager
+    def _db(self) -> Iterator[sqlite3.Connection]:
+        from laica.core.anonymous import THUMB_SCHEMA
+
+        # mode=rw: never creates the file (a dataset deleted meanwhile must stay deleted)
+        conn = sqlite3.connect(f"{self.dataset.resolve().as_uri()}?mode=rw", uri=True, isolation_level=None,
+                               timeout=30)
+        try:
+            conn.execute("PRAGMA journal_mode=DELETE")
+            conn.execute("PRAGMA secure_delete=ON")
+            conn.execute(THUMB_SCHEMA)
+            yield conn
+        finally:
+            conn.close()
+
+    def get(self, key: str) -> Image.Image | None:
+        if not self.dataset.is_file():
+            return None
+        try:
+            with self._db() as db:
+                row = db.execute("SELECT jpeg FROM dataset_thumb WHERE key=?", (key,)).fetchone()
+        except sqlite3.Error:
+            return None
+        if row is None:
+            return None
+        try:
+            with Image.open(io.BytesIO(row[0])) as im:
+                return im.convert("RGB")
+        except OSError:
+            return None
+
+    def put(self, key: str, img: Image.Image) -> None:
+        if not self.dataset.is_file():
+            return  # the dataset was closed or deleted meanwhile: keep nothing anywhere
+        _img, data = _jpeg(img)
+        with contextlib.suppress(sqlite3.Error), self._db() as db:
+            db.execute("INSERT OR REPLACE INTO dataset_thumb(key, jpeg) VALUES (?,?)", (key, data))
+
+    def discard(self, keys: Iterable[str]) -> int:
+        if not self.dataset.is_file():
+            return 0
+        with contextlib.suppress(sqlite3.Error), self._db() as db:
+            return sum(db.execute("DELETE FROM dataset_thumb WHERE key=?", (k,)).rowcount for k in keys)
+        return 0
 
 
 class ThumbnailCache:

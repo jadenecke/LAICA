@@ -7,6 +7,7 @@
 | Catalog tables | the general catalog schema (v7): one `folder_session` and its items, decisions, groups, stacks, analysis, descriptions, suggestions, export log, `preference` | exactly one folder session; never copied from the general catalog |
 | People tables | the people schema (`person`, `face`, `example_face`, `analysed_item`, `rejection`, `folder_analysis`, `people_setting`) | only this folder's faces and people; never from or to the person library |
 | `dataset_meta` | key / value | see below |
+| `dataset_thumb` | key (as the disk cache) / 512 px JPEG | the session's thumbnails (research A6, revised); go with the file |
 
 `PRAGMA user_version` = catalog schema version; `journal_mode=DELETE`; `secure_delete=ON`.
 

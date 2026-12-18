@@ -76,7 +76,15 @@ user wants cut.
 
 **Alternatives considered**: a read-only library (still general information flowing in).
 
-## A6. Thumbnails in memory only
+## A6. Thumbnails in memory only — revised: inside the dataset
+
+**Revision (2026-12-18)**: in a 6,000-photo session on a USB hard disk, thumbnails kept only in
+memory (about 250 fit) were dropped and decoded again from the slow drive whenever the user
+scrolled back. Thumbnails are now stored as 512 px JPEGs in the dataset's `dataset_thumb` table
+(about 50 kB per photo, ~300 MB for 6,000 photos), so the photo drive is read once; they stay in
+the one file and go with it when it is deleted. Workers open a short connection per thumbnail
+(`mode=rw`, never creating the file), so nothing keeps the dataset open. The original decision
+follows.
 
 **Decision**: `cache_dir=None` for every worker task; `thumbnail_task` then decodes and returns the
 image without touching disk; the GUI's in-memory LRU works as today. Discard calls skip the disk.

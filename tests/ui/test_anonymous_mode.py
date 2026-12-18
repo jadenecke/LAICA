@@ -133,6 +133,9 @@ def test_an_anonymous_session_leaves_no_trace_in_laicas_folders(qtbot, env: Env)
     assert marks["card2/img_0001"][0] is Mark.KEEP and marks["card10/img_0002"][0] is Mark.REJECT
     assert store.load_groups(folder)
     store.close()
+    conn = sqlite3.connect(dataset)  # the thumbnails are kept inside the dataset (one file)
+    assert conn.execute("SELECT COUNT(*) FROM dataset_thumb").fetchone()[0] > 0
+    conn.close()
     general = SessionStore(env.data / "sessions.sqlite3")
     assert general.get_setting("recent.folders") == "[]"
     general.close()
@@ -169,10 +172,9 @@ def test_nothing_of_the_general_data_flows_in_or_back(qtbot, window: MainWindow,
     assert all(it.mark is Mark.NONE and not it.rating for it in window.model.items)
     assert window.restore_banner is None
     assert window.people.store.persons() == [] and window.people.persons == {}
-    window.store.close()  # what the dataset holds right after opening: nothing from outside
-    data = dataset.read_bytes()
-    assert b"Anna Example" not in data and b"\x00" in data
-    window.store = SessionStore(dataset, anonymous=True, settings_from=window.general_store)
+    window._persist_queue.submit(lambda: None).result()
+    data = dataset.read_bytes()  # committed data is in the file itself (rollback journal)
+    assert b"Anna Example" not in data
     assert window.store.stored_marks(folder) == {k: (Mark.NONE, 0) for k in window.store.stored_marks(folder)}
     # Decisions made anonymously never show up in normal mode.
     _mark(qtbot, window, "card10/img_0003", Qt.Key.Key_P)

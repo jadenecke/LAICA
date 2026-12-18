@@ -32,12 +32,13 @@ from typing import Any, TypeVar
 
 from PIL import Image
 
+from laica.core.anonymous import THUMB_PREFIX
 from laica.core.fingerprint import fingerprint
 from laica.core.metadata import read_exposure, read_metadata
 from laica.core.models import ExposureInfo, Fingerprint, Item, ItemMetadata, PreviewState
 from laica.core.similarity import compute_descriptor
 from laica.imaging.previews import PreviewFailure, load_preview
-from laica.imaging.thumbnail_cache import THUMB_EDGE, ThumbnailCache, cache_key
+from laica.imaging.thumbnail_cache import THUMB_EDGE, DatasetThumbCache, ThumbnailCache, cache_key
 
 T = TypeVar("T")
 log = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ class ThumbnailResult:
 
 
 _caches: dict[str, ThumbnailCache] = {}
+_datasets: dict[str, DatasetThumbCache] = {}
 
 
 class _NoDiskCache:
@@ -86,9 +88,14 @@ class _NoDiskCache:
 _NO_DISK = _NoDiskCache()
 
 
-def _cache(directory: str | None) -> ThumbnailCache | _NoDiskCache:
+def _cache(directory: str | None) -> ThumbnailCache | DatasetThumbCache | _NoDiskCache:
     if directory is None:
         return _NO_DISK
+    if directory.startswith(THUMB_PREFIX):  # feature 013: thumbnails inside an anonymous dataset
+        dataset = _datasets.get(directory)
+        if dataset is None:
+            dataset = _datasets[directory] = DatasetThumbCache(Path(directory[len(THUMB_PREFIX):]))
+        return dataset
     cache = _caches.get(directory)
     if cache is None:
         # Disk cache only: the GUI process keeps the in-memory copies.

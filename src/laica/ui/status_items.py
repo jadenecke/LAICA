@@ -128,9 +128,13 @@ class TaskTracker:
     started yet (it waits for an earlier step); such steps are listed as waiting."""
 
     def __init__(self, sources: dict[str, Callable[[], int]],
-                 waiting: dict[str, Callable[[], bool]] | None = None) -> None:
+                 waiting: dict[str, Callable[[], bool]] | None = None,
+                 totals: dict[str, Callable[[], int]] | None = None) -> None:
         self.sources = sources
         self.waiting = waiting or {}
+        # Optional, per task: the whole amount of work, so earlier sessions' progress counts too
+        # (a reopened folder shows 375 of 6,000, not 100 of 5,725).
+        self.totals = totals or {}
         self.tasks: dict[str, Task] = {}
         self.finished: dict[str, Task] = {}  # steps that ran and completed since the folder opened
 
@@ -142,7 +146,7 @@ class TaskTracker:
                 gone = self.tasks.pop(name, None)
                 if gone is not None:
                     prev = self.finished.get(name)
-                    total = gone.total + (prev.total if prev is not None else 0)
+                    total = gone.total + (prev.total if prev is not None and name not in self.totals else 0)
                     self.finished[name] = Task(name, total, 0)
                 continue
             if task is None:
@@ -150,6 +154,10 @@ class TaskTracker:
             elif pending > task.pending:
                 task.total += pending - task.pending  # more work was queued
             task.pending = pending
+            total_of = self.totals.get(name)
+            whole = int(total_of()) if total_of is not None else 0
+            if whole >= pending and whole > 0:  # known: earlier sessions' work counts as done
+                task.total = whole
         return [self.tasks[n] for n in self.sources if n in self.tasks]
 
     def stages(self) -> list[Stage]:
