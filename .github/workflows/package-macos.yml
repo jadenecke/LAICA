@@ -1,0 +1,49 @@
+name: Package (macOS)
+
+# Feature 014 (specs/014-packaging/contracts/build-and-selfcheck.md): builds LAICA.app and the dmg
+# on Apple silicon, runs the app's self-check, uploads the dmg, and attaches it to the release of a
+# version tag (vX.Y.Z = laica.__version__). Manual runs only build and upload the artifact.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[package]"
+      - name: Tag matches the app's version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          VERSION="$(python -c 'import laica; print(laica.__version__)')"
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match laica.__version__ ${VERSION}"; exit 1
+          fi
+      - name: Build app and disk image (runs the app's self-check)
+        run: PYTHON=python packaging/build_macos.sh
+      - name: Upload the disk image
+        uses: actions/upload-artifact@v4
+        with:
+          name: LAICA-macOS-arm64
+          path: dist/*.dmg
+          if-no-files-found: error
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
+            || gh release create "${GITHUB_REF_NAME}" --title "LAICA ${GITHUB_REF_NAME#v}" --notes "macOS (Apple silicon), unsigned: right-click LAICA ▸ Open the first time."
+          gh release upload "${GITHUB_REF_NAME}" dist/*.dmg --clobber

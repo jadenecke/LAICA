@@ -15,7 +15,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 008 (cleanup and polish; `specs/008-cleanup-polish/`), 009 (finish and export;
 `specs/009-finish-and-export/`), 010 (image descriptions; `specs/010-image-descriptions/`), 011
 (content-aware grouping; `specs/011-content-grouping/`), 012 (subfolders;
-`specs/012-subfolders/`) and 013 (anonymous mode; `specs/013-anonymous-mode/`) are implemented.
+`specs/012-subfolders/`), 013 (anonymous mode; `specs/013-anonymous-mode/`) and 014 (macOS app;
+`specs/014-packaging/`) are implemented.
 
 ## Environment and commands
 
@@ -219,6 +220,15 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
   `self.store` or be listed in `specs/013-anonymous-mode/contracts/trace-guarantees.md`;
   `tests/ui/test_anonymous_mode.py` snapshots both folders byte for byte.** Dialogs for datasets
   use Qt's own dialog (`pick_path`, `_pick_override` in tests).
+- Feature 014 (packaging): `packaging/` holds the PyInstaller recipe (`laica.spec`: all `laica`
+  resources except the large CLIP / Florence-2 files, which are downloaded on first start; bundle
+  id `app.laica.LAICA`, no personal names), `launcher.py` (`freeze_support()` first) and
+  `build_macos.sh` (app + dmg; runs the app's `--self-check`). `laica.selfcheck` loads every bundled
+  resource through the app's own loaders, plus a worker process (`laica --self-check`, also
+  `--version`). The version lives only in `laica.__version__` (pyproject reads it). Workers watch
+  their parent (`decode_pool._watch_parent`) and exit when LAICA dies. CI: `.github/workflows/
+  package-macos.yml` (tags `v*` = `__version__`, manual runs). A new runtime data file or native
+  dependency must still pass `packaging/build_macos.sh`.
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "laica"
-version = "0.1.0"
+dynamic = ["version"]  # from laica.__version__ (feature 014: one version for app, dmg and About)
 description = "Local, assistive photo culling: fast JPG+RAW culling that leaves every decision to you."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -31,10 +31,16 @@ dev = [
     "mypy>=1.11",
 ]
 
+# Feature 014: building the macOS app (packaging/build_macos.sh); not needed to run LAICA.
+package = ["pyinstaller>=6.10"]
+
 # AI models on the GPU on Windows (DirectML) / Linux (NVIDIA CUDA); LAICA detects them when installed.
 # Not installed by default: the DirectML redistributable's licence is still to be checked.
 gpu-windows = ["onnxruntime-directml>=1.20"]
 gpu-cuda = ["onnxruntime-gpu>=1.20"]
+
+[tool.setuptools.dynamic]
+version = { attr = "laica.__version__" }
 
 [project.gui-scripts]
 laica = "laica.app:main"

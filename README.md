@@ -125,7 +125,14 @@ LAICA's own licence is to be chosen before publication.
 
 ## Install
 
-Requires Python 3.12 on Windows, macOS or Linux.
+**macOS (Apple silicon):** download `LAICA-<version>-macOS-arm64.dmg` from the project's GitHub
+Releases, open it and drag LAICA into Applications. The app is not signed with an Apple developer
+certificate yet, so the first time right-click LAICA in Applications and choose **Open** (then
+**Open** again). The description models (about 475 MB) are offered for download at the first
+start; nothing is downloaded without your consent. The app and a source checkout use the same data
+folders (Settings ▸ Storage), so they share decisions, people and downloaded models.
+
+**From source** (Windows, macOS or Linux; Python 3.12):
 
 ```bash
 python -m venv .venv
@@ -306,7 +313,11 @@ LAICA_REAL_TRASH=1 pytest tests/integration/test_finalize_real_trash.py   # uses
 python -m tests.tools.make_sample_folder /tmp/laica-sample   # folder for manual checks
 python -m tests.tools.make_sample_folder /tmp/laica-groups --groups   # series for grouping
 LAICA_SECOND_VOLUME=/Volumes/USB pytest tests/integration/test_export_cross_volume.py
+pip install -e ".[package]" && packaging/build_macos.sh   # macOS app + dmg in dist/ (runs --self-check)
 ```
+
+Pushing a tag `vX.Y.Z` that equals `laica.__version__` builds the dmg on GitHub and attaches it to
+that release (`.github/workflows/package-macos.yml`); "Run workflow" builds it without releasing.
 
 Design documents are in `specs/`, one folder per feature:
 
@@ -320,6 +331,12 @@ Design documents are in `specs/`, one folder per feature:
 | `006-reject-suggestions` | Suggested to remove |
 | `007-object-recognition` | Subjects and objects |
 | `008-cleanup-polish` | Cleanup and polish |
+| `009-finish-and-export` | Finish and export |
+| `010-image-descriptions` | Image descriptions and search |
+| `011-content-grouping` | Content-aware grouping |
+| `012-subfolders` | Subfolders |
+| `013-anonymous-mode` | Anonymous mode and Settings ▸ Storage |
+| `014-packaging` | macOS app |
 
 The project rules are in `.specify/memory/constitution.md`.
 

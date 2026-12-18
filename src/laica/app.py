@@ -44,6 +44,14 @@ def create_window(store: SessionStore | None = None) -> MainWindow:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
+    # Feature 014 (contracts/build-and-selfcheck.md): no window for these two.
+    if "--version" in argv[1:]:
+        print(f"LAICA {__version__}")
+        return 0
+    if "--self-check" in argv[1:]:
+        from laica import selfcheck
+
+        return selfcheck.run()
     app = create_app(argv)
     window = create_window()
     window.show()

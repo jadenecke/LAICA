@@ -379,7 +379,23 @@ def sharpness_mask_task(item: Item, folder: Path, edge: int) -> tuple[str, str, 
     return item.base_key, item.signature, w, h, zlib.compress(mask.tobytes(), 1)
 
 
+def _watch_parent() -> None:
+    """End this worker when LAICA's main process is gone (a crash or a forced quit would otherwise
+    leave idle workers behind; found while packaging, feature 014). Works on every platform:
+    the parent's sentinel is signalled when it exits."""
+    parent = mp.parent_process()
+    if parent is None:
+        return
+
+    def wait() -> None:
+        parent.join()
+        os._exit(0)
+
+    threading.Thread(target=wait, name="laica-parent-watch", daemon=True).start()
+
+
 def _init_worker() -> None:
+    _watch_parent()
     # Background work: the GUI process must win any contention for CPU time.
     if hasattr(os, "nice"):
         with contextlib.suppress(OSError):
@@ -389,6 +405,7 @@ def _init_worker() -> None:
 def _init_analysis_worker() -> None:
     """The analysis process (faces, quality, subjects): lowest normal priority and one thread per
     library, so previews, thumbnails and the window always win (feature 007 perf)."""
+    _watch_parent()
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "MKL_NUM_THREADS"):
         os.environ.setdefault(var, "1")
     from laica.imaging.accelerator import lower_priority

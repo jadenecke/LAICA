@@ -119,3 +119,47 @@ def test_no_cache_dir_keeps_everything_in_memory(tmp_path: Path, monkeypatch: py
     assert descriptor_batch_task([good], folder, None)[0][2] is not None
     assert not cache_root.exists() or not any(cache_root.rglob("*"))
     assert sorted(p.name for p in folder.iterdir()) == ["good.jpg"]
+
+
+def test_workers_end_when_laica_is_killed(tmp_path: Path) -> None:
+    """A crash or forced quit of LAICA must not leave worker processes behind (feature 014)."""
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    script = tmp_path / "parent.py"
+    script.write_text(
+        "import os, sys, time\n"
+        "from laica.imaging.decode_pool import DecodePool\n"
+        "if __name__ == '__main__':\n"
+        "    pool = DecodePool(processes=1)\n"
+        "    print(pool.run(os.getpid), flush=True)\n"
+        "    time.sleep(60)\n")
+    parent = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+    assert parent.stdout is not None
+    worker = int(parent.stdout.readline())
+    assert worker != parent.pid
+    parent.kill()  # SIGKILL / TerminateProcess: no clean shutdown
+    parent.wait(5)
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if not _alive(worker):
+            return
+        time.sleep(0.1)
+    os.kill(worker, signal.SIGTERM)
+    raise AssertionError("the worker outlived LAICA")
+
+
+def _alive(pid: int) -> bool:
+    import subprocess
+    import sys
+
+    if sys.platform == "win32":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
