@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from laica.core.faces import FilterMode, PersonFilter
-from laica.core.folders import Scope, folder_order_key, heading_name
+from laica.core.folders import Scope, folder_order_key
 from laica.core.grouping import Grouping
 from laica.core.history import DecisionHistory, rating_change
 from laica.core.models import (
@@ -53,6 +53,7 @@ from laica.core.session_store import SessionStore
 from laica.core.similarity import Descriptor
 from laica.imaging.decode_pool import (
     analysis_pool,
+    describe_pool,
     shared_pool,
 )
 from laica.imaging.prefetch import JobScheduler, PreviewScheduler, Priority
@@ -92,6 +93,7 @@ from laica.ui.window.analysis import AnalysisMixin
 from laica.ui.window.common import (
     ANALYSIS_JOBS,
     ANALYSIS_KINDS,
+    BACKGROUND_ACTIVE,
     COMPARE_PAGE,
     DESC_DEFER_MS,
     DEVELOP_DELAY_MS,
@@ -140,7 +142,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.jobs = JobScheduler(self._on_job_result_thread, limits={"meta": 2, "analysis": ANALYSIS_JOBS},
                                  groups=dict.fromkeys(ANALYSIS_KINDS, "analysis"),
                                  yield_to=(Priority.VIEWER_NEIGHBOUR, Priority.OFFSCREEN),
-                                 background=(Priority.OFFSCREEN, 2))
+                                 background=(Priority.OFFSCREEN, BACKGROUND_ACTIVE))
         self.previews = PreviewScheduler(self.jobs, self._load_preview_job)
         # 512 px thumbnails: on disk (written by the decode processes) and in memory here.
         self.thumb_cache_dir: str | None = str(app_cache_dir())  # None in anonymous sessions
@@ -151,6 +153,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.decode_pool.warm()
         # Faces, quality and subjects: one low-priority process of their own (feature 007 perf)
         self.analysis_pool = analysis_pool()
+        self.describe_pool = describe_pool()  # feature 010: the description models once
         self._result_handlers: dict[str, Callable[[Hashable, Any], None]] = {
             "preview": self._on_preview_result,
             "meta": self._on_metadata_result,
@@ -302,7 +305,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         # Feature 010: descriptions (vector + sentence per photo), text search, content names
         self.descriptions = DescriptionsController(self)
         self.duplicates = DuplicatesController(self)  # feature 015: exact duplicates
-        self.registry.on_input = self.descriptions.note_input  # idle → more cores for describing
+        self.registry.on_input = self.note_input  # idle → more cores for background work
         self.model_download = ModelDownloadController(self)  # feature 010: missing models
         self.descriptions.on_changed = self.on_descriptions_changed
         self.descriptions.on_search = self.show_search
@@ -443,6 +446,11 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         # Feature 013 (specs/013-anonymous-mode/contracts/keyboard-shortcuts.md)
         r.register("file.open_anonymous", "Open folder anonymously…", ["Mod+Alt+O"], [G, L],
                    self.open_anonymous_folder, group="File")
+        # Feature 016: more folders in one session
+        r.register("file.add_folder", "Add folder to this session…", ["Mod+Alt+A"], [G, L],
+                   self.add_folder_to_session, group="File")
+        r.register("file.remove_folder", "Remove added folder…", ["Mod+Alt+Shift+A"], [G, L],
+                   self.remove_folder_from_session, group="File")
         r.register("file.open_dataset", "Open anonymous dataset…", ["Mod+Alt+Shift+O"], [G, L],
                    lambda: self.open_anonymous_dataset(), group="File")
         r.register("file.delete_dataset", "Delete this anonymous dataset…", ["Mod+Alt+Shift+Delete"], [G, L],
@@ -768,6 +776,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
 
         self.add_menu_action("File", "file.open")
         self.add_menu_action("File", "file.open_anonymous")
+        self.add_menu_action("File", "file.add_folder")
+        self.add_menu_action("File", "file.remove_folder")
         self.add_menu_action("File", "file.open_dataset")
         self.add_menu_action("File", "file.delete_dataset")
         self.recent_menu = self.menus["File"].addMenu("Open Recent")
@@ -1215,6 +1225,9 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             self.compare.set_linked(on)
         elif key == "descriptions.enabled":
             self.set_descriptions_enabled(on)
+        elif key == "groups.folder_names":
+            if self.grouping is not None:
+                self.show_grouping(self.grouping)
         elif key == "folders.subfolders":  # feature 012: reopen with or without the subfolders
             if self.session is not None and (self.scope is Scope.TREE) != on:
                 self.open_folder(self.session.folder_path)
@@ -1257,7 +1270,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         counts: dict[str, int] = {}
         for it in self.model.items:
             counts[it.subfolder] = counts.get(it.subfolder, 0) + 1
-        subs = ([(heading_name(f, folder.name), counts[f]) for f in sorted(counts, key=folder_order_key)]
+        subs = ([(self.folder_title(f), counts[f]) for f in sorted(counts, key=folder_order_key)]
                 if len(counts) > 1 or "" not in counts else [])
         self.status.set_folder(folder.name, str(folder), len(self.model.items), subs,
                                self.scan.unreadable if self.scan is not None else [])

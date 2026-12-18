@@ -59,7 +59,8 @@ folder only after you have reviewed and confirmed a list of them.
 **Culling**
 - Opens a folder with all its subfolders (one per card, place or part of the day): each folder
   under its own heading, and a key jumps between folders; "Separate folders" can be switched off
-  per folder (e.g. a series the camera split into two folders).
+  per folder (e.g. a series the camera split into two folders). Further folders (another card,
+  another drive) can be added to the same session, also in anonymous mode.
 - Keep, reject, rate and filter from the keyboard; undo everything.
 - The **large view** with zoom to 100 % and 200 %.
 - A **comparison** of a group's candidates, four at a time; zooming moves all of them together,

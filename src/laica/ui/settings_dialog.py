@@ -191,6 +191,10 @@ class SettingsDialog(QDialog):
         lay = self._page("View")
         self.groups = self._switch(lay, "view.groups", "Show groups as bands in the gallery",
                                    "Shortcut: Shift+G. Groups need the capture-time order.")
+        self.folder_names = self._switch(
+            lay, "groups.folder_names", "Folder name in group names",
+            "Groups of photos in subfolders are named after their folder first (\u201cCard10 - 14-30 Series 1\u201d), "
+            "also when the folders are not separated. Your own names are never changed.")
         self.group_gallery = self._switch(lay, "view.group_gallery", "Group gallery: a row per group",
                                           "Shortcut: G. For picking the best photo of each group.")
         self.sidebar = self._switch(lay, "view.sidebar", "Sidebar with photo information", "Shortcut: I.")

@@ -75,5 +75,8 @@ class InfoBanner(QFrame):
 # panorama shifts stay in the background lane (grouping needs them first).
 ANALYSIS_KINDS = ("face", "focus", "quality", "subjects", "subject_focus", "describe")
 ANALYSIS_JOBS = 1
+SUBJECT_KINDS = ("subjects", "subject_focus")  # their own lane while idle when the GPU runs them
+BACKGROUND_ACTIVE = 2  # low-priority jobs at once while the user works (thumbnails off screen,
+#                        descriptors, panoramas, duplicates); while idle all but one decode process
 
 

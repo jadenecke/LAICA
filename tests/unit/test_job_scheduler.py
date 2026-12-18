@@ -198,3 +198,89 @@ def test_same_urgent_key_running_twice_releases_the_hold() -> None:
     jobs.submit(("desc", 1), Priority.ANALYSIS, lambda: done.append("desc"))
     assert jobs.wait_idle(5) and done == ["desc"]
     jobs.shutdown()
+
+
+def test_background_limit_can_grow_while_jobs_wait() -> None:
+    """More low-priority jobs at once while the user is idle (feature 015 follow-up)."""
+    import threading
+    import time
+
+    from laica.imaging.prefetch import JobScheduler, Priority
+
+    gate = threading.Event()
+    running = {"now": 0, "most": 0}
+    lock = threading.Lock()
+
+    def job() -> None:
+        with lock:
+            running["now"] += 1
+            running["most"] = max(running["most"], running["now"])
+        gate.wait(5)
+        with lock:
+            running["now"] -= 1
+
+    jobs = JobScheduler(lambda _k, _r: None, workers=6, background=(Priority.OFFSCREEN, 2))
+    try:
+        for i in range(5):
+            jobs.submit(("bg", i), Priority.ANALYSIS, job)
+        time.sleep(0.3)
+        assert running["most"] == 2
+        jobs.set_background_limit(4)
+        time.sleep(0.3)
+        assert running["most"] == 4 and jobs.background_limit == 4
+        jobs.set_background_limit(2)  # running ones finish; no new ones beyond 2
+        gate.set()
+        assert jobs.wait_idle(5)
+    finally:
+        jobs.shutdown()
+
+
+def test_a_kind_group_limit_can_change() -> None:
+    from laica.imaging.prefetch import JobScheduler
+
+    jobs = JobScheduler(lambda _k, _r: None, workers=2, limits={"analysis": 1}, groups={"face": "analysis"})
+    try:
+        assert jobs.limit("face") == 1 and jobs.limit("analysis") == 1
+        jobs.set_limit("analysis", 3)
+        assert jobs.limit("face") == 3
+        jobs.set_limit("unknown", 5)  # no such lane: nothing happens
+        assert jobs.limit("unknown") == 0
+    finally:
+        jobs.shutdown()
+
+
+def test_a_kind_moves_to_its_own_lane_with_its_queued_jobs() -> None:
+    import threading
+    import time
+
+    from laica.imaging.prefetch import JobScheduler, Priority
+
+    gate = threading.Event()
+    running: dict[str, int] = {"subjects": 0, "face": 0}
+    most: dict[str, int] = {"subjects": 0, "face": 0}
+    lock = threading.Lock()
+
+    def job(kind: str) -> None:
+        with lock:
+            running[kind] += 1
+            most[kind] = max(most[kind], running[kind])
+        gate.wait(5)
+        with lock:
+            running[kind] -= 1
+
+    jobs = JobScheduler(lambda _k, _r: None, workers=8, limits={"analysis": 1},
+                        groups={"face": "analysis", "subjects": "analysis"})
+    try:
+        for i in range(3):
+            jobs.submit(("subjects", i), Priority.ANALYSIS, lambda: job("subjects"))
+            jobs.submit(("face", i), Priority.ANALYSIS, lambda: job("face"))
+        time.sleep(0.2)
+        jobs.set_limit("analysis", 3)
+        jobs.set_group("subjects", "gpu", 1)  # the queued subjects jobs move along
+        time.sleep(0.3)
+        assert most["subjects"] <= 2  # one may have started in the shared lane before the move
+        assert running["subjects"] <= 2 and most["face"] >= 2
+        gate.set()
+        assert jobs.wait_idle(5)
+    finally:
+        jobs.shutdown()

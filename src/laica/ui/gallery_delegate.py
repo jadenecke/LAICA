@@ -286,8 +286,8 @@ class GalleryDelegate(QStyledItemDelegate):
         day = g.day.isoformat() if g.day is not None else ""
         if day and g.name.startswith(day + " "):
             return g.name[len(day) + 1:]
-        if day and f" · {day} " in g.name:  # feature 012: "Card10 · <date> 14-30 Series 1"
-            return g.name.replace(f" · {day} ", " · ", 1)
+        if day and f" - {day} " in g.name:  # feature 012: "Card10 - <date> 14-30 Series 1"
+            return g.name.replace(f" - {day} ", " - ", 1)
         return g.name
 
     def pill_rect(self, font: QFont, image_rect: QRect, text: str, row: int = 0) -> QRectF:

@@ -239,7 +239,7 @@ class DescriptionsController:
             self._pending.update(keys)
         self._batches[keys[0]] = keys
         w.jobs.submit(("describe", keys[0]), priority,
-                      tagged(gen, w.analysis_pool.run, description_batch_task, batch, folder, workers, part))
+                      tagged(gen, w.describe_pool.run, description_batch_task, batch, folder, workers, part))
 
     def prioritise(self, key: str | None) -> None:
         """The selected photo is described next when it has no description (spec US2 scenario 3):

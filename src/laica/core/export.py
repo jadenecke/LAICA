@@ -341,7 +341,7 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
     the export folder, in capture order, after the highest number already there.
     """
     target = Path(target)
-    if _inside(target, session.folder_path):
+    if _inside(target, session.folder_path) or any(_inside(target, r) for r in session.roots):
         raise ExportTargetError("the export folder must not be the source folder or inside it")
     names = names or {}
     items = {it.base_key: it for it in session.items

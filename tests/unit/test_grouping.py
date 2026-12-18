@@ -583,12 +583,12 @@ def test_names_start_with_the_folder_label() -> None:
     g = suggest(its, {}, folder=FOLDER)
     names = {grp.members[0]: g.display_name(grp) for grp in g.groups}
     assert names["o1"] == "2026-06-01 09-00-00"  # own photos: no label
-    assert names["card10/a1"] == "Card10 · 2026-06-01 09-00 Series 1"
-    assert names["card10/detail/d1"].startswith("Card10 › Detail · ")  # "Detail" twice: whole path
-    assert names["card2/detail/e1"].startswith("Card2 › Detail · ")
+    assert names["card10/a1"] == "Card10 - 2026-06-01 09-00 Series 1"
+    assert names["card10/detail/d1"].startswith("Card10 › Detail - ")  # "Detail" twice: whole path
+    assert names["card2/detail/e1"].startswith("Card2 › Detail - ")
     grp = g.group_of("card10/a1")
     g.content_names[grp.id] = "Wedding cake"
-    assert g.display_name(grp) == "Card10 · Wedding cake"
+    assert g.display_name(grp) == "Card10 - Wedding cake"
     from dataclasses import replace
 
     named = Grouping([replace(grp, name="First dance") if x is grp else x for x in g.groups], its)
@@ -611,7 +611,10 @@ def test_folders_not_separated_group_across_folders_without_labels() -> None:
     assert len(on.groups) == 2
     off = suggest(a + b, descs, folder=FOLDER, by_folder=False)
     assert members(off) == [tuple(it.base_key for it in a + b)]
-    assert off.display_name(off.groups[0]).startswith("2026-06-01")  # no folder label
+    # Still named after a folder (the first photo's), unless folder names are switched off.
+    assert off.display_name(off.groups[0]) == "100_FUJI - 2026-06-01 09-00 Series 1"
+    off.folder_names = False
+    assert off.display_name(off.groups[0]) == "2026-06-01 09-00 Series 1"
     loose = Grouping(on.groups, a + b, False)  # the same groups, folders not separated
     merged, _ = merge(loose, on.groups[0], on.groups[1])  # allowed now
     assert len(merged.groups) == 1 and not merged.by_folder

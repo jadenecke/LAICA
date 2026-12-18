@@ -96,11 +96,16 @@ overview at the end, and every decision can be undone.</p>
 <p>{key:file.open} opens a folder (or drop one on the window). A JPG and a RAW with the same
 name are shown as one photo. {key:file.open_recent} lists recent folders. The photos of all
 subfolders are shown too, each folder under its own heading; photos of two folders never share a
-group, and a group's name starts with its folder's name. {key:folder.next} / {key:folder.prev}
+group, and a group's name starts with its folder's name (“Card10 - 14-30 Series 1”; Settings ▸ View
+switches that off). {key:folder.next} / {key:folder.prev}
 jump between the folders. {key:view.folder_sections} (“Separate folders”) treats the folder and its
 subfolders as one folder instead — no headings, groups across folders — for this folder only; for
 example when the camera split one series into 100… and 101… folders. Settings ▸ General ▸ Include
-subfolders leaves the subfolders out entirely.</p>
+subfolders leaves the subfolders out entirely. {key:file.add_folder} adds another folder (with its
+subfolders) to the open session — for example a second card on another drive; it appears after
+the opened folder under its own name. {key:file.remove_folder} takes it out again; its decisions
+are kept for when you add it back, and while its drive is not connected its photos are simply not
+shown.</p>
 
 <h3>2. Move through the photos</h3>
 <p>Arrow keys move the selection. {key:view.larger} / {key:view.smaller} change the thumbnail

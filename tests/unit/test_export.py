@@ -292,7 +292,7 @@ def test_a_tree_exports_flat_with_folder_names(store: SessionStore, tmp_path: Pa
     plan = plan_export(session, grouping, tmp_path / "out")
     folders = _folders(plan)
     a_name = grouping.display_name(grouping.by_id("ga"))
-    assert a_name.startswith("A · Undated Series ")
+    assert a_name.startswith("A - Undated Series ")
     assert set(folders) == {grouping.display_name(grouping.by_id("own")), a_name, SINGLES}
     assert not grouping.display_name(grouping.by_id("own")).startswith("A")  # own photos: no label
     assert sorted(folders[SINGLES]) == ["a/img_1", "b/img_1"]

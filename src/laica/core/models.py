@@ -206,6 +206,7 @@ SETTING_DEFAULTS: dict[str, str] = {
     "view.group_gallery": "false",  # US7: a row per group, for picking the best of each
     "view.key_hints": "true",  # US7: key hints in the bottom-left corner
     "folders.subfolders": "true",  # feature 012: a folder opens with all its subfolders
+    "groups.folder_names": "true",  # the subfolder's name in front of LAICA's group names
     # Feature 004 (specs/004-image-type-recognition/data-model.md, Preferences)
     "view.type_badges": "true",
     "compare.min_rating": "1",
@@ -373,6 +374,7 @@ class FolderSession:
     items: list[Item] = field(default_factory=list)
     sort_order: SortOrder = SortOrder.CAPTURE_TIME
     folder_sections: bool = True  # feature 015: subfolders separated (feature 012) or as one folder
+    roots: list[Path] = field(default_factory=list)  # feature 016: folders added to the session
     last_selected_key: str | None = None
     restore_decision: RestoreDecision = RestoreDecision.NONE
     restored_from: str | None = None

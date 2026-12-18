@@ -291,6 +291,7 @@ class GroupsMixin(WindowBase):
         self.grouping = grouping
         if grouping is not None:
             self.rejects.groups_changed(old_groups, grouping.groups)  # feature 006: duplicate switch
+            grouping.folder_names = self.store.get_bool("groups.folder_names")
             grouping.content_names = self.content_names(grouping)  # feature 010
         self.model.set_grouping(grouping, enabled)
         laid_out = self._sync_band_titles()

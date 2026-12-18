@@ -37,8 +37,8 @@ if TYPE_CHECKING:
     from laica.core.faces import PersonFilter
     from laica.core.faces import is_auto_name
     from laica.core.folders import FolderBoundaryError
-    from laica.core.folders import Scope, folder_order_key, heading_name
-    from laica.core.folders import Scope, heading_name
+    from laica.core.folders import Scope, folder_order_key
+    from laica.core.folders import Scope, heading_name, is_added, root_key
     from laica.core.grouping import ContentVec, Grouping, merge, merge_many, move, regroup_all, split, suggest
     from laica.core.grouping import Grouping
     from laica.core.grouping import Grouping, suggest
@@ -61,7 +61,7 @@ if TYPE_CHECKING:
     from laica.core.people_store import PeopleStore
     from laica.core.recent import RecentFolder
     from laica.core.rejects import FACE_SEEN, Level
-    from laica.core.scanner import FolderUnavailableError, ScanResult, diff_scan, scan_tree
+    from laica.core.scanner import FolderUnavailableError, ScanResult, diff_scan, scan_added, scan_tree
     from laica.core.scanner import ScanResult
     from laica.core.session_store import SessionStore
     from laica.core.similarity import DESCRIPTOR_VERSION, Descriptor
@@ -70,7 +70,7 @@ if TYPE_CHECKING:
     from laica.core.subjects import SubjectSign, subject_sign
     from laica.core.subjects import TOKEN
     from laica.imaging.decode_pool import ThumbnailResult, metadata_batch_task, thumbnail_task
-    from laica.imaging.decode_pool import analysis_pool, shared_pool
+    from laica.imaging.decode_pool import analysis_pool, describe_pool, shared_pool
     from laica.imaging.decode_pool import descriptor_batch_task
     from laica.imaging.decode_pool import descriptor_signature
     from laica.imaging.decode_pool import exposure_task
@@ -124,7 +124,8 @@ if TYPE_CHECKING:
     from laica.ui.status_items import StatusPanel, TaskTracker
     from laica.ui.subjects import SubjectsController
     from laica.ui.toast import Toast
-    from laica.ui.window.common import ANALYSIS_JOBS, ANALYSIS_KINDS, COMPARE_PAGE, DESC_DEFER_MS, DEVELOP_DELAY_MS, EMPTY_PAGE, EXPOSURE_DELAY_MS, GALLERY_PAGE, LOUPE_PAGE, REGROUP_DELAY_MS, InfoBanner
+    from laica.ui.window.common import ANALYSIS_JOBS, ANALYSIS_KINDS, BACKGROUND_ACTIVE, COMPARE_PAGE, DESC_DEFER_MS, DEVELOP_DELAY_MS, EMPTY_PAGE, EXPOSURE_DELAY_MS, GALLERY_PAGE, LOUPE_PAGE, REGROUP_DELAY_MS, InfoBanner
+    from laica.ui.window.common import ANALYSIS_JOBS, BACKGROUND_ACTIVE, LOUPE_PAGE, SUBJECT_KINDS
     from laica.ui.window.common import COMPARE_PAGE, DESC_BATCH, GALLERY_PAGE, LOUPE_PAGE, REGROUP_DELAY_MS
     from laica.ui.window.common import COMPARE_PAGE, EXPOSURE_CACHE_SIZE, GALLERY_PAGE, LOUPE_PAGE
     from laica.ui.window.common import COMPARE_PAGE, LOUPE_PAGE, TYPE_CHIPS_BY_FILTER, TYPE_FILTER_BY_CHIP
@@ -195,6 +196,7 @@ if TYPE_CHECKING:
         compare: CompareView
         dataset_path: Path | None
         decode_pool: Any
+        describe_pool: Any
         descriptions: DescriptionsController
         descriptors: dict[str, Descriptor | None]
         dismissed: set[frozenset[str]]
@@ -516,7 +518,11 @@ if TYPE_CHECKING:
             ...
         def active_contexts(self) -> list[str]:
             ...
+        def add_folder_to_session(self) -> None:
+            ...
         def add_menu_action(self, menu: str, action_id: str) -> QAction:
+            ...
+        def added_folder_problem(self, folder: Path) -> str | None:
             ...
         def advance_to_undecided(self, start: int) -> None:
             ...
@@ -528,9 +534,13 @@ if TYPE_CHECKING:
             ...
         def after_session_loaded(self) -> None:
             ...
+        def analysis_slots(self) -> int:
+            ...
         def apply_default_settings(self) -> None:
             ...
         def apply_grouping_change(self, result: tuple[Grouping, GroupingChange] | None) -> bool:
+            ...
+        def apply_idle_limits(self) -> None:
             ...
         def apply_metadata(self, it: Item, result: object) -> None:
             ...
@@ -641,6 +651,8 @@ if TYPE_CHECKING:
             ...
         def folder_step(self, step: int) -> None:
             ...
+        def folder_title(self, path: str) -> str:
+            ...
         @property
         def folders_separated(self) -> bool:
             ...
@@ -696,6 +708,8 @@ if TYPE_CHECKING:
         def move_to_group(self, direction: int) -> None:
             ...
         def name_person(self) -> None:
+            ...
+        def note_input(self) -> None:
             ...
         def notify(self, text: str, ms: int=2500) -> None:
             ...
@@ -784,6 +798,10 @@ if TYPE_CHECKING:
             ...
         def reject_people_here(self) -> None:
             ...
+        def reload_session(self) -> None:
+            ...
+        def remove_folder_from_session(self) -> None:
+            ...
         def rename_group_by_id(self, group_id: str, name: str) -> None:
             ...
         def reopen_last_folder(self) -> None:
@@ -869,6 +887,8 @@ if TYPE_CHECKING:
         def step_suggestion(self, step: int) -> None:
             ...
         def subject_signs(self) -> dict[str, SubjectSign | None] | None:
+            ...
+        def subjects_on_gpu(self) -> bool:
             ...
         def suggestion_settings_changed(self) -> None:
             ...

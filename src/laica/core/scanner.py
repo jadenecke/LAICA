@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 
-from laica.core.folders import folder_order_key
+from laica.core.folders import folder_order_key, root_key
 from laica.core.formats import role_for
 from laica.core.models import FileRole, ImageFile, Item
 
@@ -173,6 +173,23 @@ def _child_dirs(entries: list[os.DirEntry[str]], rel: str) -> list[tuple[str, st
     dirs = [e for e in entries if not _skipped(e)]
     dirs.sort(key=lambda e: folder_order_key(e.name))
     return [(f"{rel}/{e.name}" if rel else e.name, e.path) for e in dirs]
+
+
+def scan_added(root: Path, *, subfolders: bool = True, limit: int | None = None) -> ScanResult:
+    """Feature 016: an added folder, with absolute file names and keys (so ``folder / f.name``
+    still finds every file, and its photos keep their identity whatever folder is opened)."""
+    root = Path(root).expanduser().resolve()
+    result = scan_tree(root, subfolders=subfolders, limit=limit)
+    base = root.as_posix().rstrip("/")
+    key_base = root_key(base)
+    items = []
+    for it in result.items:
+        files = [ImageFile(f"{base}/{f.name}", f.role, f.size_bytes, f.mtime_ns,
+                           f"{base}/{f.sidecar_of}" if f.sidecar_of else None) for f in it.files]
+        items.append(Item(base_key=f"{key_base}/{it.base_key}", display_name=it.display_name, files=files))
+    dirs = [f"{base}/{d}" if d else base for d in result.directories]
+    unreadable = [f"{base}/{d}" for d in result.unreadable]
+    return ScanResult(items, dirs, unreadable, result.over_limit)
 
 
 def scan_folder(folder: Path, *, subfolders: bool = True, limit: int | None = None) -> list[Item]:

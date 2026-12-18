@@ -16,8 +16,8 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 `specs/009-finish-and-export/`), 010 (image descriptions; `specs/010-image-descriptions/`), 011
 (content-aware grouping; `specs/011-content-grouping/`), 012 (subfolders;
 `specs/012-subfolders/`), 013 (anonymous mode; `specs/013-anonymous-mode/`), 014 (macOS app;
-`specs/014-packaging/`) and 015 (duplicates and folder separation; `specs/015-duplicates-and-folders/`)
-are implemented.
+`specs/014-packaging/`), 015 (duplicates and folder separation; `specs/015-duplicates-and-folders/`)
+and 016 (added folders; `specs/016-added-folders/`) are implemented.
 
 ## Environment and commands
 
@@ -201,8 +201,10 @@ are implemented.
   (`sort_items`, `Grouping.sort_key`, export numbering); rule 0 in `core/grouping.py`
   (`GROUPING_VERSION` 6) partitions by (subfolder, day); stacks are recognised per folder; group,
   merge, move and stack edits across folders raise `FolderBoundaryError` (the window shows the
-  message). LAICA's own group names start with the folder label (`Grouping.folder_label`; user
-  names never); the export stays flat (bare file names). `flow_slots(folders=)` starts a new line
+  message). LAICA's own group names start with the folder label and " - " (`Grouping.folder_label`,
+  `FOLDER_NAME_SEP`; also with folder separation off, then the first photo's folder; preference
+  `groups.folder_names`, set on the grouping in `show_grouping`; user names never); the export stays
+  flat (bare file names). `flow_slots(folders=)` starts a new line
   per folder and `GalleryList` paints a `FolderHeader` above it (gallery and group gallery; none
   for a flat folder or a search). `SessionStore.open(scope=)`: with `Scope.TOP` (preference
   `folders.subfolders` off, or "Only this folder") subfolder rows are not loaded, not missing, not
@@ -243,6 +245,26 @@ one short connection per call, `imaging/thumbnail_cache.DatasetThumbCache`); eve
   (`DuplicatesController`, after the descriptors, analysis priority) → `RejectsController.copy_of`
   → `Reason.COPY` ("Duplicate", first heading). Additive storage keeps `SCHEMA_VERSION` 7 so older
   LAICA versions still open the catalog read-write.
+- Feature 016 (added folders): `session_root` (additive) lists folders added to a session
+  (`SessionStore.load_roots` / `add_root` / `remove_root`). `scanner.scan_added` gives their photos
+  **absolute** keys and file names (`folders.is_added`, `root_key`), so `folder / f.name` still
+  works; `Item.subfolder` is then an absolute directory, sorted after the opened tree
+  (`folder_order_key`) and titled by `MainWindow.folder_title`. `window/folder.scan_session` scans
+  the main folder plus the available added ones; `SessionStore.open(roots=)` leaves photos of
+  removed or unavailable added folders untouched (`in_scope`). `FolderSession.roots` also feeds the
+  export-target check. Actions `file.add_folder` / `file.remove_folder`; `reload_session` reopens in
+  the same mode (normal / anonymous).
+- Idle use of the decode processes: low-priority jobs (off-screen thumbnails, descriptors,
+  panoramas, duplicate hashes) run `BACKGROUND_ACTIVE` (2) at a time while the user works and all
+  but one decode process while idle (`AnalysisMixin.apply_idle_limits`, polled with the task
+  status; `note_input` drops back at once; `JobScheduler.set_background_limit`). The analysis
+  lane (faces, subjects, quality and their focus checks) runs one job at a time while the user
+  works and up to `analysis_processes()` (cores ÷ 3, 1–4) while idle, capped by half of
+  `memory.available_bytes()` (which counts caches the system would free) at
+  `ANALYSIS_PROCESS_BYTES` (1.4 GB, measured) each; the pool starts processes only as needed and
+  `DecodePool.shrink` lets them go once the user is back and none has a job. Subjects on the GPU
+  get a lane of their own (`set_group`, one at a time: two processes on one GPU were slower).
+  Descriptions have their own single process (`describe_pool`), so their models load once.
 - `ui/shortcut_reference.py` (searchable list), `ui/help_content.py` + `ui/help_dialogs.py`
   (Quick Start, About), `ui/toast.py`, `ui/gc_guard.py`.
 - Layering: `ui → imaging/core/platform`, `imaging → core`; `core` never imports Qt or `ui`.

@@ -34,6 +34,10 @@
 
 ## Group names (extends feature 003 names and feature 010 content names)
 
+> Changed 2026-12-18 (user request): the separator is " - " (was " · "); the folder name stays
+> also when folder separation is off (feature 015; the folder of the group's first photo); the
+> preference `groups.folder_names` (Settings ▸ View, default on) switches it off.
+
 - Applies only when at least one subfolder has photos.
 - Folder label: the subfolder's last path part; when two subfolders share a last part, the whole
   relative path with " › " between parts. The opened folder's own photos have no label.

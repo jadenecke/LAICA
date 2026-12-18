@@ -192,10 +192,10 @@ def test_band_titles_show_the_folder_and_leave_out_the_date(qtbot, window: MainW
     qtbot.waitUntil(lambda: window.grouping is not None, timeout=10000)
     g = window.grouping
     grp = g.group_of("card2/img_0001")
-    assert g.display_name(grp) == "Card2 · 2026-05-17 14-30 Series 1"
+    assert g.display_name(grp) == "Card2 - 2026-05-17 14-30 Series 1"
     info = window.model.group_info("card2/img_0001")
     assert info is not None and info.folder_start and info.subfolder == "Card2"
-    assert window.gallery.delegate.pill_text(info, None) == "Card2 · 14-30 Series 1"
+    assert window.gallery.delegate.pill_text(info, None) == "Card2 - 14-30 Series 1"
     assert window.gallery.delegate.day_text(info, window.model.group_info("img_0003")) is not None  # new folder, date again
 
 
@@ -212,7 +212,8 @@ def test_folder_separation_can_be_switched_off_per_folder(qtbot, window: MainWin
     g = window.grouping
     spans = [grp for grp in g.groups if len({window.model.item(k).subfolder for k in grp.members}) > 1]
     assert spans  # Card2 and Card10 were shot in the same minute: one series now
-    assert not any(g.display_name(grp).startswith(("Card2 · ", "Card10 · ")) for grp in g.groups)
+    # The folder name stays in the names (the folder of a group's first photo).
+    assert all(g.display_name(grp).startswith("Card2 - ") for grp in spans)
     open_and_wait(qtbot, window, root)  # remembered with the folder
     assert not window.folders_separated and headings(window) == []
     window.toggle_folder_sections()
@@ -221,3 +222,14 @@ def test_folder_separation_can_be_switched_off_per_folder(qtbot, window: MainWin
                     and window.grouping_settled, timeout=20000)
     for grp in window.grouping.groups:
         assert len({window.model.item(k).subfolder for k in grp.members}) == 1
+
+
+def test_folder_names_in_group_names_can_be_switched_off(qtbot, window: MainWindow, tmp_path: Path) -> None:  # noqa: ANN001
+    root = quickstart_tree(tmp_path / "tree")
+    open_and_wait(qtbot, window, root)
+    qtbot.waitUntil(lambda: window.grouping is not None, timeout=10000)
+    grp = window.grouping.group_of("card2/img_0001")
+    assert window.grouping.display_name(grp) == "Card2 - 2026-05-17 14-30 Series 1"
+    window.store.set_setting("groups.folder_names", "false")
+    window.apply_setting("groups.folder_names")
+    assert window.grouping.display_name(window.grouping.group_of("card2/img_0001")) == "2026-05-17 14-30 Series 1"

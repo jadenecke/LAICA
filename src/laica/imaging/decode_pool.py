@@ -478,6 +478,7 @@ class DecodePool:
         self.initializer = initializer or _init_worker
         self._lock = threading.Lock()
         self._executor: ProcessPoolExecutor | None = None
+        self._busy = 0  # jobs submitted and not finished
         self._disabled = os.environ.get("LAICA_NO_PROCESS_POOL") == "1"
 
     @property
@@ -519,6 +520,8 @@ class DecodePool:
             future = executor.submit(fn, *args)
         except (BrokenProcessPool, RuntimeError):  # broken, or shut down meanwhile
             return fn(*args)
+        with self._lock:
+            self._busy += 1
         try:
             return future.result()
         except BrokenProcessPool:
@@ -529,6 +532,26 @@ class DecodePool:
             return fn(*args)
         except CancelledError as exc:  # pool shut down while waiting
             raise RuntimeError("decode pool shut down") from exc
+        finally:
+            with self._lock:
+                self._busy -= 1
+
+    @property
+    def started(self) -> int:
+        """Worker processes running now (a pool starts them only as jobs need them)."""
+        with self._lock:
+            ex = self._executor
+            return len(getattr(ex, "_processes", None) or {}) if ex is not None else 0
+
+    def shrink(self) -> bool:
+        """Let go of the worker processes (and the models they hold) when none has a job; the
+        next job starts a single process again. True when it did."""
+        with self._lock:
+            if self._executor is None or self._busy:
+                return False
+            executor, self._executor = self._executor, None
+        executor.shutdown(wait=False, cancel_futures=True)
+        return True
 
     def shutdown(self) -> None:
         with self._lock:
@@ -554,12 +577,35 @@ def shared_pool() -> DecodePool:
 _analysis: DecodePool | None = None
 
 
+ANALYSIS_PROCESS_BYTES = 1_400_000_000  # one analysis process with faces, subjects (GPU) and quality
+
+
+def analysis_processes(cpus: int | None = None) -> int:
+    """The most analysis processes at once (while the user is idle): a third of the cores, 1–4."""
+    return max(1, min(4, (cpus if cpus is not None else (os.cpu_count() or 3)) // 3))
+
+
 def analysis_pool() -> DecodePool:
-    """One low-priority process for the analyses (faces, quality, subjects and their focus checks);
-    the shared pool stays free for previews and thumbnails. Shut down at interpreter exit."""
+    """Low-priority processes for the analyses (faces, quality, subjects and their focus checks);
+    the shared pool stays free for previews and thumbnails. Up to ``analysis_processes()``; the
+    pool starts them only when several jobs run at once (the user is idle). Shut down at exit."""
     global _analysis
     with _shared_lock:
         if _analysis is None:
-            _analysis = DecodePool(processes=1, initializer=_init_analysis_worker)
+            _analysis = DecodePool(processes=analysis_processes(), initializer=_init_analysis_worker)
             atexit.register(_analysis.shutdown)
         return _analysis
+
+
+_describe: DecodePool | None = None
+
+
+def describe_pool() -> DecodePool:
+    """One low-priority process for the image descriptions (feature 010): their large models are
+    loaded once, however many analysis processes run (it uses threads inside when idle)."""
+    global _describe
+    with _shared_lock:
+        if _describe is None:
+            _describe = DecodePool(processes=1, initializer=_init_analysis_worker)
+            atexit.register(_describe.shutdown)
+        return _describe

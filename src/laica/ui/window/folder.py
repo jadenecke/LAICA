@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from laica.core import anonymous, recent
 from laica.core.faces import PersonFilter
-from laica.core.folders import Scope, heading_name
+from laica.core.folders import Scope, heading_name, is_added, root_key
 from laica.core.grouping import Grouping, suggest
 from laica.core.history import DecisionHistory
 from laica.core.models import (
@@ -35,7 +35,7 @@ from laica.core.models import (
 )
 from laica.core.people_store import PeopleStore
 from laica.core.recent import RecentFolder
-from laica.core.scanner import FolderUnavailableError, ScanResult, diff_scan, scan_tree
+from laica.core.scanner import FolderUnavailableError, ScanResult, diff_scan, scan_added, scan_tree
 from laica.core.session_store import SessionStore
 from laica.imaging.decode_pool import (
     ThumbnailResult,
@@ -60,6 +60,30 @@ from laica.ui.window.common import (
 log = logging.getLogger(__name__)
 
 LARGE_TREE = 20_000  # feature 012 (FR-014): more photos in a tree than this asks first
+
+
+def scan_session(store: SessionStore, folder: Path, *, subfolders: bool, limit: int | None = None,
+                 ) -> tuple[ScanResult, list[str], list[Path]]:
+    """Feature 016: the opened folder plus the folders added to its session (in the worker thread).
+    Returns the merged scan, the ``root_key`` of every added folder that was available (the store
+    leaves the photos of the others untouched), and all added folders."""
+    scan = scan_tree(folder, subfolders=subfolders, limit=limit)
+    if scan.over_limit:
+        return scan, [], []
+    added = store.load_roots(folder)
+    available: list[str] = []
+    for root in added:
+        if not root.is_dir():
+            continue  # e.g. a drive not connected: its photos stay as they are
+        try:
+            extra = scan_added(root, subfolders=subfolders)
+        except FolderUnavailableError:
+            continue
+        scan.items.extend(extra.items)
+        scan.directories.extend(extra.directories)
+        scan.unreadable.extend(extra.unreadable)
+        available.append(root_key(root.resolve().as_posix()))
+    return scan, available, added
 
 
 class LargeTree:
@@ -114,12 +138,13 @@ class FolderMixin(WindowBase):
 
         def work() -> FolderSession | LargeTree:
             pending_saves.result()  # groups saved for the previous folder are in the catalog first
-            scan = scan_tree(folder, subfolders=chosen is Scope.TREE,
-                             limit=None if large_ok else LARGE_TREE)
+            scan, roots, added = scan_session(store, folder, subfolders=chosen is Scope.TREE,
+                                              limit=None if large_ok else LARGE_TREE)
             if scan.over_limit:
                 return LargeTree(folder)
             extra["scan"] = scan
-            session = store.open(folder, scan.items, scope=chosen)
+            session = store.open(folder, scan.items, scope=chosen, roots=roots)
+            session.roots = added
             # Stored groups and descriptors (feature 003, SC-003): shown with the gallery.
             descs = valid_descriptors(session.items, store.load_descriptors(folder))
             stored = store.load_groups(folder)
@@ -181,10 +206,11 @@ class FolderMixin(WindowBase):
         self.history.write_stacks = lambda st, removed, dismiss, undismiss: self._persist_queue.submit(
             history._store_stacks, st, removed, dismiss, undismiss)  # noqa: SLF001
         self.gallery.list.folder_key = SessionStore.key(session.folder_path)
-        root_name = session.folder_path.name
-        self.gallery.list.folder_title = lambda path: heading_name(path, root_name)  # feature 012
+        self.gallery.list.folder_title = self.folder_title  # features 012, 016
         self._close_restore_banner()
-        self.setWindowTitle(f"{session.folder_path.name} — LAICA" + (" — Anonymous" if self.anonymous else ""))
+        more = len(session.roots)
+        plus = f" + {more} folder{'s' if more != 1 else ''}" if more else ""  # feature 016
+        self.setWindowTitle(f"{session.folder_path.name}{plus} — LAICA" + (" — Anonymous" if self.anonymous else ""))
         if not self.anonymous:  # feature 013: an anonymous folder is never listed anywhere
             self._remember_recent(session.folder_path)
         self.model.thumbs.clear()
@@ -523,6 +549,96 @@ class FolderMixin(WindowBase):
 
         run_in_thread(self.bridge, folder.is_dir, done)
 
+    # -- added folders (feature 016) --------------------------------------------------------
+
+    def folder_title(self, path: str) -> str:
+        """A folder's heading: the opened folder's name, a subfolder path with " › ", or an added
+        folder's name (and its subfolders)."""
+        session = self.session
+        if session is None:
+            return heading_name(path)
+        if not is_added(path):
+            return heading_name(path, session.folder_path.name)
+        for root in session.roots:
+            base = root.as_posix().rstrip("/")
+            if path == base:
+                return root.name
+            if path.startswith(base + "/"):
+                return heading_name(f"{root.name}/{path[len(base) + 1:]}")
+        return path
+
+    def add_folder_to_session(self) -> None:
+        """Mod+Alt+A: add another folder (with its subfolders) to the open session (feature 016)."""
+        session = self.session
+        if session is None:
+            self.notify("Open a folder first", 2500)
+            return
+        start = str(session.folder_path.parent)
+        if self.anonymous or self._pick_override is not None:
+            picked = self.pick_path("Add a folder to this session", folder=True, start=start)
+        else:
+            chosen = QFileDialog.getExistingDirectory(self, "Add a folder to this session", start)
+            picked = Path(chosen) if chosen else None
+        if picked is None:
+            return
+        problem = self.added_folder_problem(picked)
+        if problem:
+            self.notify(problem, 4000)
+            return
+        self.store.add_root(session.folder_path, picked)
+        self.notify(f"Added “{picked.name}”", 2500)
+        self.reload_session()
+
+    def added_folder_problem(self, folder: Path) -> str | None:
+        """Why ``folder`` cannot be added to the open session, or None."""
+        session = self.session
+        assert session is not None
+        new = folder.expanduser().resolve()
+        if not new.is_dir():
+            return "That folder is not available"
+        main = session.folder_path.resolve()
+        if new == main or main in new.parents:
+            return "That folder is already part of this session"
+        if new in main.parents:
+            return "That folder contains the opened folder: open it instead"
+        for root in session.roots:
+            r = root.resolve()
+            if new == r or r in new.parents:
+                return "That folder is already part of this session"
+            if new in r.parents:
+                return f"That folder contains “{r.name}”, which is already added"
+        if self.anonymous and self.dataset_path is not None and not anonymous.location_allowed(self.dataset_path, new):
+            return "The anonymous dataset is inside that folder: it cannot be added"
+        return None
+
+    def remove_folder_from_session(self) -> None:
+        """Mod+Alt+Shift+A: take an added folder out of the session (its photos' decisions stay
+        stored and come back when it is added again)."""
+        session = self.session
+        if session is None or not session.roots:
+            self.notify("No folder was added to this session", 2500)
+            return
+        if self._pick_override is not None:
+            picked = self._pick_override("Remove a folder from this session")
+        else:
+            from PySide6.QtWidgets import QInputDialog
+
+            names = [str(r) for r in session.roots]
+            choice, ok = QInputDialog.getItem(self, "Remove a folder from this session",
+                                              "Folder (its photos' decisions are kept for later):", names, 0, False)
+            picked = Path(choice) if ok and choice else None
+        if picked is None:
+            return
+        self.store.remove_root(session.folder_path, picked)
+        self.notify(f"Removed “{picked.name}” from this session", 2500)
+        self.reload_session()
+
+    def reload_session(self) -> None:
+        """Open the same folder again in the same mode (normal or anonymous)."""
+        if self.session is None:
+            return
+        self.open_folder(self.session.folder_path, dataset=self.dataset_path if self.anonymous else None)
+
     # -- anonymous sessions (feature 013) ------------------------------------------------
 
     def _switch_stores(self, dataset: Path | None) -> None:
@@ -694,9 +810,11 @@ class FolderMixin(WindowBase):
         scope: Scope = self.scope
 
         def work() -> FolderSession:
-            scan = scan_tree(folder, subfolders=scope is Scope.TREE)
+            scan, roots, added = scan_session(store, folder, subfolders=scope is Scope.TREE)
             scans.append(scan)
-            return store.open(folder, scan.items, prune_missing=False, scope=scope)
+            session = store.open(folder, scan.items, prune_missing=False, scope=scope, roots=roots)
+            session.roots = added
+            return session
 
         def done(res: object) -> None:
             if scans and gen == self._generation and not isinstance(res, Exception):

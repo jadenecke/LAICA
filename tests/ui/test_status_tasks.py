@@ -85,3 +85,56 @@ def test_a_total_counts_earlier_progress() -> None:
     pending["a"] = 0
     assert t.update() == []
     assert [(s.done, s.total) for s in t.stages()] == [(6000, 6000)]
+
+
+def test_idle_user_gives_background_work_more_processes(window: MainWindow) -> None:
+    import time
+
+    from laica.ui.window.common import BACKGROUND_ACTIVE
+
+    window.descriptions.last_input = time.monotonic() - 60  # nobody touched LAICA for a minute
+    window.apply_idle_limits()
+    assert window.jobs.background_limit == max(BACKGROUND_ACTIVE, window.decode_pool.processes - 1)
+    window.note_input()  # a key press: back at once
+    assert window.jobs.background_limit == BACKGROUND_ACTIVE
+
+
+def test_idle_user_gets_parallel_analysis_as_memory_allows(window: MainWindow, monkeypatch) -> None:  # noqa: ANN001
+    import time
+
+    from laica.imaging import decode_pool
+    from laica.platform import memory
+    from laica.ui.window.common import ANALYSIS_JOBS
+
+    monkeypatch.setattr(decode_pool, "analysis_processes", lambda cpus=None: 3)
+    window.descriptions.last_input = time.monotonic() - 60
+    monkeypatch.setattr(memory, "available_bytes", lambda: 20 * decode_pool.ANALYSIS_PROCESS_BYTES)
+    window.apply_idle_limits()
+    assert window.jobs.limit("analysis") == 3
+    monkeypatch.setattr(memory, "available_bytes", lambda: 3 * decode_pool.ANALYSIS_PROCESS_BYTES)
+    window.apply_idle_limits()
+    assert window.jobs.limit("analysis") == 1  # half of 3 processes' worth: room for one only
+    monkeypatch.setattr(memory, "available_bytes", lambda: None)  # unknown: no memory limit
+    window.apply_idle_limits()
+    assert window.jobs.limit("analysis") == 3
+    window.note_input()
+    assert window.jobs.limit("analysis") == ANALYSIS_JOBS
+
+
+def test_subjects_on_the_gpu_run_alone_while_idle(window: MainWindow, monkeypatch) -> None:  # noqa: ANN001
+    import time
+
+    from laica.imaging import decode_pool
+    from laica.platform import memory
+
+    monkeypatch.setattr(decode_pool, "analysis_processes", lambda cpus=None: 3)
+    monkeypatch.setattr(memory, "available_bytes", lambda: None)
+    window.descriptions.last_input = time.monotonic() - 60
+    window.subjects_on_gpu = lambda: True  # type: ignore[method-assign]
+    window.apply_idle_limits()
+    assert window.jobs.limit("subjects") == 1 and window.jobs.limit("face") == 3
+    window.subjects_on_gpu = lambda: False  # type: ignore[method-assign]
+    window.apply_idle_limits()
+    assert window.jobs.limit("subjects") == 3  # on the CPU they share the parallel lane
+    window.note_input()
+    assert window.jobs.limit("subjects") == 1 and window.jobs.limit("face") == 1

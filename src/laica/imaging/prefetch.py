@@ -108,6 +108,52 @@ class JobScheduler:
         for t in self._threads:
             t.start()
 
+    def set_background_limit(self, n: int) -> None:
+        """How many low-priority jobs may run at once (more while the user is idle); running jobs
+        are not stopped, new ones start as the limit allows."""
+        with self._cv:
+            if self._background is None:
+                return
+            self._caps[self._BACKGROUND] = max(1, n)
+            self._cv.notify_all()
+
+    def set_limit(self, kind: str, n: int) -> None:
+        """How many jobs of ``kind`` (or of its group) may run at once; see ``set_background_limit``."""
+        with self._cv:
+            name = f"kind:{self._groups.get(kind, kind)}"
+            if name in self._caps:
+                self._caps[name] = max(1, n)
+                self._cv.notify_all()
+
+    def set_group(self, kind: str, group: str, limit: int) -> None:
+        """Put ``kind`` into the lane ``group`` (capped at ``limit``), queued jobs included; jobs
+        already running finish where they are."""
+        with self._cv:
+            if self._groups.get(kind, kind) == group:
+                self._caps[f"kind:{group}"] = max(1, limit)
+                return
+            self._groups[kind] = group
+            self._caps[f"kind:{group}"] = max(1, limit)
+            moved: list[_Job] = []
+            for heap in self._lanes.values():
+                keep = [j for j in heap if self._kind(j.key) != kind]
+                moved.extend(j for j in heap if self._kind(j.key) == kind)
+                if len(keep) != len(heap):
+                    heap[:] = keep
+                    heapq.heapify(heap)
+            for job in moved:
+                heapq.heappush(self._lanes.setdefault(self._lane(job.key, job.priority), []), job)
+            self._cv.notify_all()
+
+    def limit(self, kind: str) -> int:
+        with self._cv:
+            return self._caps.get(f"kind:{self._groups.get(kind, kind)}", 0)
+
+    @property
+    def background_limit(self) -> int:
+        with self._cv:
+            return self._caps.get(self._BACKGROUND, 0)
+
     # -- submission ----------------------------------------------------------------------
 
     def _lane(self, key: Hashable, priority: int) -> str:

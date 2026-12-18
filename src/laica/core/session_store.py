@@ -282,6 +282,14 @@ CREATE TABLE IF NOT EXISTS item_description (
     FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
 );
 
+-- Feature 016: folders added to a session (absolute paths, in the order they were added; additive).
+CREATE TABLE IF NOT EXISTS session_root (
+    folder_path  TEXT NOT NULL,
+    root         TEXT NOT NULL,
+    position     INTEGER NOT NULL,
+    PRIMARY KEY (folder_path, root)
+);
+
 -- Feature 015: content hashes for exact duplicates (additive: the schema version is unchanged, so
 -- older LAICA versions keep opening the catalog normally and ignore this table).
 CREATE TABLE IF NOT EXISTS item_content (
@@ -449,9 +457,13 @@ class SessionStore:
 
     def open(
         self, folder: Path, scanned: Sequence[Item] | None = None, *, prune_missing: bool = True,
-        scope: Scope = Scope.TREE,
+        scope: Scope = Scope.TREE, roots: Sequence[str] = (),
     ) -> FolderSession:
         """Create or load the session for ``folder`` and reconcile it with a scan.
+
+        Feature 016: ``roots`` are the ``root_key`` of the added folders that were scanned; photos
+        of added folders that are not (removed from the session, or a drive not connected) are
+        left untouched like out-of-scope photos.
 
         If ``scanned`` is not given, the folder is scanned here. ``prune_missing=False`` is used
         for rescans while the folder stays open, so items that went missing during this session
@@ -479,12 +491,12 @@ class SessionStore:
             if prune_missing:
                 # Prune items that were already missing at the previous open (in scope only).
                 for r in c.execute("SELECT base_key FROM item WHERE folder_path=? AND missing=1", (fkey,)).fetchall():
-                    if in_scope(r["base_key"], scope):
+                    if in_scope(r["base_key"], scope, roots):
                         c.execute("DELETE FROM item WHERE folder_path=? AND base_key=?", (fkey, r["base_key"]))
             stored_rows = {
                 r["base_key"]: r
                 for r in c.execute("SELECT * FROM item WHERE folder_path=?", (fkey,))
-                if in_scope(r["base_key"], scope)
+                if in_scope(r["base_key"], scope, roots)
             }
             stored_files: dict[str, list[sqlite3.Row]] = {}
             for r in c.execute("SELECT * FROM item_file WHERE folder_path=?", (fkey,)):
@@ -1260,6 +1272,29 @@ class SessionStore:
         with self._tx() as c:
             c.execute("UPDATE folder_session SET folder_sections=? WHERE folder_path=?",
                       (1 if on else 0, self.key(folder)))
+
+    # -- added folders (feature 016) -------------------------------------------------------------
+
+    def load_roots(self, folder: Path) -> list[Path]:
+        """The folders added to ``folder``'s session, in the order they were added."""
+        with self._lock:
+            rows = self._conn.execute("SELECT root FROM session_root WHERE folder_path=? ORDER BY position",
+                                      (self.key(folder),)).fetchall()
+        return [Path(r["root"]) for r in rows]
+
+    def add_root(self, folder: Path, root: Path) -> None:
+        fkey = self.key(folder)
+        with self._tx() as c:
+            pos = c.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM session_root WHERE folder_path=?",
+                            (fkey,)).fetchone()[0]
+            c.execute("INSERT OR IGNORE INTO session_root(folder_path, root, position) VALUES (?,?,?)",
+                      (fkey, str(Path(root).expanduser().resolve()), pos))
+
+    def remove_root(self, folder: Path, root: Path) -> None:
+        """Take a folder out of the session; its photos' data stays (untouched) for a later re-add."""
+        with self._tx() as c:
+            c.execute("DELETE FROM session_root WHERE folder_path=? AND root=?",
+                      (self.key(folder), str(Path(root).expanduser().resolve())))
 
     # -- content hashes (feature 015) --------------------------------------------------------
 

@@ -26,6 +26,8 @@ from laica.core.models import Group, GroupingChange, GroupOrigin, Item, Stack, v
 from laica.core.similarity import Descriptor, similarity
 from laica.core.subjects import SubjectSign, subject_similarity
 
+FOLDER_NAME_SEP = " - "  # between the folder's name and the rest of a group name (user choice)
+
 GROUPING_VERSION = 6  # 2: calibrated on two real shoots; 3: stacks are units (004); 4: subjects (007, rule 4b);
 #                       5: content (011, rule 4c); 6: folders first (012, rule 0; flat folders as 5)
 
@@ -118,7 +120,10 @@ class Grouping:
         self._folder = {it.base_key: it.subfolder if by_folder else "" for it in self.items}
         self._folder_key = {f: folder_order_key(f) for f in set(self._folder.values())}
         # Group names start with the subfolder's label when the folder has subfolders with photos.
-        self._labels = folder_labels(self._folder.values()) if any(self._folder.values()) else {}
+        # The real subfolders count for the names also when folders are not separated (feature 015).
+        self._subfolder = {it.base_key: it.subfolder for it in self.items}
+        self._labels = folder_labels(self._subfolder.values()) if any(self._subfolder.values()) else {}
+        self.folder_names = True  # the folder's name in front of LAICA's own names (preference)
         present = set(self._time)
         ordered: list[Group] = []
         for g in groups:
@@ -194,12 +199,16 @@ class Grouping:
 
     def folder_label(self, group: Group) -> str | None:
         """The label of the group's subfolder in its names (feature 012), None for the opened
-        folder's own photos or when there are no subfolders (data-model.md Folder label)."""
-        return self._labels.get(self.folder_of(group.members[0]))
+        folder's own photos, when there are no subfolders, or when folder names are switched off
+        (data-model.md Folder label). A group spanning folders (separation off) takes the folder of
+        its first photo."""
+        if not self.folder_names:
+            return None
+        return self._labels.get(self._subfolder.get(group.members[0], ""))
 
     def _labelled(self, group: Group, name: str) -> str:
         label = self.folder_label(group)
-        return f"{label} · {name}" if label else name
+        return f"{label}{FOLDER_NAME_SEP}{name}" if label else name
 
     def suggested_name(self, group: Group) -> str:
         start = self.start_time(group)
@@ -240,7 +249,9 @@ class Grouping:
             keys = tuple(k for k in g.members if k not in claimed)
             if keys:
                 cleaned.append(g if keys == g.members else replace(g, members=keys))
-        return Grouping(cleaned, self.items, self.by_folder)
+        replaced = Grouping(cleaned, self.items, self.by_folder)
+        replaced.folder_names = self.folder_names
+        return replaced
 
     def day_of(self, key: str) -> date | None:
         return _day(self._time.get(key))

@@ -19,8 +19,27 @@ class Scope(Enum):
     TOP = "top"  # the folder's own photos only; stored subfolder photos are left untouched
 
 
-def in_scope(key: str, scope: Scope) -> bool:
-    """Whether a stored photo belongs to ``scope`` (subfolder photos have a "/" in their key)."""
+def is_added(key_or_name: str) -> bool:
+    """A photo of an added folder (feature 016): its key and file names are absolute paths."""
+    return key_or_name.startswith("/") or (len(key_or_name) > 2 and key_or_name[1] == ":" and key_or_name[2] == "/")
+
+
+def root_key(path: str) -> str:
+    """How an added folder's path appears at the start of its photos' keys (case-folded, POSIX)."""
+    return path.rstrip("/").lower()
+
+
+def in_scope(key: str, scope: Scope, roots: Iterable[str] = ()) -> bool:
+    """Whether a stored photo belongs to what is opened (subfolder photos have a "/" in their key).
+
+    Feature 016: a photo of an added folder belongs only while that folder is part of the session
+    and available (``roots``: ``root_key`` of each); with ``scope`` TOP only its folder's own photos.
+    """
+    if is_added(key):
+        for r in roots:
+            if key.startswith(r + "/"):
+                return scope is Scope.TREE or "/" not in key[len(r) + 1:]
+        return False
     return scope is Scope.TREE or "/" not in key
 
 
@@ -54,6 +73,8 @@ def folder_order_key(path: str) -> tuple[tuple[tuple[tuple[int, int | str], ...]
     siblings in natural order, ties by the exact name."""
     if not path:
         return ()
+    if is_added(path):  # added folders (feature 016) come after the opened folder's own tree
+        return ((((2, ""),), ""), *((natural_key(p), p) for p in path.split("/") if p))
     return tuple((natural_key(p), p) for p in path.split("/"))
 
 

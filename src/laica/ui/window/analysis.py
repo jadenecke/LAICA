@@ -16,7 +16,10 @@ from laica.ui.gallery_model import (
 )
 from laica.ui.window.base import WindowBase
 from laica.ui.window.common import (
+    ANALYSIS_JOBS,
+    BACKGROUND_ACTIVE,
     LOUPE_PAGE,
+    SUBJECT_KINDS,
 )
 
 
@@ -42,9 +45,53 @@ class AnalysisMixin(WindowBase):
 
     # -- background work in the status bar ------------------------------------------------------
 
+    def note_input(self) -> None:
+        """A key, click or scroll: background work goes back to its normal share at once."""
+        self.descriptions.note_input()
+        self.apply_idle_limits()
+
+    def apply_idle_limits(self) -> None:
+        """While the user is idle, background jobs (descriptors, panoramas, duplicates, off-screen
+        thumbnails) may use all but one of the decode processes; one stays free for what the user
+        asks for next."""
+        idle = self.descriptions.user_idle()
+        want = max(BACKGROUND_ACTIVE, self.decode_pool.processes - 1) if idle else BACKGROUND_ACTIVE
+        if self.jobs.background_limit != want:
+            self.jobs.set_background_limit(want)
+        # Faces, subjects and sharpness checks: several analysis processes while idle, as far as
+        # memory allows; back to one (and the extra processes let go) while the user works.
+        lanes = self.analysis_slots() if idle else ANALYSIS_JOBS
+        if self.jobs.limit("analysis") != lanes:
+            self.jobs.set_limit("analysis", lanes)
+        # The subject models on the GPU: one job at a time in a lane of their own (two processes on
+        # one graphics chip were slower than one); on the CPU they share the parallel lane.
+        alone = idle and lanes > 1 and self.subjects_on_gpu()
+        for kind in SUBJECT_KINDS:
+            self.jobs.set_group(kind, "gpu" if alone else "analysis", 1 if alone else lanes)
+        if not idle and self.analysis_pool.started > ANALYSIS_JOBS:
+            self.analysis_pool.shrink()
+
+    def subjects_on_gpu(self) -> bool:
+        from laica.imaging import accelerator
+
+        return accelerator.wants_gpu(self.store.get_setting("ai.accelerator")) and accelerator.gpu_provider() is not None
+
+    def analysis_slots(self) -> int:
+        """Analysis jobs at once while idle: up to ``analysis_processes()``, and no more than half
+        of the memory the system can give out holds (its figure includes caches it would free)."""
+        from laica.imaging.decode_pool import ANALYSIS_PROCESS_BYTES, analysis_processes
+        from laica.platform import memory
+
+        n = analysis_processes()
+        free = memory.available_bytes()
+        if free is not None:
+            n = min(n, int(free * 0.5) // ANALYSIS_PROCESS_BYTES)
+        return max(1, n)
+
     def _update_tasks(self) -> None:
         if self._shut_down:
             return
+        self.apply_idle_limits()
         running = self.tasks.update()
         self.status.set_tasks(running, self.tasks.stages())
 
