@@ -63,8 +63,9 @@ class StacksMixin(WindowBase):
         if self.session is None or self._shut_down:
             return
         frames = self._stack_frames()
+        skip = self.analysis_excluded()  # feature 017: duplicates are not analysed
         need = [p for p in pano_pairs_needed(frames, self.stacks)
-                if p not in self.pano_pairs and p not in self._pano_pending]
+                if p not in self.pano_pairs and p not in self._pano_pending and not (skip & set(p))]
         if not need:
             if not self._pano_pending:
                 self.recognise_stacks()

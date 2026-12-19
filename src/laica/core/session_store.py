@@ -22,6 +22,7 @@ from laica.core.folders import Scope, in_scope
 from laica.core.models import (
     RESTORE_MATCH_THRESHOLD,
     SETTING_DEFAULTS,
+    CropRect,
     DecisionChange,
     DecisionKind,
     FileRole,
@@ -34,6 +35,7 @@ from laica.core.models import (
     ItemMetadata,
     Mark,
     PanoPair,
+    PhotoEdit,
     RemovalPlan,
     RemovalResult,
     RestoreDecision,
@@ -300,6 +302,16 @@ CREATE TABLE IF NOT EXISTS item_content (
     kind         TEXT NOT NULL,
     hash         TEXT NOT NULL,
     PRIMARY KEY (folder_path, base_key, kind),
+    FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
+);
+
+-- Feature 017: rotation and crop of a photo (additive; specs/017-crop-rotate-export/data-model.md).
+CREATE TABLE IF NOT EXISTS item_edit (
+    folder_path  TEXT NOT NULL,
+    base_key     TEXT NOT NULL,
+    turns        INTEGER NOT NULL DEFAULT 0,
+    cx REAL, cy REAL, cw REAL, ch REAL,
+    PRIMARY KEY (folder_path, base_key),
     FOREIGN KEY (folder_path, base_key) REFERENCES item(folder_path, base_key) ON DELETE CASCADE
 );
 """
@@ -588,6 +600,12 @@ class SessionStore:
             session.restored_from = srow["restored_from"]
             session.opened_at = _parse_dt(srow["opened_at"])
             session.updated_at = _parse_dt(srow["updated_at"])
+        try:
+            edits = self.load_edits(folder)  # feature 017
+        except sqlite3.Error:
+            edits = {}  # a read-only catalog of an older version has no edits table
+        for it in items:
+            it.edit = edits.get(it.base_key, it.edit)
         return session
 
     @staticmethod
@@ -1329,6 +1347,42 @@ class SessionStore:
             known = {r["base_key"] for r in c.execute("SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
             c.executemany("INSERT OR REPLACE INTO item_content(folder_path, base_key, signature, kind, hash) "
                           "VALUES (?,?,?,?,?)", [(fkey, k, sig, kind, h) for k, sig, kind, h in rows if k in known])
+
+    # -- edits (feature 017) ----------------------------------------------------------------
+
+    def load_edits(self, folder: Path) -> dict[str, PhotoEdit]:
+        """``item key -> PhotoEdit`` of the photos that have one."""
+        fkey = self.key(folder)
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM item_edit WHERE folder_path=?", (fkey,)).fetchall()
+        out: dict[str, PhotoEdit] = {}
+        for r in rows:
+            crop = None
+            if r["cw"] is not None and r["ch"] is not None:
+                try:
+                    crop = CropRect(r["cx"], r["cy"], r["cw"], r["ch"])
+                except ValueError:
+                    crop = None
+            edit = PhotoEdit(r["turns"], crop)
+            if not edit.is_none:
+                out[r["base_key"]] = edit
+        return out
+
+    def save_edits(self, folder: Path, edits: Mapping[str, PhotoEdit]) -> None:
+        """Store the edits (a photo without an edit loses its row) in one transaction."""
+        if not edits:
+            return
+        fkey = self.key(folder)
+        with self._tx() as c:
+            known = {r["base_key"] for r in c.execute("SELECT base_key FROM item WHERE folder_path=?", (fkey,))}
+            gone = [(fkey, k) for k, e in edits.items() if e.is_none]
+            rows = [(fkey, k, e.turns, *((e.crop.x, e.crop.y, e.crop.w, e.crop.h) if e.crop else (None,) * 4))
+                    for k, e in edits.items() if not e.is_none and k in known]
+            if gone:
+                c.executemany("DELETE FROM item_edit WHERE folder_path=? AND base_key=?", gone)
+            if rows:
+                c.executemany("INSERT OR REPLACE INTO item_edit(folder_path, base_key, turns, cx, cy, cw, ch) "
+                              "VALUES (?,?,?,?,?,?,?)", rows)
 
     # -- starting over ---------------------------------------------------------------------
 

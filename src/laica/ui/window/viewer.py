@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Hashable
+from dataclasses import replace
 from typing import Any
 
 from PySide6.QtGui import (
@@ -10,9 +11,12 @@ from PySide6.QtGui import (
     QImage,
 )
 
+from laica.core import edits as edits_mod
 from laica.core.models import (
     DevelopState,
+    EditChange,
     Mark,
+    PhotoEdit,
     PreviewState,
 )
 from laica.core.navigation import find_unmarked
@@ -20,6 +24,7 @@ from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, Priority, tagged
 from laica.imaging.raw_develop import DevelopResult, RawDeveloper
 from laica.imaging.thumbnail_cache import THUMB_EDGE
 from laica.ui import theme
+from laica.ui.crop_tool import CropSession
 from laica.ui.loupe_view import (
     QUALITY_DEVELOPED,
     QUALITY_FULL,
@@ -30,6 +35,7 @@ from laica.ui.qt_util import pil_to_qimage
 from laica.ui.shortcuts import chord
 from laica.ui.window.base import WindowBase
 from laica.ui.window.common import (
+    COMPARE_PAGE,
     GALLERY_PAGE,
     LOUPE_PAGE,
 )
@@ -394,6 +400,7 @@ class ViewerMixin(WindowBase):
         self.rejects.reload_settings()
         self.rejects.recompute()
         self.rejects.start()
+        self.exclusions_changed()  # feature 017: duplicates switched off → analyse them too
         self.loupe.update()
         self.compare.update()
 
@@ -435,3 +442,136 @@ class ViewerMixin(WindowBase):
         self.people.store.close()
         if self.anonymous:  # feature 013: the dataset file is complete and alone on disk now
             self.store.close()
+
+    # -- edits: rotate and crop (feature 017) ---------------------------------------------------
+
+    def edit_targets(self) -> list[str]:
+        """The photos an edit acts on: the shown one in the large view or the comparison, else
+        the selected tiles (a closed stack's tile: its shown frame only)."""
+        page = self.stack.currentIndex()
+        if page == LOUPE_PAGE:
+            key = self.loupe.key
+            return [key] if key else []
+        if page == COMPARE_PAGE:
+            cmp = self.compare.session
+            key = cmp.focus_key if cmp is not None else None
+            return [key] if key else []
+        keys = self.gallery.list.selected_keys()
+        if not keys:
+            cur = self.gallery.list.current_key()
+            keys = [cur] if cur else []
+        return [k for k in keys if self.model.item(k) is not None]
+
+    def apply_edit(self, edits: dict[str, PhotoEdit], label: str) -> None:
+        """One undoable step that sets ``edits`` (key → new edit)."""
+        if self.history is None:
+            return
+        change = {}
+        for key, new in edits.items():
+            it = self.model.item(key)
+            if it is not None and it.edit != new:
+                change[key] = (it.edit, new)
+        if change:
+            self.history.apply_edits(EditChange(change, label))
+
+    def rotate_photos(self, quarter: int) -> None:
+        """Mod+Alt+Right / Left: turn the photos 90° clockwise / counter-clockwise."""
+        keys = self.edit_targets()
+        items = [it for k in keys if (it := self.model.item(k)) is not None]
+        if not items:
+            return
+        self.apply_edit({it.base_key: edits_mod.rotate(it.edit, quarter) for it in items},
+                        "Rotate right" if quarter > 0 else "Rotate left")
+        n = len(items)
+        self.notify(("↻ Rotated" if quarter > 0 else "↺ Rotated") + (f" {n} photos" if n > 1 else ""), 1500)
+
+    def _on_edit_change(self, change: EditChange, _undo: bool) -> None:
+        """Show an applied / undone edit everywhere (tiles, their widths, large view, comparison)."""
+        keys = list(change.item_keys)
+        self.model.refresh(keys)
+        self.gallery.list.doItemsLayout()
+        self.gallery.list.viewport().update()
+        if self.loupe.key in change.edits:
+            it = self.model.item(self.loupe.key or "")
+            if it is not None:
+                self.loupe.item = it
+                self.loupe.state = replace(self.loupe.state, scale=None)  # fit the new shape
+            self.loupe.update()
+        self.compare.update()
+
+    # -- the crop tool (feature 017, US2) -------------------------------------------------------
+
+    def start_crop(self) -> None:
+        """R: open the crop tool on the shown photo (from the gallery: the large view first)."""
+        if self.stack.currentIndex() != LOUPE_PAGE:
+            self.open_loupe()
+        it = self.model.item(self.loupe.key or "")
+        if it is None or self.stack.currentIndex() != LOUPE_PAGE:
+            return
+        upright = ((it.full_width, it.full_height) if it.full_width and it.full_height else
+                   (self.loupe.image.width(), self.loupe.image.height()) if self.loupe.image is not None else (1, 1))
+        self.loupe.crop = CropSession.start(it.base_key, it.edit, upright)
+        self.loupe.state = replace(self.loupe.state, scale=None)  # at fit
+        self.loupe.update()
+        self.update_key_hints()
+        self.notify("Crop: drag the frame · A ratio · O portrait / landscape · Enter apply · Esc cancel", 4000)
+
+    def _crop_done(self) -> None:
+        self.loupe.crop = None
+        self.loupe.update()
+        self.update_key_hints()
+
+    def crop_apply(self) -> None:
+        crop = self.loupe.crop
+        if crop is None:
+            return
+        self._crop_done()
+        self.apply_edit({crop.key: crop.result()}, "Crop")
+        self.notify("Cropped" if crop.result().crop is not None else "Crop removed", 1500)
+
+    def crop_cancel(self) -> None:
+        if self.loupe.crop is not None:
+            self._crop_done()
+            self.notify("Crop cancelled", 1500)
+
+    def crop_reset(self) -> None:
+        if self.loupe.crop is not None:
+            self.loupe.crop.reset()
+            self.loupe.update()
+
+    def crop_aspect(self) -> None:
+        if self.loupe.crop is not None:
+            self.loupe.crop.next_aspect()
+            self.loupe.update()
+
+    def crop_orientation(self) -> None:
+        if self.loupe.crop is not None:
+            self.loupe.crop.flip_orientation()
+            self.loupe.update()
+
+    def _crop_step(self) -> tuple[float, float]:
+        ch = self.registry.last_chord
+        step = 0.1 if ch is not None and ch.shift else 0.01
+        key = ch.key if ch is not None else ""
+        return {"Left": (-step, 0.0), "Right": (step, 0.0), "Up": (0.0, -step), "Down": (0.0, step)}.get(key, (0.0, 0.0))
+
+    def crop_move(self) -> None:
+        if self.loupe.crop is not None:
+            self.loupe.crop.move(*self._crop_step())
+            self.loupe.update()
+
+    def crop_resize(self) -> None:
+        if self.loupe.crop is not None:
+            self.loupe.crop.resize(*self._crop_step())
+            self.loupe.update()
+
+    def crop_rotate(self, quarter: int) -> None:
+        """Turning while cropping: the photo turns (undoable) and the frame turns with it."""
+        crop = self.loupe.crop
+        it = self.model.item(crop.key) if crop is not None else None
+        if crop is None or it is None:
+            return
+        self.apply_edit({it.base_key: edits_mod.rotate(it.edit, quarter)},
+                        "Rotate right" if quarter > 0 else "Rotate left")
+        crop.turn(quarter)
+        self.loupe.update()

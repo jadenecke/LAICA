@@ -48,7 +48,8 @@ class ExportPanel(QWidget):
 
     changed = Signal()  # the target or the name switch changed: plan again
 
-    def __init__(self, target: Path, rename_group: Callable[[str, str], None], prefix: bool) -> None:
+    def __init__(self, target: Path, rename_group: Callable[[str, str], None], prefix: bool,
+                 flat: bool = False) -> None:
         super().__init__()
         self.target = target
         self._rename_group = rename_group
@@ -92,6 +93,16 @@ class ExportPanel(QWidget):
         self.prefix_box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.prefix_box.toggled.connect(lambda _on: self.changed.emit())
         lay.addWidget(self.prefix_box)
+        # Feature 017: no group or stack sub-folders
+        self.flat_box = QCheckBox("All into one folder (no folder per group)  (Alt+F)")
+        self.flat_box.setChecked(flat)
+        self.flat_box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.flat_box.toggled.connect(lambda _on: self.changed.emit())
+        lay.addWidget(self.flat_box)
+        self.extras_label = QLabel()  # feature 017: cropped images and sidecars the export writes
+        self.extras_label.setObjectName("dim")
+        self.extras_label.hide()
+        lay.addWidget(self.extras_label)
 
         self.how = QLabel(HOW_IT_WORKS + "  F2 renames the selected folder (and its group).")
         self.how.setObjectName("dim")
@@ -101,6 +112,14 @@ class ExportPanel(QWidget):
     @property
     def prefix(self) -> bool:
         return self.prefix_box.isChecked()
+
+    @property
+    def flat(self) -> bool:
+        return self.flat_box.isChecked()
+
+    def toggle_flat(self) -> None:
+        if self.isEnabled():
+            self.flat_box.toggle()
 
     # -- target --------------------------------------------------------------------------
 
@@ -137,11 +156,12 @@ class ExportPanel(QWidget):
                     notes.append("adds to existing folder")
                 if folder.renamed:
                     notes.append("renamed: name already used")
-                node = QTreeWidgetItem([folder.name, str(len(folder.entries)), human_size(folder.size_bytes),
+                shown = folder.name or f"{self.target.name} (the export folder itself)"
+                node = QTreeWidgetItem([shown, str(len(folder.entries)), human_size(folder.size_bytes),
                                         ", ".join(notes)])
                 node.setData(0, GroupIdsRole, list(folder.group_ids))
                 flags = node.flags()
-                if folder.name != SINGLES and folder.group_ids:
+                if folder.name not in (SINGLES, "") and folder.group_ids:
                     flags |= Qt.ItemFlag.ItemIsEditable
                 node.setFlags(flags)
                 subs: dict[str, QTreeWidgetItem] = {}
@@ -151,16 +171,24 @@ class ExportPanel(QWidget):
                     node.addChild(child)
                     subs[sub] = child
                 for e in folder.entries:  # each photo with its final file names
-                    leaf = QTreeWidgetItem(["   ".join(e.target_names), "", human_size(e.size_bytes),
-                                            e.display_name])
+                    names = (*e.target_names, *(x.name for x in e.extras))
+                    note = "; ".join((e.display_name, *e.notes))
+                    leaf = QTreeWidgetItem(["   ".join(names), "", human_size(e.size_bytes + e.extra_bytes), note])
                     leaf.setFlags(leaf.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                    leaf.setToolTip(0, "\n".join(e.target_names))
+                    leaf.setToolTip(0, "\n".join(names))
                     subs.get(e.stack_folder or "", node).addChild(leaf)
                 self.tree.addTopLevelItem(node)
                 node.setExpanded(folder.name in expanded)
             if (first := self.tree.topLevelItem(0)) is not None:
                 self.tree.setCurrentItem(first)
         self._rebuilding = False
+        pngs = plan.extras_count("jpg") if plan is not None else 0
+        xmps = plan.extras_count("xmp") if plan is not None else 0
+        if pngs or xmps:
+            self.extras_label.setText(
+                f"Also written: {pngs} cropped image{'s' if pngs != 1 else ''} (≈ {human_size(plan.extra_bytes)})"
+                f", {xmps} crop sidecar{'s' if xmps != 1 else ''} for RAW files" if plan is not None else "")
+        self.extras_label.setVisible(bool(pngs or xmps))
         self.problem_label.setText("\n".join(problems))
         self.problem_label.setVisible(bool(problems))
 

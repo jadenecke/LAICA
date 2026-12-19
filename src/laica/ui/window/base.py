@@ -27,10 +27,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Hashable
     from collections.abc import Callable, Hashable, Sequence
     from collections.abc import Hashable
+    from dataclasses import replace
     from datetime import datetime
     from functools import partial
     from laica.core import anonymous, recent
+    from laica.core import edits as edits_mod
     from laica.core import stacks as stack_edits
+    from laica.core.export import ExportEntry
     from laica.core.faces import FilterMode
     from laica.core.faces import FilterMode, PersonFilter
     from laica.core.faces import FilterMode, PersonFilter, is_auto_name
@@ -42,25 +45,25 @@ if TYPE_CHECKING:
     from laica.core.grouping import ContentVec, Grouping, merge, merge_many, move, regroup_all, split, suggest
     from laica.core.grouping import Grouping
     from laica.core.grouping import Grouping, suggest
+    from laica.core.history import Change, mark_change
     from laica.core.history import DecisionHistory
     from laica.core.history import DecisionHistory, rating_change
-    from laica.core.history import mark_change
     from laica.core.history import mark_change, rating_change
     from laica.core.imagetypes import stack_name
     from laica.core.metadata import format_exposure
+    from laica.core.models import DecisionChange, EditChange, GroupingChange, Mark, PeopleChange, StackChange, SuggestionChange
     from laica.core.models import DecisionChange, Group, GroupingChange, Item, Mark, SortOrder, StackOrigin
-    from laica.core.models import DecisionChange, GroupingChange, Mark, PeopleChange, StackChange, SuggestionChange
-    from laica.core.models import DevelopState, Mark, PreviewState
+    from laica.core.models import DevelopState, EditChange, Mark, PhotoEdit, PreviewState
     from laica.core.models import ExposureInfo, Fingerprint, FolderSession, Item, ItemMetadata, Mark, PanoPair, SortOrder, Stack
     from laica.core.models import ExposureInfo, Item, Mark, SortOrder, StackOrigin
     from laica.core.models import Fingerprint, FolderSession, Item, ItemMetadata, Mark, PreviewState, RestoreDecision, SessionMatch, SortOrder
     from laica.core.models import Item
-    from laica.core.models import Item, SuggestionChange
+    from laica.core.models import Item, SuggestionChange, SuggestionStatus
     from laica.core.models import PanoPair, SortOrder, Stack, StackChange, StackOrigin
     from laica.core.navigation import find_unmarked
     from laica.core.people_store import PeopleStore
     from laica.core.recent import RecentFolder
-    from laica.core.rejects import FACE_SEEN, Level
+    from laica.core.rejects import FACE_SEEN, Level, Reason
     from laica.core.scanner import FolderUnavailableError, ScanResult, diff_scan, scan_added, scan_tree
     from laica.core.scanner import ScanResult
     from laica.core.session_store import SessionStore
@@ -69,6 +72,7 @@ if TYPE_CHECKING:
     from laica.core.stacks import Frame, pano_pairs_needed, recognise
     from laica.core.subjects import SubjectSign, subject_sign
     from laica.core.subjects import TOKEN
+    from laica.imaging.crop_render import crop_jpeg_task
     from laica.imaging.decode_pool import ThumbnailResult, metadata_batch_task, thumbnail_task
     from laica.imaging.decode_pool import analysis_pool, describe_pool, shared_pool
     from laica.imaging.decode_pool import descriptor_batch_task
@@ -88,7 +92,8 @@ if TYPE_CHECKING:
     from laica.platform.paths import app_cache_dir
     from laica.ui import theme
     from laica.ui.compare_view import CompareView
-    from laica.ui.compare_view import ComparisonSession, Source
+    from laica.ui.compare_view import GRID_SIZES, ComparisonSession, Source
+    from laica.ui.crop_tool import CropSession
     from laica.ui.descriptions import DescriptionsController
     from laica.ui.duplicates import DuplicatesController
     from laica.ui.folder_watcher import FolderWatcher
@@ -117,7 +122,7 @@ if TYPE_CHECKING:
     from laica.ui.restore_banner import RestoreBanner
     from laica.ui.shortcut_overlay import ShortcutOverlay
     from laica.ui.shortcut_reference import ShortcutReference
-    from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, G, L, P, R
+    from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, G, K, L, P, R
     from laica.ui.shortcuts import chord
     from laica.ui.sidebar import InfoPanelContent
     from laica.ui.sidebar import Sidebar
@@ -128,9 +133,9 @@ if TYPE_CHECKING:
     from laica.ui.window.common import ANALYSIS_JOBS, BACKGROUND_ACTIVE, LOUPE_PAGE, SUBJECT_KINDS
     from laica.ui.window.common import COMPARE_PAGE, DESC_BATCH, GALLERY_PAGE, LOUPE_PAGE, REGROUP_DELAY_MS
     from laica.ui.window.common import COMPARE_PAGE, EXPOSURE_CACHE_SIZE, GALLERY_PAGE, LOUPE_PAGE
+    from laica.ui.window.common import COMPARE_PAGE, GALLERY_PAGE, LOUPE_PAGE
     from laica.ui.window.common import COMPARE_PAGE, LOUPE_PAGE, TYPE_CHIPS_BY_FILTER, TYPE_FILTER_BY_CHIP
     from laica.ui.window.common import EMPTY_PAGE, FIRST_PAINT_GRACE_MS, GALLERY_PAGE, META_BATCH, valid_descriptors
-    from laica.ui.window.common import GALLERY_PAGE, LOUPE_PAGE
     from laica.ui.window.common import GALLERY_PAGE, LOUPE_PAGE, PANO_BATCH
     from laica.ui.window.common import LOUPE_PAGE
     from pathlib import Path
@@ -141,6 +146,7 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QMainWindow
 
     class WindowBase(QMainWindow):
+        _analyses_excluded: frozenset[str] | None
         _board_dialog: PeopleBoardDialog | None
         _compare_from: Any
         _consent_override: bool | None
@@ -285,6 +291,10 @@ if TYPE_CHECKING:
             ...
         def _confirm(self, title: str, text: str) -> bool:
             ...
+        def _crop_done(self) -> None:
+            ...
+        def _crop_step(self) -> tuple[float, float]:
+            ...
         def _current_group_id(self) -> str | None:
             ...
         def _current_key(self) -> str | None:
@@ -292,7 +302,7 @@ if TYPE_CHECKING:
         def _decision_feedback(self, text: str) -> None:
             ...
         @staticmethod
-        def _describe(change: DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange) -> str:
+        def _describe(change: Change) -> str:
             ...
         def _descriptions_waiting(self) -> bool:
             ...
@@ -361,11 +371,15 @@ if TYPE_CHECKING:
             ...
         def _on_compare_changed(self) -> None:
             ...
+        def _on_compare_grid(self, n: int) -> None:
+            ...
         def _on_current_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
             ...
         def _on_descriptor_result(self, key: Hashable, result: Any) -> None:
             ...
         def _on_developed(self, res: DevelopResult) -> None:
+            ...
+        def _on_edit_change(self, change: EditChange, _undo: bool) -> None:
             ...
         def _on_exposure_result(self, key: Hashable, result: Any) -> None:
             ...
@@ -455,7 +469,7 @@ if TYPE_CHECKING:
             ...
         def _resume_analysis(self) -> None:
             ...
-        def _reveal(self, change: DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange) -> None:
+        def _reveal(self, change: Change) -> None:
             ...
         def _save_recent(self, entries: list[RecentFolder]) -> None:
             ...
@@ -535,9 +549,13 @@ if TYPE_CHECKING:
             ...
         def after_session_loaded(self) -> None:
             ...
+        def analysis_excluded(self) -> set[str]:
+            ...
         def analysis_slots(self) -> int:
             ...
         def apply_default_settings(self) -> None:
+            ...
+        def apply_edit(self, edits: dict[str, PhotoEdit], label: str) -> None:
             ...
         def apply_grouping_change(self, result: tuple[Grouping, GroupingChange] | None) -> bool:
             ...
@@ -584,6 +602,8 @@ if TYPE_CHECKING:
             ...
         def compare_finish(self) -> None:
             ...
+        def compare_grid(self, direction: int) -> None:
+            ...
         def compare_remove(self) -> None:
             ...
         def compare_threshold(self, n: int) -> None:
@@ -601,6 +621,22 @@ if TYPE_CHECKING:
         def content_vectors(self) -> dict[str, ContentVec | None] | None:
             ...
         def copy_current_path(self) -> None:
+            ...
+        def crop_apply(self) -> None:
+            ...
+        def crop_aspect(self) -> None:
+            ...
+        def crop_cancel(self) -> None:
+            ...
+        def crop_move(self) -> None:
+            ...
+        def crop_orientation(self) -> None:
+            ...
+        def crop_reset(self) -> None:
+            ...
+        def crop_resize(self) -> None:
+            ...
+        def crop_rotate(self, quarter: int) -> None:
             ...
         def current_file(self) -> Path | None:
             ...
@@ -625,6 +661,14 @@ if TYPE_CHECKING:
         def dragEnterEvent(self, event: QDragEnterEvent) -> None:
             ...
         def dropEvent(self, event: QDropEvent) -> None:
+            ...
+        def duplicate_detection_on(self) -> bool:
+            ...
+        def duplicates_settled(self) -> None:
+            ...
+        def edit_targets(self) -> list[str]:
+            ...
+        def exclusions_changed(self) -> None:
             ...
         def expand_closed_stacks(self, keys: list[str]) -> list[str]:
             ...
@@ -805,6 +849,8 @@ if TYPE_CHECKING:
             ...
         def rename_group_by_id(self, group_id: str, name: str) -> None:
             ...
+        def render_crop(self, entry: ExportEntry, images: list[Path], part: Path) -> None:
+            ...
         def reopen_last_folder(self) -> None:
             ...
         def request_regroup(self, immediate: bool=False) -> None:
@@ -822,6 +868,8 @@ if TYPE_CHECKING:
         def restore_earlier(self) -> None:
             ...
         def reveal_current(self) -> None:
+            ...
+        def rotate_photos(self, quarter: int) -> None:
             ...
         def scan_changed(self, scan: ScanResult) -> None:
             ...
@@ -880,6 +928,10 @@ if TYPE_CHECKING:
         def similar_photos(self) -> None:
             ...
         def split_group(self) -> None:
+            ...
+        def start_analyses(self, *, force: bool=False) -> None:
+            ...
+        def start_crop(self) -> None:
             ...
         def start_grouping(self) -> None:
             ...

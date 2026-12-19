@@ -102,6 +102,18 @@ CONTRACT = [
     (G, "Shift+U", "stack.dissolve"), (L, "Shift+U", "stack.dissolve"),
     (G, "Alt+Shift+Down", "stack.next"), (L, "Alt+Shift+Down", "stack.next"),
     (G, "Alt+Shift+Up", "stack.prev"), (L, "Alt+Shift+Up", "stack.prev"),
+    # Feature 017 (specs/017-crop-rotate-export/contracts/keyboard-shortcuts.md)
+    (G, "Mod+Alt+Right", "edit.rotate_right"), (L, "Mod+Alt+Right", "edit.rotate_right"),
+    (G, "Mod+Alt+Left", "edit.rotate_left"), (L, "Mod+Alt+Left", "edit.rotate_left"),
+    (G, "R", "edit.crop"), (L, "R", "edit.crop"),
+    ("K", "Enter", "crop.apply"), ("K", "Escape", "crop.cancel"),
+    ("K", "Backspace", "crop.reset"), ("K", "Delete", "crop.reset"),
+    ("K", "A", "crop.aspect"), ("K", "O", "crop.orientation"),
+    ("K", "Left", "crop.move"), ("K", "Shift+Down", "crop.move"),
+    ("K", "Alt+Right", "crop.resize"), ("K", "Alt+Shift+Up", "crop.resize"),
+    ("K", "Mod+Alt+Right", "crop.rotate_right"), ("K", "Mod+Alt+Left", "crop.rotate_left"),
+    (C, "Alt+Plus", "compare.grid_larger"), (C, "Alt+Minus", "compare.grid_smaller"),
+    ("F", "Alt+F", "finish.flat_toggle"),
     # Feature 016: more folders in one session
     (G, "Mod+Alt+A", "file.add_folder"), (L, "Mod+Alt+A", "file.add_folder"),
     (G, "Mod+Alt+Shift+A", "file.remove_folder"), (L, "Mod+Alt+Shift+A", "file.remove_folder"),

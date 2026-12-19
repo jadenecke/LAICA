@@ -199,6 +199,9 @@ SETTING_DEFAULTS: dict[str, str] = {
     "finish.export_on": "true",
     "finish.trash_on": "true",
     "compare.link_zoom": "true",
+    # Feature 017 (specs/017-crop-rotate-export/data-model.md, Preferences)
+    "finish.flat": "false",  # export all photos into the export folder itself
+    "compare.grid": "4",  # photos per comparison page (1, 2, 4, 6, 9, 12, 16)
     # Feature 010 (specs/010-image-descriptions/data-model.md, Preferences)
     "descriptions.enabled": "true",
     "descriptions.group_names": "true",
@@ -279,6 +282,45 @@ class ImageFile:
         return self.role in IMAGE_ROLES
 
 
+MIN_CROP_PX = 32  # feature 017: the crop's short side, in pixels of the full image, at least
+
+
+@dataclass(frozen=True)
+class CropRect:
+    """Feature 017 (data-model.md CropRect): fractions of the displayed picture (EXIF orientation
+    and the user's quarter turns applied)."""
+
+    x: float
+    y: float
+    w: float
+    h: float
+
+    def __post_init__(self) -> None:
+        eps = 1e-6
+        if not (0 <= self.x < 1 and 0 <= self.y < 1 and self.w > 0 and self.h > 0
+                and self.x + self.w <= 1 + eps and self.y + self.h <= 1 + eps):
+            raise ValueError(f"crop outside the picture: {self}")
+
+
+@dataclass(frozen=True)
+class PhotoEdit:
+    """Feature 017 (data-model.md PhotoEdit): quarter turns clockwise on top of the EXIF
+    orientation, and an optional crop. ``PhotoEdit()`` is no edit."""
+
+    turns: int = 0
+    crop: CropRect | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "turns", int(self.turns) % 4)
+
+    @property
+    def is_none(self) -> bool:
+        return self.turns == 0 and self.crop is None
+
+
+NO_EDIT = PhotoEdit()
+
+
 @dataclass
 class Item:
     """One exposure as shown in the gallery; decisions apply to the whole item."""
@@ -298,6 +340,7 @@ class Item:
     preview_state: PreviewState = PreviewState.PENDING
     missing: bool = False  # in the store but no longer on disk (session-store reconciliation)
     shot: ShotInfo | None = None  # feature 004: how the camera took it (metadata pass / catalog)
+    edit: PhotoEdit = NO_EDIT  # feature 017: rotation and crop (catalog, never the files)
 
     def __post_init__(self) -> None:
         self.mark = validate_mark(self.mark)
@@ -730,6 +773,18 @@ class SuggestionState:
     def __post_init__(self) -> None:
         object.__setattr__(self, "state", SuggestionStatus(self.state))
         object.__setattr__(self, "reasons", tuple(self.reasons))
+
+
+@dataclass(frozen=True)
+class EditChange:
+    """Feature 017 (data-model.md EditChange): rotation / crop of photos, one undo step."""
+
+    edits: Mapping[str, tuple[PhotoEdit, PhotoEdit]]  # key -> (before, after)
+    label: str = "Edit"
+
+    @property
+    def item_keys(self) -> tuple[str, ...]:
+        return tuple(self.edits)
 
 
 @dataclass(frozen=True)

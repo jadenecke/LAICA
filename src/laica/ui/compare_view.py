@@ -32,9 +32,11 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from laica.core.models import Item, Mark, ViewerState
+from laica.core.edits import display_size
+from laica.core.models import NO_EDIT, Item, Mark, PhotoEdit, ViewerState
 from laica.core.zoom import clamp_center, fit_scale, image_rect, next_stop, toggle, zoom_to
 from laica.ui import theme
+from laica.ui.edit_view import edited_image
 from laica.ui.loupe_view import (
     NO_PIXEL_PAN_PX,
     SETTLE_MS,
@@ -44,7 +46,24 @@ from laica.ui.loupe_view import (
     zoom_percent,
 )
 
-PAGE = 4
+PAGE = 4  # the default page size
+GRID_SIZES = (1, 2, 4, 6, 9, 12, 16)  # feature 017: photos per page (contracts/compare-grid.md)
+
+
+def grid_layout(n: int, shape: float) -> tuple[int, int]:
+    """(columns, rows) that show ``n`` photos largest; ``shape`` = (area width / height) divided by
+    the photos' width / height. Up to four photos keep the familiar 2×2 / 2×1 / 1×1."""
+    if n <= 0:
+        return 0, 0
+    if n <= 4:
+        return (2, 2) if n >= 3 else (2, 1) if n == 2 else (1, 1)
+    best, best_size = (1, n), -1.0
+    for cols in range(1, n + 1):
+        rows = -(-n // cols)
+        size = min(shape / cols, 1.0 / rows)  # photo height in units of the area height
+        if size > best_size + 1e-9:
+            best, best_size = (cols, rows), size
+    return best
 SWIPE_PAGE_PX = 120.0  # two-finger swipe distance per page at fit (research G10)
 GAP = 6
 TOP_BAR = 30
@@ -74,6 +93,8 @@ class ComparisonSession:
     views: dict[str, ViewerState] = field(default_factory=dict)  # a missing key = fit
     linked: bool = False
     shared: ViewerState = field(default_factory=ViewerState)
+    per_page: int = PAGE  # feature 017: photos per page (GRID_SIZES)
+    shape: float = 1.5  # area aspect ÷ photo aspect, set by the view (grid_layout)
 
     # -- zoom state --------------------------------------------------------------------------
 
@@ -142,16 +163,23 @@ class ComparisonSession:
         return self.candidates[self.focus] if self.candidates else None
 
     def shown(self) -> list[str]:
-        return self.candidates[self.first:self.first + PAGE]
+        return self.candidates[self.first:self.first + self.per_page]
 
     def layout(self) -> tuple[int, int]:
-        """(columns, rows): 2×2 for three or four shown, 2×1 for two, 1×1 for one."""
-        n = len(self.shown())
-        if n >= 3:
-            return 2, 2
-        if n == 2:
-            return 2, 1
-        return (1, 1) if n == 1 else (0, 0)
+        """(columns, rows): 2×2 for three or four shown, 2×1 for two, 1×1 for one; larger pages
+        by ``grid_layout`` (feature 017)."""
+        return grid_layout(len(self.shown()), self.shape)
+
+    @property
+    def row(self) -> int:
+        """Photos per row of the grid at this page size."""
+        return max(1, grid_layout(self.per_page, self.shape)[0]) if self.per_page > 1 else 1
+
+    def set_per_page(self, n: int) -> None:
+        """A new page size; the page starts at a multiple of it, with the focused photo on it."""
+        self.per_page = max(1, n)
+        self.first = (self.focus // self.per_page) * self.per_page
+        self._show_focus()
 
     def counter(self) -> str:
         n, total = len(self.shown()), len(self.candidates)
@@ -162,21 +190,22 @@ class ComparisonSession:
         return f"{self.first + 1}–{self.first + n} of {total}"
 
     def _show_focus(self) -> None:
-        """Slide by rows of two until the focused photo is shown."""
+        """Slide by rows until the focused photo is shown."""
         if not self.candidates:
             self.first = self.focus = 0
             return
         self.focus = max(0, min(self.focus, len(self.candidates) - 1))
+        step = self.row
         while self.focus < self.first:
-            self.first = max(0, self.first - 2)
-        while self.focus >= self.first + PAGE:
-            self.first += 2
+            self.first = max(0, self.first - step)
+        while self.focus >= self.first + self.per_page:
+            self.first += step
 
     # -- moving ----------------------------------------------------------------------------
 
     def page(self, step: int) -> bool:
         """Slide by one page; the focus moves to the first shown photo."""
-        first = max(0, self.first + step * PAGE)
+        first = max(0, self.first + step * self.per_page)
         if first >= len(self.candidates) or first == self.first:
             return False
         self.first = first
@@ -184,10 +213,10 @@ class ComparisonSession:
         return True
 
     def move_focus(self, dx: int, dy: int) -> None:
-        """Arrows: left/right by one, up/down by a row of two; the grid slides at its edges."""
+        """Arrows: left/right by one, up/down by a row; the grid slides at its edges."""
         if not self.candidates:
             return
-        self.focus = max(0, min(len(self.candidates) - 1, self.focus + dx + 2 * dy))
+        self.focus = max(0, min(len(self.candidates) - 1, self.focus + dx + self.row * dy))
         self._show_focus()
 
     def home_end(self, end: bool) -> None:
@@ -195,7 +224,7 @@ class ComparisonSession:
             return
         self.focus = len(self.candidates) - 1 if end else 0
         if end:
-            self.first = max(0, len(self.candidates) - PAGE)
+            self.first = max(0, len(self.candidates) - self.per_page)
         else:
             self.first = 0
 
@@ -211,8 +240,8 @@ class ComparisonSession:
         if i < self.focus:
             self.focus -= 1
         self.focus = max(0, min(self.focus, len(self.candidates) - 1))
-        if len(self.candidates) - self.first < PAGE:
-            self.first = max(0, min(self.first, len(self.candidates) - PAGE))
+        if len(self.candidates) - self.first < self.per_page:
+            self.first = max(0, min(self.first, len(self.candidates) - self.per_page))
         self._show_focus()
         return True
 
@@ -240,6 +269,7 @@ class CompareView(QWidget):
 
     view_changed = Signal()  # slide, focus or zoom changed by the user
     focus_changed = Signal(str)
+    grid_changed = Signal(int)  # feature 017: photos per page
 
     def __init__(self) -> None:
         super().__init__()
@@ -305,9 +335,20 @@ class CompareView(QWidget):
 
     # -- geometry ----------------------------------------------------------------------------
 
+    def _update_shape(self) -> None:
+        """Feature 017: the area's shape relative to the photos' (median aspect), for the grid."""
+        s = self.session
+        if s is None:
+            return
+        area = self.rect().adjusted(GAP, TOP_BAR, -GAP, -GAP)
+        aspects = sorted(w / h for w, h in (self._full_size(k) for k in s.shown()) if h)
+        photo = aspects[len(aspects) // 2] if aspects else 1.5
+        s.shape = (max(1, area.width()) / max(1, area.height())) / max(photo, 1e-3)
+
     def tile_rects(self) -> list[QRect]:
         if self.session is None:
             return []
+        self._update_shape()
         cols, rows = self.session.layout()
         if not cols:
             return []
@@ -320,12 +361,17 @@ class CompareView(QWidget):
 
     def _full_size(self, key: str) -> tuple[int, int]:
         it = self.items(key)
+        edit = it.edit if it is not None else NO_EDIT
         if it is not None and it.full_width and it.full_height:
-            return it.full_width, it.full_height
+            return display_size(it.full_width, it.full_height, edit)  # feature 017: turned, cropped
         img = self._images.get(key)
         if img is not None and not img.isNull():
-            return img.width(), img.height()
+            return display_size(img.width(), img.height(), edit)
         return 1, 1
+
+    def _edit(self, key: str) -> PhotoEdit:
+        it = self.items(key)
+        return it.edit if it is not None else NO_EDIT
 
     def _tile_state(self, key: str, full: tuple[int, int], rect: QRect) -> ViewerState:
         """The photo's zoom (or the linked one) applied to its tile, clamped to its photo."""
@@ -523,6 +569,11 @@ class CompareView(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton or self.session is None:
             return
+        minus, _label, plus = self.grid_controls()
+        pos = event.position().toPoint()
+        if minus.contains(pos) or plus.contains(pos):
+            self.step_grid(+1 if plus.contains(pos) else -1)
+            return
         hit = self.tile_at(event.position())
         if hit is not None:
             i, _t = hit
@@ -575,13 +626,49 @@ class CompareView(QWidget):
                 Source.ALL: "all photos"}[s.source]
         text = f"{self.title}   ·   {s.counter()}   ·   {rule}   ·   {level}"
         p.drawText(QRect(GAP, 0, self.width() - 2 * GAP, TOP_BAR), Qt.AlignmentFlag.AlignCenter, text)
+        # Feature 017: photos per page, "−  n  +" at the right (click, or Alt+Minus / Alt+Plus)
+        minus, label, plus = self.grid_controls()
+        p.setPen(QColor(theme.TEXT))
+        p.drawText(minus, Qt.AlignmentFlag.AlignCenter, "−")
+        p.drawText(plus, Qt.AlignmentFlag.AlignCenter, "+")
+        p.setPen(QColor(theme.TEXT_DIM))
+        p.drawText(label, Qt.AlignmentFlag.AlignCenter, f"{s.per_page} per page")
         p.restore()
+
+    def grid_controls(self) -> tuple[QRect, QRect, QRect]:
+        """Where the page-size stepper is drawn: (minus, label, plus)."""
+        right = self.width() - GAP
+        plus = QRect(right - 22, 4, 22, TOP_BAR - 8)
+        label = QRect(plus.left() - 84, 4, 84, TOP_BAR - 8)
+        minus = QRect(label.left() - 22, 4, 22, TOP_BAR - 8)
+        return minus, label, plus
+
+    def step_grid(self, direction: int) -> int | None:
+        """Next larger / smaller page size; returns the new size (None at the end)."""
+        s = self.session
+        if s is None:
+            return None
+        sizes = GRID_SIZES
+        if direction > 0:
+            bigger = [n for n in sizes if n > s.per_page]
+            new = bigger[0] if bigger else None
+        else:
+            smaller = [n for n in sizes if n < s.per_page]
+            new = smaller[-1] if smaller else None
+        if new is None:
+            return None
+        s.set_per_page(new)
+        self.grid_changed.emit(new)
+        self.changed()
+        return new
 
     def _paint_tile(self, p: QPainter, t: _Tile, focused: bool) -> None:
         p.save()
         p.setClipRect(t.rect)
         p.fillRect(t.rect, QColor(theme.SURFACE))
         img = self._images.get(t.key)
+        if img is not None:
+            img = edited_image(img, self._edit(t.key))  # feature 017
         x, y, w, h = image_rect(t.state, t.full, (t.rect.width(), t.rect.height()))
         dest = QRectF(t.rect.x() + x, t.rect.y() + y, w, h)
         if img is not None and not img.isNull():
@@ -592,7 +679,8 @@ class CompareView(QWidget):
                              visible.width() * sx, visible.height() * sy)
                 p.drawImage(visible, img, src)
                 mask = self.mask_for(t.key) if self.show_mask else None
-                if mask is not None and not mask.isNull():  # same rectangle: aligned at any zoom
+                if mask is not None and not mask.isNull():
+                    mask = edited_image(mask, self._edit(t.key))  # same rectangle: aligned at any zoom
                     mx, my = mask.width() / dest.width(), mask.height() / dest.height()
                     p.drawImage(visible, mask, QRectF((visible.x() - dest.x()) * mx, (visible.y() - dest.y()) * my,
                                                       visible.width() * mx, visible.height() * my))

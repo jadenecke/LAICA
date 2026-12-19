@@ -84,7 +84,7 @@ from laica.ui.rejects import RejectsController
 from laica.ui.restore_banner import RestoreBanner
 from laica.ui.shortcut_overlay import ShortcutOverlay
 from laica.ui.shortcut_reference import ShortcutReference
-from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, G, L, P, R
+from laica.ui.shortcuts import ALL_CONTEXTS, IS_MAC, ActionRegistry, B, C, G, K, L, P, R
 from laica.ui.sidebar import Sidebar
 from laica.ui.status_items import StatusPanel, TaskTracker
 from laica.ui.subjects import SubjectsController
@@ -252,6 +252,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.compare.items = self.model.item
         self.compare.mask_for = lambda key: self._mask_image(key)
         self.compare.view_changed.connect(self._on_compare_changed)
+        self.compare.grid_changed.connect(self._on_compare_grid)  # feature 017
         self.stack.addWidget(self.compare)
         self._last_zoomed = False
         # Full RAW processing waits until zooming has paused (data-model.md ViewerState).
@@ -322,6 +323,7 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.gallery.size_shown.connect(lambda _size: self.update_sidebar_view())
         self.tasks = TaskTracker({
             "Reading photo details": lambda: len(self._pending_meta),
+            "Checking for duplicates": lambda: self.duplicates.pending_count(),  # feature 017: first
             "Grouping similar photos": lambda: len(self._desc_pending),
             "Measuring panoramas": lambda: len(self._pano_pending),
             "Finding faces": lambda: len(self.people._pending),  # noqa: SLF001
@@ -330,7 +332,6 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             "Checking faces for focus": lambda: len(self.rejects._focus_pending),  # noqa: SLF001
             "Checking subjects for focus": lambda: len(self.subjects._focus_pending),  # noqa: SLF001
             "Describing photos": self.descriptions.pending_count,
-            "Checking for duplicates": lambda: self.duplicates.pending_count(),
             "Downloading description models (MB)": lambda: self.model_download.remaining_mb(),
         }, waiting={
             "Reading photo details": lambda: self._analysis_open() and not self.metadata_settled,
@@ -552,6 +553,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                    group="Finish")
         r.register("finish.prefix_toggle", "Date and number names on / off", ["Alt+N"], ["F"], fin("toggle_prefix"),
                    group="Finish")
+        r.register("finish.flat_toggle", "All into one folder on / off", ["Alt+F"], ["F"], fin("toggle_flat"),
+                   group="Finish")  # feature 017
         r.register("finish.choose_target", "Choose export folder…", ["Mod+O"], ["F"], fin("choose_target"),
                    group="Finish")
         r.register("finish.rename", "Rename the selected folder (and group)", ["F2"], ["F"], fin("rename_current"),
@@ -679,6 +682,28 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                    lambda: self.status.show_tasks(), group="View")
         r.register("view.sharpness_mask", "Sharpness mask on / off", ["Shift+S"], [L, C], self.toggle_sharpness_mask,
                    group="View")
+        # Feature 017: rotate (contracts/keyboard-shortcuts.md)
+        r.register("edit.rotate_right", "Rotate 90° clockwise", ["Mod+Alt+Right"], [G, L],
+                   lambda: self.rotate_photos(+1), group="Edit photo")
+        r.register("edit.rotate_left", "Rotate 90° counter-clockwise", ["Mod+Alt+Left"], [G, L],
+                   lambda: self.rotate_photos(-1), group="Edit photo")
+        r.register("edit.crop", "Crop…", ["R"], [G, L], self.start_crop, group="Edit photo")
+        r.register("crop.apply", "Apply the crop", ["Enter"], [K], self.crop_apply, group="Crop tool")
+        r.register("crop.cancel", "Leave without changes", ["Escape"], [K], self.crop_cancel, group="Crop tool")
+        r.register("crop.reset", "Remove the crop (whole photo)", ["Backspace", "Delete"], [K], self.crop_reset,
+                   group="Crop tool")
+        r.register("crop.aspect", "Next aspect ratio", ["A"], [K], self.crop_aspect, group="Crop tool")
+        r.register("crop.orientation", "Portrait ↔ landscape", ["O"], [K], self.crop_orientation, group="Crop tool")
+        r.register("crop.move", "Move the frame (Shift: 10×)",
+                   ["Left", "Right", "Up", "Down", "Shift+Left", "Shift+Right", "Shift+Up", "Shift+Down"], [K],
+                   self.crop_move, group="Crop tool")
+        r.register("crop.resize", "Resize the frame (Shift: 10×)",
+                   ["Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down", "Alt+Shift+Left", "Alt+Shift+Right",
+                    "Alt+Shift+Up", "Alt+Shift+Down"], [K], self.crop_resize, group="Crop tool")
+        r.register("crop.rotate_right", "Rotate 90° clockwise", ["Mod+Alt+Right"], [K],
+                   lambda: self.crop_rotate(+1), group="Crop tool")
+        r.register("crop.rotate_left", "Rotate 90° counter-clockwise", ["Mod+Alt+Left"], [K],
+                   lambda: self.crop_rotate(-1), group="Crop tool")
         board = partial(partial, self._board_call)  # board(name) → a callable running self._board_call(name)
         r.register("board.merge", "Merge the selected tiles into one person", ["M"], ["S"], board("merge_selected"),
                    group="Sort people")
@@ -769,6 +794,10 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
                    group="Comparison")
         r.register("compare.link_zoom", "Link zoom on / off (all photos together)", ["L"], [C],
                    self.toggle_link_zoom, group="Comparison")  # feature 009
+        r.register("compare.grid_larger", "More photos per page", ["Alt+Plus"], [C], lambda: self.compare_grid(+1),
+                   group="Comparison")  # feature 017
+        r.register("compare.grid_smaller", "Fewer photos per page", ["Alt+Minus"], [C],
+                   lambda: self.compare_grid(-1), group="Comparison")
         r.register("compare.finish", "Done: keep the remaining photos", ["Enter"], [C], self.compare_finish,
                    group="Comparison")
         r.register("compare.close", "Leave comparison (no further mark)", ["Escape"], [C], self.close_compare,
@@ -827,6 +856,10 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         self.add_menu_action("Group", "group.regroup")
         self.add_menu_action("Edit", "edit.undo")
         self.add_menu_action("Edit", "edit.redo")
+        self.menus["Edit"].addSeparator()
+        self.add_menu_action("Edit", "edit.crop")
+        self.add_menu_action("Edit", "edit.rotate_right")
+        self.add_menu_action("Edit", "edit.rotate_left")
         self.menus["Edit"].addSeparator()
         self.add_menu_action("Edit", "settings.open")
         self.add_menu_action("Edit", "settings.reset")
@@ -1048,6 +1081,8 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
         if self.overlay.isVisible():
             return []
         page = self.stack.currentIndex()
+        if page == LOUPE_PAGE and self.loupe.crop is not None:
+            return [K]  # feature 017: only the crop tool's keys while it is open
         base = [L] if page == LOUPE_PAGE else [C] if page == COMPARE_PAGE else [G]
         if self.restore_banner is not None and self.restore_banner.has_focus_within():
             return [R, *base]

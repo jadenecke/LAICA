@@ -44,7 +44,7 @@ from laica.imaging.decode_pool import (
 )
 from laica.imaging.prefetch import PREVIEW_EDGE_SCREEN, Priority, tagged
 from laica.imaging.thumbnail_cache import THUMB_EDGE
-from laica.ui.compare_view import ComparisonSession, Source
+from laica.ui.compare_view import GRID_SIZES, ComparisonSession, Source
 from laica.ui.gallery_model import is_section
 from laica.ui.gallery_view import DropTarget
 from laica.ui.loupe_view import (
@@ -120,11 +120,8 @@ class GroupsMixin(WindowBase):
     def _start_analysis(self) -> None:
         self.queue_descriptors()
         if not self._desc_pending:
-            self.queue_pano_pairs()
-            self.people.start()  # feature 005: faces after the analysis
-            self.subjects.start()  # feature 007: subjects first — the suggestions judge them
-            self.rejects.start()  # feature 006: quality measurements
-            self.descriptions.start()  # feature 010: descriptions last in the analysis lane
+            self.duplicates.descriptors_done()  # feature 017: duplicates first, then the analyses
+            self.start_analyses()
 
     def descriptors_missing(self) -> list[Item]:
         return [it for it in self.model.items
@@ -168,12 +165,8 @@ class GroupsMixin(WindowBase):
             self._flush_descriptors()
         self.request_regroup(immediate=not self._desc_pending)
         if not self._desc_pending:
-            self.duplicates.update()  # feature 015: the grids of every photo are known now
-            self.queue_pano_pairs()  # feature 004: patterns need the analysis first
-            self.people.start()  # feature 005: faces after the descriptors
-            self.subjects.start()  # feature 007: subjects first — the suggestions judge them
-            self.rejects.start()  # feature 006: quality measurements after the subjects
-            self.descriptions.start()  # feature 010: descriptions last in the analysis lane
+            self.duplicates.descriptors_done()  # feature 015: the grids of every photo are known now
+            self.start_analyses()  # feature 017: waits until the duplicate check is done
 
     def _flush_descriptors(self) -> None:
         rows, self._desc_buffer = self._desc_buffer, []
@@ -764,6 +757,16 @@ class GroupsMixin(WindowBase):
             self.store.set_setting("view.key_hints", "false" if self.key_hints_on else "true")
         self.update_key_hints()
 
+    def compare_grid(self, direction: int) -> None:
+        """Alt+Plus / Alt+Minus in the comparison: more / fewer photos per page (feature 017)."""
+        new = self.compare.step_grid(direction)
+        if new is None:
+            self.notify("Largest page size" if direction > 0 else "Smallest page size", 1500)
+
+    def _on_compare_grid(self, n: int) -> None:
+        self.store.set_setting("compare.grid", str(n))
+        self.notify(f"{n} photo{'s' if n != 1 else ''} per page", 1500)
+
     def update_key_hints(self) -> None:
         page = self.stack.currentIndex()
         situation = {LOUPE_PAGE: "loupe", COMPARE_PAGE: "compare"}.get(page, "")
@@ -780,6 +783,8 @@ class GroupsMixin(WindowBase):
                 situation = "suggested"
         if self.sidebar.people.has_focus_within():
             situation = "people"
+        if page == LOUPE_PAGE and self.loupe.crop is not None:
+            situation = "crop"  # feature 017
         if not self.key_hints_on or not situation:
             self.key_hints.hide()
             return
@@ -862,6 +867,8 @@ class GroupsMixin(WindowBase):
             return
         session = ComparisonSession(g.id, source, max(1, min(5, self.store.get_int("compare.min_rating"))), [],
                                     linked=self.store.get_bool("compare.link_zoom"))
+        grid = self.store.get_int("compare.grid")  # feature 017
+        session.per_page = grid if grid in GRID_SIZES else 4
         session.set_candidates(source, candidates, focus_key=key)
         self._compare_from = page
         self.compare.start(session, title)
@@ -902,7 +909,7 @@ class GroupsMixin(WindowBase):
         if s is None:
             return
         shown = s.shown()
-        following = s.candidates[s.first + 4:s.first + 8]
+        following = s.candidates[s.first + s.per_page:s.first + 2 * s.per_page]  # feature 017: the next page
         for key in shown + following:
             zoomed = s.view_of(key).scale is not None  # feature 009: each photo has its own zoom
             best = self.full_cache.get(key) if zoomed else None

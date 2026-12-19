@@ -139,6 +139,7 @@ def plan_finish(
     unticked: frozenset[str] = frozenset(),
     stacks: Sequence[Stack] = (),
     stack_names: Mapping[str, str] | None = None,
+    flat: bool = False,
 ) -> FinishPlan:
     """Plan both parts for ``scope`` (reads the target, writes nothing).
 
@@ -152,7 +153,7 @@ def plan_finish(
     in_scope = [it for it in session.items if it.base_key in scope.keys and not it.missing]
     if export_on and target is not None and any(it.mark is Mark.KEEP for it in in_scope):
         export = export_mod.plan_export(session, grouping, target, names, stacks=stacks,
-                                        stack_names=stack_names, only=scope.keys, prefix=prefix)
+                                        stack_names=stack_names, only=scope.keys, prefix=prefix, flat=flat)
         if export.photo_count == 0:
             export = None
     removal: RemovalPlan | None = None
@@ -171,6 +172,7 @@ def execute(
     on_trash_unavailable: Callable[[list[Path]], bool],
     progress: Callable[[int, int], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    render: export_mod.Renderer | None = None,
 ) -> FinishResult:
     """Run the export part, then the Trash part (contracts/finish-overview.md, Running)."""
     if not isinstance(confirmation, FinishConfirmation) or confirmation.plan_id != plan.id:
@@ -186,7 +188,8 @@ def execute(
 
     if plan.export is not None:
         result.export = export_mod.execute(plan.export, ExportConfirmation.from_user(plan.export),
-                                           progress=lambda done, _n: report(done), cancelled=cancelled)
+                                           progress=lambda done, _n: report(done), cancelled=cancelled,
+                                           render=render)
         if result.export.cancelled:
             result.cancelled = True
             return result

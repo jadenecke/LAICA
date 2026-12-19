@@ -118,8 +118,10 @@ class SubjectsController:
             return
         folder_path, gen = w.session.folder_path, w._generation  # noqa: SLF001
         gpu = accelerator.wants_gpu(w.store.get_setting("ai.accelerator"))
+        skip = w.analysis_excluded()  # feature 017: duplicates are not analysed
         todo = [it for it in w.model.items if not it.missing and it.base_key not in self.infos
-                and it.base_key not in self.unreadable and it.base_key not in self._pending]
+                and it.base_key not in self.unreadable and it.base_key not in self._pending
+                and it.base_key not in skip]
         for start in range(0, len(todo), SUBJECT_BATCH):
             batch = todo[start:start + SUBJECT_BATCH]
             keys = [it.base_key for it in batch]

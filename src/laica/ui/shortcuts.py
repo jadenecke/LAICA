@@ -35,10 +35,11 @@ from PySide6.QtWidgets import (
 G, L, C, F, R = "G", "L", "C", "F", "R"
 P, B = "P", "B"  # feature 005: the sidebar's People list, the person library dialog
 S = "S"  # feature 005: the "Sort people" board
-ALL_CONTEXTS = (G, L, C, F, R, P, B, S)
+K = "K"  # feature 017: the crop tool in the large view
+ALL_CONTEXTS = (G, L, C, F, R, P, B, S, K)
 CONTEXT_TITLES = {G: "Gallery", L: "Large view", C: "Comparison", F: "Finish overview",
                   R: "Restore banner", P: "People list", B: "Person library",
-                  S: "Sort people"}
+                  S: "Sort people", K: "Crop tool"}
 
 IS_MAC = sys.platform == "darwin"
 _TEXT_INPUTS = (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)

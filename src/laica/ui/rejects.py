@@ -165,8 +165,10 @@ class RejectsController:
         if w.session is None or self.level is Level.OFF or w._shut_down:  # noqa: SLF001
             return
         folder_path, gen = w.session.folder_path, w._generation  # noqa: SLF001
+        skip = w.analysis_excluded()  # feature 017: duplicates are not analysed
         todo = [it for it in w.model.items if not it.missing and it.base_key not in self.measures
-                and it.base_key not in self.unreadable and it.base_key not in self._pending]
+                and it.base_key not in self.unreadable and it.base_key not in self._pending
+                and it.base_key not in skip]
         for start in range(0, len(todo), QUALITY_BATCH):
             batch = todo[start:start + QUALITY_BATCH]
             keys = [it.base_key for it in batch]

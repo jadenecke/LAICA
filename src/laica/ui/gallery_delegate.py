@@ -11,10 +11,12 @@ from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QRectF, QS
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
+from laica.core.edits import display_size
 from laica.core.imagetypes import ImageType
-from laica.core.models import Item, Mark, PairType, PreviewState
+from laica.core.models import NO_EDIT, Item, Mark, PairType, PhotoEdit, PreviewState
 from laica.imaging.thumbnail_cache import ByteLRU
 from laica.ui import theme
+from laica.ui.edit_view import edited_image
 from laica.ui.gallery_model import (
     SECTION_TINT,
     GroupInfo,
@@ -47,7 +49,7 @@ class GalleryDelegate(QStyledItemDelegate):
     def __init__(self, thumb_size: int) -> None:
         super().__init__()
         self.thumb_size = thumb_size
-        self._scaled: ByteLRU[tuple[str, int, int, int], QPixmap] = ByteLRU(96 * 1024 * 1024, _pixmap_bytes)
+        self._scaled: ByteLRU[tuple[str, int, int, int, PhotoEdit], QPixmap] = ByteLRU(96 * 1024 * 1024, _pixmap_bytes)
         # Drag and drop indicator (feature 003): the target group's band brightens, or an accent
         # line marks "new group here" at one side of a cell (row, -1 left / +1 right).
         self.drop_group: str | None = None
@@ -97,7 +99,8 @@ class GalleryDelegate(QStyledItemDelegate):
         move while thumbnails arrive)."""
         if not isinstance(it, Item) or not it.full_width or not it.full_height:
             return self.thumb_size
-        w, h = it.full_width, it.full_height  # already upright (metadata applies the orientation)
+        # Upright (metadata applies the orientation); feature 017: turned and cropped.
+        w, h = display_size(it.full_width, it.full_height, it.edit)
         if w >= h and self.box_ratio * w >= h:
             return self.thumb_size  # landscape that fills the box's width (the common case)
         box_h = self.box_height()
@@ -125,14 +128,15 @@ class GalleryDelegate(QStyledItemDelegate):
             return  # prepared for another size
         if display.height() > self.box_height():
             return  # taller than the box (portrait in a landscape box): scaled when painted
-        self._scaled.put((key, box, self.box_height(), int(source.cacheKey())), QPixmap.fromImage(display))
+        self._scaled.put((key, box, self.box_height(), int(source.cacheKey()), NO_EDIT), QPixmap.fromImage(display))
 
     # -- painting ------------------------------------------------------------------------
 
     def _scaled_pixmap(self, it: Item, img: QImage, box: QSize) -> QPixmap:
-        key = (it.base_key, box.width(), box.height(), int(img.cacheKey()))
+        key = (it.base_key, box.width(), box.height(), int(img.cacheKey()), it.edit)
         pm = self._scaled.get(key)
         if pm is None:
+            img = edited_image(img, it.edit)  # feature 017: turned and cropped
             pm = QPixmap.fromImage(
                 img.scaled(box, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             )

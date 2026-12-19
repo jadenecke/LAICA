@@ -104,9 +104,10 @@ class PeopleController:
         if self.store.consent != "given":
             return
         folder_path, gen = self.w.session.folder_path, self.w._generation  # noqa: SLF001
+        skip = self.w.analysis_excluded()  # feature 017: duplicates are not analysed
         todo = [it for it in self.w.model.items
                 if not it.missing and self.analysed.get(it.base_key) != it.signature
-                and it.base_key not in self._pending]
+                and it.base_key not in self._pending and it.base_key not in skip]
         for start in range(0, len(todo), FACE_BATCH):
             batch = todo[start:start + FACE_BATCH]
             keys = [it.base_key for it in batch]

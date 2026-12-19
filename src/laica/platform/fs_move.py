@@ -18,6 +18,7 @@ import contextlib
 import errno
 import hashlib
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 PART_SUFFIX = ".laica-part"
@@ -121,6 +122,24 @@ def copy_verify(src: Path, dst: Path) -> None:
             os.fsync(fo.fileno())
         if os.stat(part).st_size != size or os.stat(src).st_size != size or _hash_file(part) != h.hexdigest():
             raise VerifyError(errno.EIO, f"the copy of {src.name} does not match the original")
+        _rename_no_clobber(part, dst)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part)
+
+
+def write_new(dst: Path, produce: Callable[[Path], None]) -> None:
+    """Feature 017: create ``dst`` from ``produce(part)`` (which writes a hidden part file), never
+    over an existing file; a failed or partial file is removed (it is LAICA's own)."""
+    if os.path.lexists(dst):
+        raise FileExistsError(errno.EEXIST, "target exists", str(dst))
+    part = part_path(dst)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(part)  # a leftover of an interrupted export
+    try:
+        produce(part)
+        if not part.is_file() or part.stat().st_size == 0:
+            raise OSError(errno.EIO, f"{dst.name} could not be written")
         _rename_no_clobber(part, dst)
     finally:
         with contextlib.suppress(FileNotFoundError):

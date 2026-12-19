@@ -177,8 +177,9 @@ class DescriptionsController:
 
     def _todo(self) -> list[Item]:
         model = self.w.model
+        skip = self.w.analysis_excluded()  # feature 017: duplicates are not analysed
         return [it for it in model.items if not it.missing and not model.is_hidden_frame(it.base_key)
-                and it.base_key not in self.unreadable
+                and it.base_key not in self.unreadable and it.base_key not in skip
                 and (it.base_key not in self.index or not self.index.captioned(it.base_key))]
 
     def start(self) -> None:

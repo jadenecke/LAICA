@@ -26,13 +26,25 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 
+from laica.core import xmp_sidecar
+from laica.core.edits import display_size
 from laica.core.finalize import ConfirmationMismatchError
 from laica.core.folders import folder_order_key
 from laica.core.grouping import Grouping
 from laica.core.imagetypes import stack_name
-from laica.core.models import FileRole, FolderSession, ImageFile, Item, Mark, Stack
+from laica.core.models import (
+    NO_EDIT,
+    FileRole,
+    FolderSession,
+    ImageFile,
+    Item,
+    Mark,
+    PhotoEdit,
+    Stack,
+)
 from laica.platform import fs_move
 
 SINGLES = "Singles"
@@ -58,6 +70,15 @@ class PhotoStatus(StrEnum):
 
 
 @dataclass(frozen=True)
+class ExportExtra:
+    """Feature 017 (data-model.md ExportExtra): a file the export writes next to a photo's files."""
+
+    kind: str  # "jpg" (the cropped picture, from the photo's JPEG) | "xmp" (sidecar with the crop)
+    name: str
+    estimated_bytes: int
+
+
+@dataclass(frozen=True)
 class ExportEntry:
     """One kept photo: all its files and their names in the target folder."""
 
@@ -70,10 +91,18 @@ class ExportEntry:
     rating: int
     stack_folder: str | None = None  # feature 004: sub-folder of its stack inside the group folder
     number: int | None = None  # feature 009: its running number when the names carry the prefix
+    extras: tuple[ExportExtra, ...] = ()  # feature 017: cropped JPEG, XMP sidecar
+    edit: PhotoEdit = NO_EDIT
+    orientation: int = 1
+    notes: tuple[str, ...] = ()
 
     @property
     def size_bytes(self) -> int:
         return sum(f.size_bytes for f in self.files)
+
+    @property
+    def extra_bytes(self) -> int:
+        return sum(x.estimated_bytes for x in self.extras)
 
     @property
     def subpath(self) -> str:
@@ -119,6 +148,7 @@ class ExportPlan:
     created_at: datetime
     prefix: bool = False  # feature 009: "<date>_<number>_<name>" (contracts/export-names.md)
     first_number: int = 1  # 1 + the highest number already in the target
+    flat: bool = False  # feature 017: everything in the target itself (one folder named "")
 
     @property
     def entries(self) -> list[tuple[ExportFolder, ExportEntry]]:
@@ -134,7 +164,15 @@ class ExportPlan:
 
     @property
     def total_bytes(self) -> int:
-        return sum(f.size_bytes for f in self.folders)
+        return sum(f.size_bytes for f in self.folders) + self.extra_bytes
+
+    @property
+    def extra_bytes(self) -> int:
+        """Feature 017: estimated size of the files the export writes (cropped JPEGs, sidecars)."""
+        return sum(e.extra_bytes for f in self.folders for e in f.entries)
+
+    def extras_count(self, kind: str) -> int:
+        return sum(1 for f in self.folders for e in f.entries for x in e.extras if x.kind == kind)
 
 
 @dataclass
@@ -144,6 +182,7 @@ class PhotoResult:
     folder: str
     targets: list[Path] = field(default_factory=list)
     reason: str = ""
+    extra_errors: list[str] = field(default_factory=list)  # feature 017: extras that failed
 
 
 @dataclass
@@ -268,7 +307,7 @@ def _existing_ancestor(path: Path) -> Path:
     return p
 
 
-def check_target(source: Path, target: Path, total_bytes: int) -> list[str]:
+def check_target(source: Path, target: Path, total_bytes: int, extra_bytes: int = 0) -> list[str]:
     """Problems with ``target`` for the overview (contracts/export-layout.md, Safety 2)."""
     problems = []
     if _inside(target, source):
@@ -280,14 +319,16 @@ def check_target(source: Path, target: Path, total_bytes: int) -> list[str]:
         return problems
     if not os.access(base, os.W_OK):
         problems.append(f"LAICA cannot write to {base}.")
-    elif not fs_move.same_volume(source, base):
+    else:
+        # Moves within one drive need no space; files LAICA writes (feature 017) always do.
+        needed = extra_bytes if fs_move.same_volume(source, base) else total_bytes
         try:
-            free = shutil.disk_usage(base).free
+            free = shutil.disk_usage(base).free if needed else None
         except OSError:
             free = None
-        if free is not None and free < total_bytes:
+        if free is not None and free < needed:
             problems.append(f"Not enough free space on the target drive ({free / 1e9:.1f} GB free, "
-                            f"{total_bytes / 1e9:.1f} GB needed).")
+                            f"{needed / 1e9:.1f} GB needed).")
     return problems
 
 
@@ -330,7 +371,7 @@ def _stack_folder_names(stacks: Sequence[Stack], session: FolderSession, kept: s
 def plan_export(session: FolderSession, grouping: Grouping, target: Path,
                 names: Mapping[str, str] | None = None, *, stacks: Sequence[Stack] = (),
                 stack_names: Mapping[str, str] | None = None, only: frozenset[str] | None = None,
-                prefix: bool = False) -> ExportPlan:
+                prefix: bool = False, flat: bool = False) -> ExportPlan:
     """Which kept photo goes where (contracts/export-layout.md). Reads the target, writes nothing.
 
     ``names`` overrides group names by group id (edited in the overview). ``stacks`` (feature 004)
@@ -339,6 +380,9 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
     ``only`` (feature 009) limits the plan to those items, e.g. one group; ``None`` = all.
     ``prefix`` (feature 009) names the files ``<date>_<number>_<name>``: one running number for
     the export folder, in capture order, after the highest number already there.
+    ``flat`` (feature 017) puts every photo into the target itself (one folder named ""), without
+    group or stack sub-folders. A cropped photo gets a ``_crop.jpg`` (from its JPEG) and, with a RAW file, an XMP
+    sidecar (``ExportEntry.extras``, contracts/export-extras.md).
     """
     target = Path(target)
     if _inside(target, session.folder_path) or any(_inside(target, r) for r in session.roots):
@@ -361,7 +405,7 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
     single_ids: list[str] = []
     placed: set[str] = set()
     stack_of = {k: st.id for st in stacks for k in st.members}
-    sub_of = _stack_folder_names(stacks, session, kept, stack_names or {})
+    sub_of = {} if flat else _stack_folder_names(stacks, session, kept, stack_names or {})
     for g in grouping.groups:
         keys = [k for k in g.members if k in kept]
         placed.update(keys)
@@ -417,10 +461,15 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
                 n += 1
             target_names = tuple(_with_suffix(b, n) for b in base)
             taken.update(t.lower() for t in target_names)
+            extras, notes = _plan_extras(it, files, target_names, taken)
             entries.append(ExportEntry(key, it.display_name, files, target_names, group_name, it.mark, it.rating,
-                                       sub or None, number))
+                                       sub or None, number, extras, it.edit, it.orientation, notes))
         folders.append(ExportFolder(final, tuple(ids), tuple(entries), exists, final != name))
 
+    if flat:  # feature 017: one folder, the target itself, in gallery order
+        if order:
+            make_folder("", "", [g.id for g in grouping.groups], order, "")
+        buckets, singles = [], []
     for name, _gid, ids, keys in buckets:
         clean = sanitise_folder_name(name)
         final, n = clean, 1
@@ -435,7 +484,50 @@ def plan_export(session: FolderSession, grouping: Grouping, target: Path,
 
     unmarked = sum(1 for it in items.values() if it.mark is Mark.NONE)
     return ExportPlan(uuid.uuid4().hex, session.folder_path, target, tuple(folders), unmarked, datetime.now(UTC),
-                      prefix, first_number)
+                      prefix, first_number, flat)
+
+
+def _stem(name: str) -> str:
+    i = name.rfind(".")
+    return name[:i] if i > 0 else name
+
+
+def _plan_extras(it: Item, files: tuple[ImageFile, ...], names: tuple[str, ...],
+                 taken: set[str]) -> tuple[tuple[ExportExtra, ...], tuple[str, ...]]:
+    """Feature 017: ``_crop.jpg`` from the photo's JPEG and an XMP sidecar for its RAW file, for a
+    cropped photo (a RAW-only photo gets the sidecar only: no RAW development); the names join
+    ``taken``. A sidecar name already taken is skipped (it must keep the RAW's name)."""
+    if it.edit.crop is None:
+        return (), ()
+    images = [(f, n) for f, n in zip(files, names, strict=True) if f.is_image]
+    if not images:
+        return (), ()
+    extras: list[ExportExtra] = []
+    notes: list[str] = []
+    jpeg = next(((f, name) for f, name in images if f.role is FileRole.JPEG), None)
+    if jpeg is not None:
+        full_w, full_h = it.full_width or 1, it.full_height or 1
+        w, h = display_size(full_w, full_h, it.edit)
+        size = int(jpeg[0].size_bytes * min(1.0, (w * h) / (full_w * full_h)) * 1.3) + 65536
+        base, n = f"{_stem(jpeg[1])}_crop", 1
+
+        def jpg_name(n: int) -> str:
+            return f"{base} ({n}).jpg" if n > 1 else f"{base}.jpg"
+
+        while jpg_name(n).lower() in taken:
+            n += 1
+        name = jpg_name(n)
+        taken.add(name.lower())
+        extras.append(ExportExtra("jpg", name, size))
+    raw = next((name for f, name in images if f.role is FileRole.RAW), None)
+    if raw is not None:
+        xmp = f"{_stem(raw)}.xmp"
+        if xmp.lower() in taken:
+            notes.append(f"no crop sidecar: {xmp} is already there")
+        else:
+            taken.add(xmp.lower())
+            extras.append(ExportExtra("xmp", xmp, 2048))
+    return tuple(extras), tuple(notes)
 
 
 # --------------------------------------------------------------------------------------------
@@ -480,13 +572,40 @@ def _move_photo(plan: ExportPlan, folder: ExportFolder, entry: ExportEntry) -> P
     return PhotoResult(entry.item_key, PhotoStatus.MOVED, folder.name, [dst for _src, dst in moved])
 
 
+# Feature 017: writes the cropped picture of ``entry`` (whose files are now at ``sources``) to the
+# given path as JPEG. Injected by the UI (rendering is imaging work; core stays free of it).
+Renderer = Callable[[ExportEntry, list[Path], Path], None]
+
+
+def _write_extras(plan: ExportPlan, folder: ExportFolder, entry: ExportEntry, result: PhotoResult,
+                  render: Renderer | None) -> None:
+    """After the photo's files were moved: its cropped JPEG and sidecar (contracts/export-extras.md).
+    A failure is reported on the photo; the move is never undone."""
+    dest = plan.target / folder.name / entry.subpath
+    for extra in entry.extras:
+        path = dest / extra.name
+        try:
+            if extra.kind == "xmp":
+                xmp_sidecar.write(path, xmp_sidecar.packet(entry.edit, entry.orientation, entry.rating))
+            elif render is not None:
+                images = [t for t, f in zip(result.targets, entry.files, strict=False) if f.is_image]
+                fs_move.write_new(path, partial(render, entry, images))
+            else:
+                continue
+            result.targets.append(path)
+        except Exception as exc:  # noqa: BLE001 - reported per photo, the export goes on
+            result.extra_errors.append(f"{extra.name}: {getattr(exc, 'strerror', None) or exc}")
+
+
 def execute(
     plan: ExportPlan,
     confirmation: ExportConfirmation,
     progress: Callable[[int, int], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    render: Renderer | None = None,
 ) -> ExportResult:
-    """Move the plan's photos (contracts/export-layout.md, Safety 1–7)."""
+    """Move the plan's photos (contracts/export-layout.md, Safety 1–7); feature 017: then write
+    their extras (``render`` makes the cropped JPEGs; without it they are skipped)."""
     if not isinstance(confirmation, ExportConfirmation) or confirmation.plan_id != plan.id:
         raise ConfirmationMismatchError("the confirmation does not belong to this export plan")
     result = ExportResult()
@@ -497,14 +616,18 @@ def execute(
     fs_move.cleanup_parts(plan.target)
     done = 0
     for folder in plan.folders:
-        (plan.target / folder.name).mkdir(exist_ok=True)
+        if folder.name:
+            (plan.target / folder.name).mkdir(exist_ok=True)
         for sub in {e.subpath for e in folder.entries if e.subpath}:
             (plan.target / folder.name / sub).mkdir(exist_ok=True)
         for entry in folder.entries:
             if cancelled is not None and cancelled():
                 result.cancelled = True
                 return result
-            result.photos.append(_move_photo(plan, folder, entry))
+            moved = _move_photo(plan, folder, entry)
+            if moved.status is PhotoStatus.MOVED and entry.extras:
+                _write_extras(plan, folder, entry, moved, render)
+            result.photos.append(moved)
             done += 1
             if progress is not None:
                 progress(done, total)

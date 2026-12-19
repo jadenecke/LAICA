@@ -19,11 +19,13 @@ from laica.core.models import (
     HISTORY_CAP,
     DecisionChange,
     DecisionKind,
+    EditChange,
     FolderSession,
     Group,
     GroupingChange,
     Mark,
     PeopleChange,
+    PhotoEdit,
     RestoreDecision,
     Stack,
     StackChange,
@@ -34,7 +36,7 @@ from laica.core.models import (
 )
 from laica.core.session_store import SessionStore
 
-Change = DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange
+Change = DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange | EditChange
 
 
 def mark_change(session: FolderSession, keys: Sequence[str], mark: Mark) -> DecisionChange:
@@ -96,6 +98,11 @@ class DecisionHistory:
             lambda states: store.save_suggestion_states(session.folder_path, states)
         )
         self.on_suggestion_change: Callable[[SuggestionChange, bool], None] = lambda _c, _u: None
+        # Feature 017: rotation / crop (memory first, then written; the UI queues the writes).
+        self.write_edits: Callable[[Mapping[str, PhotoEdit]], object] = (
+            lambda edits: store.save_edits(session.folder_path, edits)
+        )
+        self.on_edit_change: Callable[[EditChange, bool], None] = lambda _c, _u: None
         # Writes marks / ratings (the memory is updated first); the UI queues them off the GUI
         # thread, so a decision never waits for the disk.
         self.write_decisions: Callable[[Mapping[str, Mark], Mapping[str, int]], object] = (
@@ -184,7 +191,20 @@ class DecisionHistory:
             self.write_suggestions(change.states_after)
         self.on_suggestion_change(change, undo)
 
+    def _edits(self, change: EditChange, undo: bool) -> None:
+        items = self.session.item_map()
+        values = {k: (before if undo else after) for k, (before, after) in change.edits.items()}
+        for key, edit in values.items():
+            it = items.get(key)
+            if it is not None:
+                it.edit = edit
+        self.write_edits(values)
+        self.on_edit_change(change, undo)
+
     def _do(self, change: Change) -> None:
+        if isinstance(change, EditChange):
+            self._edits(change, undo=False)
+            return
         if isinstance(change, SuggestionChange):
             self._suggestions(change, undo=False)
             return
@@ -202,6 +222,9 @@ class DecisionHistory:
             self._set_restore_decision(RestoreDecision.RESTORED, self.session.restored_from)
 
     def _undo_one(self, change: Change) -> None:
+        if isinstance(change, EditChange):
+            self._edits(change, undo=True)
+            return
         if isinstance(change, SuggestionChange):
             self._suggestions(change, undo=True)
             return
@@ -256,6 +279,11 @@ class DecisionHistory:
     def apply_suggestions(self, change: SuggestionChange) -> None:
         """Answer removal suggestions (feature 006): marks and states in one undoable step."""
         self._suggestions(change, undo=False)
+        self._push(change)
+
+    def apply_edits(self, change: EditChange) -> None:
+        """Rotate / crop photos (feature 017): in memory, written, reported, undoable."""
+        self._edits(change, undo=False)
         self._push(change)
 
     def apply_stacks(self, change: StackChange) -> None:

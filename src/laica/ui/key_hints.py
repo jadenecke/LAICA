@@ -38,11 +38,22 @@ HINTS: dict[str, list[tuple[tuple[str, ...], str]]] = {
         (("loupe.toggle",), "Large view"),
         (("view.group_gallery",), "Back to the gallery (fix groups)"),
     ],
+    # Feature 017: the crop tool is open
+    "crop": [
+        (("crop.apply",), "Apply the crop"),
+        (("crop.aspect",), "Aspect ratio"),
+        (("crop.orientation",), "Portrait / landscape"),
+        (("crop.move",), "Move the frame"),
+        (("crop.reset",), "Whole photo"),
+        (("crop.cancel",), "Cancel"),
+    ],
     "loupe": [
         (("loupe.next", "loupe.prev"), "Next / previous photo"),
         (("cull.keep", "cull.reject"), "Keep / reject"),
         (("group.reject_rest",), "Reject the group's unmarked photos"),
         (("zoom.toggle",), "Zoom fit ↔ 100 %"),
+        (("edit.crop",), "Crop"),
+        (("edit.rotate_right", "edit.rotate_left"), "Rotate"),
         (("compare.open",), "Compare the group"),
         (("loupe.leave",), "Back"),
     ],

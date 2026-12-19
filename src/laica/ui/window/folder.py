@@ -118,6 +118,7 @@ class FolderMixin(WindowBase):
         self.scope = chosen
         self._generation += 1
         gen = self._generation
+        self._analyses_excluded: frozenset[str] | None = None  # feature 017: analyses not started
         self.jobs.clear()
         self.watcher.stop()
         self._pending_meta.clear()
@@ -203,6 +204,9 @@ class FolderMixin(WindowBase):
         self.history.write_suggestions = lambda states: self._persist_queue.submit(
             self.store.save_suggestion_states, folder_path, states)
         self.history.on_suggestion_change = self._on_suggestion_change
+        self.history.on_edit_change = self._on_edit_change  # feature 017
+        self.history.write_edits = lambda edits: self._persist_queue.submit(
+            self.store.save_edits, folder_path, dict(edits))
         self.history.write_decisions = lambda marks, ratings: self._persist_queue.submit(
             self.store.write_decisions, folder_path, marks, ratings)
         self.history.write_stacks = lambda st, removed, dismiss, undismiss: self._persist_queue.submit(

@@ -128,6 +128,13 @@ folder and your progress — click an item (or {key:status.view}, {key:status.fi
 Drag the line below a section to make it taller or smaller (double-click the line for its natural
 size); LAICA remembers the sizes.
 {key:loupe.leave} goes back to the gallery.</p>
+<p>{key:edit.rotate_right} / {key:edit.rotate_left} turn a photo a quarter turn (in the gallery all
+selected photos). {key:edit.crop} opens the crop tool: drag the frame or its corners,
+{key:crop.aspect} steps through the aspect ratios, {key:crop.orientation} switches portrait and
+landscape, the arrow keys move the frame ({key:crop.resize} resizes it), {key:crop.apply} applies it,
+{key:crop.reset} goes back to the whole photo and {key:crop.cancel} leaves without changes. LAICA
+shows rotated and cropped photos everywhere but never changes the files; {key:edit.undo} undoes
+both.</p>
 
 <h3>5. Series of photos</h3>
 <p>LAICA groups photos taken close together that look alike, and shows each group on a faint
@@ -142,7 +149,8 @@ or previous group — or drag them onto another group. {key:group.rename} rename
 gets its own row (or rows), with the same thumbnail zoom. Keep the best frames with
 {key:cull.keep}; {key:group.reject_rest} rejects the group's photos you have not marked and moves
 on to the next group, {key:group.reject_all} rejects the whole group. For a closer look,
-{key:compare.open} compares the group four at a time: {key:compare.remove} rejects the weaker one
+{key:compare.open} compares the group four at a time ({key:compare.grid_larger} /
+{key:compare.grid_smaller} show more or fewer at once, up to 16): {key:compare.remove} rejects the weaker one
 and the grid closes the gap, {key:compare.finish} keeps the photos that are left. Zooming moves
 all photos together; {key:compare.link_zoom} unlinks them so that each photo zooms on its own. The panel in the bottom-left corner shows the keys for where you are;
 {key:view.key_hints} hides it.</p>
@@ -198,7 +206,9 @@ How eager LAICA is, and which reasons it uses, is in the settings.</p>
 <p><b>Duplicate</b>: a photo whose image is exactly the same as another one's — a second copy with
 another name, other file dates or less EXIF. LAICA keeps the most complete copy (a JPG+RAW pair,
 a real capture time, more camera details) and lists the others as “same picture as …”. To find
-them it compares the thumbnails first and reads only those files in full.</p>
+them it compares the thumbnails first and reads only those files in full. This check runs before
+faces, subjects, sharpness and descriptions, and duplicates are not analysed further — unless you
+take the suggestion back ({key:rejects.dismiss}): then the photo is analysed like any other.</p>
 
 <h3>9a. Subjects and objects</h3>
 <p>LAICA also finds, on this computer, what each photo is about: the <b>main subject</b> (whatever
@@ -239,7 +249,12 @@ the original names. You can take photos or single files out of the Trash part,
 {key:finish.export_toggle} / {key:finish.trash_toggle} switch a part off, and one confirmation runs
 both. {key:cull.finish_group} finishes just the current group once all its photos are kept or
 rejected — handy when you cull group by group. Photos from subfolders are exported as if they came
-from one folder; their group names tell which folder they came from.</p>
+from one folder; their group names tell which folder they came from.
+{key:finish.flat_toggle} (“All into one folder”) puts every kept photo directly into the export
+folder, without a folder per group. A cropped photo is exported as it is plus a cropped copy
+made from its JPEG (“…_crop.jpg”); its RAW file gets a small “.xmp” file with the crop, which
+Lightroom and darktable apply (Affinity Photo shows the rating only). A photo without a JPEG gets
+only the “.xmp” file.</p>
 
 <h3>11. Anonymous mode</h3>
 <p>{key:file.open_anonymous} opens a folder <b>anonymously</b>: you choose where its dataset file

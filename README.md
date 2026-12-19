@@ -63,8 +63,10 @@ folder only after you have reviewed and confirmed a list of them.
   another drive) can be added to the same session, also in anonymous mode.
 - Keep, reject, rate and filter from the keyboard; undo everything.
 - The **large view** with zoom to 100 % and 200 %.
-- A **comparison** of a group's candidates, four at a time; zooming moves all of them together,
-  or each on its own with Link zoom off.
+- **Rotate** (quarter turns) and **crop** (free or fixed aspect ratio); shown everywhere, never
+  written into your files.
+- A **comparison** of a group's candidates, four at a time or up to 16; zooming moves all of them
+  together, or each on its own with Link zoom off.
 - **Auto-advance** moves on to the next photo you have not kept or rejected yet.
 
 **Groups and stacks**
@@ -93,8 +95,11 @@ folder only after you have reviewed and confirmed a list of them.
 - A **sharpness mask** shows the sharp areas of any photo.
 
 **Finish**
-- One overview for the end of culling: kept photos are moved into one folder per group, rejected
-  files go to the Trash, unmarked photos stay. One confirmation runs both parts.
+- One overview for the end of culling: kept photos are moved into one folder per group (or all into
+  one folder), rejected files go to the Trash, unmarked photos stay. One confirmation runs both parts.
+- A cropped photo is exported unchanged plus a cropped copy of its JPEG (`…_crop.jpg`) and, for
+  its RAW file, an `.xmp` sidecar with the crop (applied by Lightroom and darktable). RAW-only photos
+  get the sidecar only; LAICA does not develop RAW files.
 - Works for the whole folder or for one group whose photos are all decided.
 
 ## Licences
@@ -242,7 +247,8 @@ A small panel in the bottom-left corner shows the keys for the current mode (H h
 - Your corrections and names are kept in the catalog and are never overridden by automatic
   regrouping.
 
-**The comparison** (C) shows the group's candidates four at a time. Which photos are candidates:
+**The comparison** (C) shows the group's candidates four at a time; Alt+Plus / Alt+Minus (or the
+"− n +" in its top bar) show 1, 2, 4, 6, 9, 12 or 16 at once. Which photos are candidates:
 1. the selection, if you selected several photos;
 2. otherwise photos with at least the remembered star rating;
 3. otherwise kept photos;
@@ -255,7 +261,12 @@ the pointer, or the focused one for the keys). Enter keeps the photos that are l
 **Finish** (Ctrl/⌘+Enter or Ctrl/⌘+E; one group: Ctrl/⌘+Shift+Enter) exports into the folder you
 choose (default: `<folder> — export` next to the shoot):
 - one sub-folder per group of two or more photos, named after the group;
-- one `Singles` folder for photos that are alone in their group.
+- one `Singles` folder for photos that are alone in their group;
+- or, with "All into one folder" (Alt+F), every photo directly in the export folder.
+
+A cropped photo also gets `<JPEG name>_crop.jpg` next to it (if it has a JPEG), and its RAW file
+`<RAW name>.xmp` with the
+crop and orientation (never over an existing file).
 
 Only kept photos move, with their RAW, JPG and sidecars. Their names get the capture date and a
 running number in front, in shooting order; a later finish into the same folder continues after
@@ -269,12 +280,14 @@ LAICA analyses each folder in the background, in a low-priority process, while y
 The status bar's background-work box lists each step: done (✓), running, or waiting. The steps,
 in order:
 1. photo details;
-2. grouping (look);
-3. panoramas;
-4. faces;
-5. subjects and objects;
-6. sharpness and exposure;
-7. descriptions (about 1.5 s per photo on one processor core; the selected photo first).
+2. exact duplicates (only candidates are read in full); duplicates are not analysed further until
+   you take the suggestion back;
+3. grouping (look);
+4. panoramas;
+5. faces;
+6. subjects and objects;
+7. sharpness and exposure;
+8. descriptions (about 1.5 s per photo on one processor core; the selected photo first).
 
 Results are cached, so re-opening a folder is instant. The large view always goes first:
 background work waits while it loads your photo. Subject and object recognition can be switched

@@ -33,6 +33,10 @@ class DuplicatesController:
         self._buffer: list[tuple[str, str, str, str]] = []
         self._tried: set[tuple[str, str]] = set()  # (key, signature) already hashed this session
         self.copy_of: dict[str, str] = {}
+        # Feature 017: the check is complete once the descriptors exist, the candidates were
+        # looked for after the metadata pass, and nothing is hashing.
+        self.grid_ready = False
+        self._checked = False
 
     # -- folder ----------------------------------------------------------------------------
 
@@ -52,9 +56,21 @@ class DuplicatesController:
         self._buffer.clear()
         self._tried = {(k, s) for k, s in self._signature.items()}
         self.copy_of = {}
+        self.grid_ready = False
+        self._checked = False
 
     def pending_count(self) -> int:
         return len(self._pending)
+
+    @property
+    def done(self) -> bool:
+        """Feature 017: every candidate is checked (the other analyses may start)."""
+        return self.grid_ready and self._checked and not self._pending
+
+    def descriptors_done(self) -> None:
+        """All descriptors exist: the colour-grid candidates are complete."""
+        self.grid_ready = True
+        self.update()
 
     # -- work ------------------------------------------------------------------------------
 
@@ -65,6 +81,7 @@ class DuplicatesController:
             return
         items = [it for it in w.model.items if not it.missing]
         cands = duplicates.candidates(items, w.descriptors)
+        self._checked = True
         by_key = {it.base_key: it for it in items}
         todo = [by_key[k] for s in cands for k in s
                 if k in by_key and k not in self._pending and (k, by_key[k].signature) not in self._tried]
@@ -77,6 +94,8 @@ class DuplicatesController:
             w.jobs.submit(("dups", keys[0]), Priority.ANALYSIS,
                           tagged(gen, w.decode_pool.run, content_hash_task, batch, folder))
         self._refresh(cands, by_key)
+        if self.done:
+            w.duplicates_settled()
 
     def on_result(self, key: Hashable, result: Any) -> None:
         assert isinstance(key, tuple)
@@ -116,3 +135,4 @@ class DuplicatesController:
             self.copy_of = copy_of
             self.w.rejects.copy_of = copy_of
             self.w.rejects.recompute()
+            self.w.exclusions_changed()  # feature 017: a photo that is no copy any more is analysed

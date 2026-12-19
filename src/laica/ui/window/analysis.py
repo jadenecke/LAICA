@@ -9,8 +9,9 @@ from laica.core.grouping import Grouping
 from laica.core.models import (
     Item,
     SuggestionChange,
+    SuggestionStatus,
 )
-from laica.core.rejects import FACE_SEEN, Level
+from laica.core.rejects import FACE_SEEN, Level, Reason
 from laica.ui.gallery_model import (
     SuggestionInfo,
 )
@@ -99,7 +100,8 @@ class AnalysisMixin(WindowBase):
         return self.session is not None and not self._shut_down
 
     def _unanalysed(self, done: Callable[[Item], bool]) -> bool:
-        return any(not it.missing and not done(it) for it in self.model.items)
+        skip = self.analysis_excluded()  # feature 017: duplicates do not wait for an analysis
+        return any(not it.missing and it.base_key not in skip and not done(it) for it in self.model.items)
 
     def _descriptions_waiting(self) -> bool:
         dc = self.descriptions
@@ -272,6 +274,7 @@ class AnalysisMixin(WindowBase):
         self.update_photo_info()
         if self.stack.currentIndex() == LOUPE_PAGE:
             self.loupe.update()
+        self.exclusions_changed()  # feature 017: a duplicate taken back is analysed now
 
     def _section_rows(self) -> list[int]:
         return [r for r in range(self.proxy.rowCount())
@@ -436,3 +439,49 @@ class AnalysisMixin(WindowBase):
         if key in self.rejects.dup_of:
             return ("Weaker near-duplicate",), False
         return None
+
+    # -- duplicates first (feature 017, contracts/analysis-order.md) -------------------------------
+
+    def duplicate_detection_on(self) -> bool:
+        return self.rejects.level is not Level.OFF and Reason.COPY not in self.rejects.off
+
+    def analysis_excluded(self) -> set[str]:
+        """Photos that are not analysed: exact duplicates whose suggestion is not taken back."""
+        if not self.duplicate_detection_on():
+            return set()
+        out = set()
+        for key in self.duplicates.copy_of:
+            st = self.rejects.states.get(key)
+            if st is not None and st.state is SuggestionStatus.DISMISSED and Reason.COPY.value in st.reasons:
+                continue
+            out.add(key)
+        return out
+
+    def start_analyses(self, *, force: bool = False) -> None:
+        """Panorama shifts, faces, subjects, quality and descriptions — once the duplicate check is
+        done (or switched off). Runs again when fewer photos are excluded than at the last start."""
+        if self.session is None or self._shut_down:
+            return
+        if self.duplicate_detection_on() and not self.duplicates.done:
+            return
+        excluded = frozenset(self.analysis_excluded())
+        last = getattr(self, "_analyses_excluded", None)
+        if not force and last is not None and not (last - excluded):
+            return  # started already, and nobody new may be analysed
+        self._analyses_excluded = excluded
+        self.queue_pano_pairs()  # feature 004: patterns need the analysis first
+        self.people.start()  # feature 005: faces after the descriptors
+        self.subjects.start()  # feature 007: subjects first — the suggestions judge them
+        self.rejects.start()  # feature 006: quality measurements after the subjects
+        self.descriptions.start()  # feature 010: descriptions last in the analysis lane
+
+    def duplicates_settled(self) -> None:
+        """The duplicate check has nothing left to do."""
+        self.start_analyses()
+
+    def exclusions_changed(self) -> None:
+        """A duplicate suggestion was answered, a copy found or detection switched: photos that are
+        no longer excluded are analysed now."""
+        last = getattr(self, "_analyses_excluded", None)
+        if last is not None and last - frozenset(self.analysis_excluded()):
+            self.start_analyses()

@@ -26,12 +26,12 @@ from PySide6.QtGui import (
     QPaintEvent,
     QPen,
     QResizeEvent,
-    QTransform,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QWidget
 
-from laica.core.models import DevelopState, Item, Mark, ViewerState
+from laica.core.edits import display_size
+from laica.core.models import NO_EDIT, DevelopState, Item, Mark, PhotoEdit, ViewerState
 from laica.core.subjects import SubjectInfo, mask_grid
 from laica.core.zoom import (
     carry_over,
@@ -45,6 +45,8 @@ from laica.core.zoom import (
     zoom_to,
 )
 from laica.ui import theme
+from laica.ui.crop_tool import CropSession
+from laica.ui.edit_view import edited_image, map_rect, overlay_transform
 
 PAN_FRACTION = 0.10
 QUALITY_THUMB, QUALITY_SCREEN, QUALITY_FULL, QUALITY_DEVELOPED = 1, 2, 3, 4
@@ -84,6 +86,7 @@ class LoupeView(QWidget):
         self.full_preview_known = False  # a full-size preview was loaded for this item
         self.message: str | None = None
         self._drag_from: QPointF | None = None
+        self.crop: CropSession | None = None  # feature 017: the crop tool is open
         self._spinner_phase = 0
         self._spinner = QTimer(self)
         self._spinner.setInterval(80)
@@ -175,11 +178,24 @@ class LoupeView(QWidget):
 
     def full_size(self) -> tuple[int, int]:
         it = self.item
+        edit = it.edit if it is not None else NO_EDIT
         if it is not None and it.full_width and it.full_height:
-            return it.full_width, it.full_height
+            return display_size(it.full_width, it.full_height, edit)  # feature 017: turned, cropped
         if self.image is not None and not self.image.isNull():
-            return self.image.width(), self.image.height()
+            return display_size(self.image.width(), self.image.height(), edit)
         return 1, 1
+
+    @property
+    def edit(self) -> PhotoEdit:
+        if self.crop is not None:  # the crop tool shows the whole turned picture
+            return PhotoEdit(self.crop.turns)
+        return self.item.edit if self.item is not None else NO_EDIT
+
+    def shown_image(self) -> QImage | None:
+        """The image as displayed (feature 017: turned and cropped)."""
+        if self.image is None or self.image.isNull():
+            return self.image
+        return edited_image(self.image, self.edit)
 
     def viewport_size(self) -> tuple[int, int]:
         return max(1, self.width()), max(1, self.height())
@@ -205,8 +221,9 @@ class LoupeView(QWidget):
         """The shown scale needs more pixels than the current image has (full-RAW trigger)."""
         if self.image is None or self.image.isNull():
             return True
+        shown = self.shown_image()
         fw = self.full_size()[0]
-        return self.scale() > self.image.width() / max(1, fw) * 1.01
+        return shown is None or self.scale() > shown.width() / max(1, fw) * 1.01
 
     # -- zoom / pan ----------------------------------------------------------------------
 
@@ -235,6 +252,8 @@ class LoupeView(QWidget):
         self._apply(centred_on(self.state, scale, point, self.full_size(), self.viewport_size()))
 
     def zoom_at(self, factor: float, pos: QPointF) -> None:
+        if self.crop is not None:
+            return  # the crop tool works at fit
         """Gesture/wheel zoom by ``factor``; the photo point under ``pos`` stays put. Within one
         continuous gesture (same position, steps < ``GESTURE_GAP_S`` apart) the first point is kept,
         so a clamp at the photo's edges does not add up over the steps."""
@@ -301,7 +320,7 @@ class LoupeView(QWidget):
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         event.accept()
-        if self.item is None:
+        if self.item is None or self.crop is not None:
             return
         mod = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
         if is_trackpad(event):
@@ -330,12 +349,22 @@ class LoupeView(QWidget):
         return super().event(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.crop is not None:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.crop.press(event.position(), self.image_rect())
+                self.update()
+            return
         self._press_at = event.position()
         if event.button() == Qt.MouseButton.LeftButton and self.zoomed:
             self._drag_from = event.position()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.crop is not None:
+            if self.crop.drag:
+                self.crop.drag_to(event.position(), self.image_rect())
+                self.update()
+            return
         if self._drag_from is None:
             return
         delta = event.position() - self._drag_from
@@ -343,6 +372,10 @@ class LoupeView(QWidget):
         self.pan_pixels(delta.x(), delta.y())
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.crop is not None:
+            self.crop.release()
+            self.update()
+            return
         self._drag_from = None
         self.unsetCursor()
         pressed, self._press_at = self._press_at, None
@@ -358,6 +391,8 @@ class LoupeView(QWidget):
         return None
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.crop is not None:
+            return  # no zoom while cropping (the tool works at fit)
         self.toggle_zoom(event.position())
 
     # -- painting ------------------------------------------------------------------------
@@ -370,17 +405,22 @@ class LoupeView(QWidget):
         if self.item is None:
             return
         rect = self.image_rect()
-        if self.image is not None and not self.image.isNull():
+        shown = self.shown_image()
+        if shown is not None and not shown.isNull():
             visible = rect.intersected(QRectF(self.rect()))
             if visible.width() > 0 and visible.height() > 0:
-                sx = self.image.width() / rect.width()
-                sy = self.image.height() / rect.height()
+                sx = shown.width() / rect.width()
+                sy = shown.height() / rect.height()
                 src = QRectF((visible.x() - rect.x()) * sx, (visible.y() - rect.y()) * sy,
                              visible.width() * sx, visible.height() * sy)
-                p.drawImage(visible, self.image, src)
+                p.drawImage(visible, shown, src)
         else:
             self._note(p, QPointF(self.width() / 2, self.height() / 2),
                        self.message or "Loading…", theme.TEXT_DIM, center=True)
+        if self.crop is not None:  # feature 017: only the frame while cropping
+            self.crop.paint(p, rect)
+            self._note(p, QPointF(self.width() / 2, 24), self.crop.label(), theme.TEXT, center=True)
+            return
         self._paint_mask(p, rect)
         self._paint_subjects(p, rect)
         self._paint_faces(p, rect)
@@ -395,6 +435,7 @@ class LoupeView(QWidget):
         mask = self.mask_for(self.item.base_key)
         if mask is None or mask.isNull():
             return
+        mask = edited_image(mask, self.edit)  # feature 017: the mask turns and crops with the photo
         visible = rect.intersected(QRectF(self.rect()))
         if visible.width() <= 0 or visible.height() <= 0:
             return
@@ -434,8 +475,10 @@ class LoupeView(QWidget):
         path = self.subject_path(key, info)
         if path is None:
             return
-        t = QTransform(rect.width(), 0, 0, rect.height(), rect.x(), rect.y())
-        outline = t.map(path)
+        outline = overlay_transform(self.edit, rect).map(path)  # feature 017
+        clip = QPainterPath()
+        clip.addRect(rect)
+        outline = outline.intersected(clip)
         p.save()
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(colour), 2, Qt.PenStyle.DashLine))
@@ -466,9 +509,9 @@ class LoupeView(QWidget):
             return []
         out = []
         for o in info.objects:
-            x, y, w, h = o.box
-            out.append((QRectF(rect.x() + x * rect.width(), rect.y() + y * rect.height(), w * rect.width(),
-                               h * rect.height()), o.name))
+            r = map_rect(self.edit, rect, o.box)  # feature 017
+            if r is not None:
+                out.append((r, o.name))
         return out
 
     def _paint_subjects(self, p: QPainter, rect: QRectF) -> None:
@@ -500,9 +543,7 @@ class LoupeView(QWidget):
         texts, faces, sharpest = self.details_for(self.item.base_key)
 
         def box(b: tuple[float, float, float, float]) -> QRectF:
-            x, y, w, h = b
-            return QRectF(rect.x() + x * rect.width(), rect.y() + y * rect.height(), w * rect.width(),
-                          h * rect.height())
+            return map_rect(self.edit, rect, b) or QRectF()  # feature 017
 
         p.save()
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -544,8 +585,11 @@ class LoupeView(QWidget):
             return
         p.save()
         p.setFont(theme.resized_font(p.font(), -1))
-        for fid, (x, y, w, h), label, state in self.faces_for(self.item.base_key):
-            r = QRectF(rect.x() + x * rect.width(), rect.y() + y * rect.height(), w * rect.width(), h * rect.height())
+        for fid, fbox, label, state in self.faces_for(self.item.base_key):
+            mapped = map_rect(self.edit, rect, fbox)  # feature 017
+            if mapped is None:
+                continue
+            r = mapped
             self.face_rects[fid] = r
             colour = QColor(theme.TYPE_SUGGESTED if state == "SUGGESTED" else
                             theme.ACCENT if state in ("NAMED", "CONFIRMED") else theme.TEXT_DIM)

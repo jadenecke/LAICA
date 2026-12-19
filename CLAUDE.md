@@ -16,8 +16,9 @@ governing rules are in `.specify/memory/constitution.md`; feature designs live i
 `specs/009-finish-and-export/`), 010 (image descriptions; `specs/010-image-descriptions/`), 011
 (content-aware grouping; `specs/011-content-grouping/`), 012 (subfolders;
 `specs/012-subfolders/`), 013 (anonymous mode; `specs/013-anonymous-mode/`), 014 (macOS app;
-`specs/014-packaging/`), 015 (duplicates and folder separation; `specs/015-duplicates-and-folders/`)
-and 016 (added folders; `specs/016-added-folders/`) are implemented.
+`specs/014-packaging/`), 015 (duplicates and folder separation; `specs/015-duplicates-and-folders/`),
+016 (added folders; `specs/016-added-folders/`) and 017 (rotate, crop, flat export, larger
+comparison, duplicates first; `specs/017-crop-rotate-export/`) are implemented.
 
 ## Environment and commands
 
@@ -254,6 +255,26 @@ one short connection per call, `imaging/thumbnail_cache.DatasetThumbCache`); eve
   removed or unavailable added folders untouched (`in_scope`). `FolderSession.roots` also feeds the
   export-target check. Actions `file.add_folder` / `file.remove_folder`; `reload_session` reopens in
   the same mode (normal / anonymous).
+- Feature 017: **photo edits** (`PhotoEdit`: quarter turns on top of the EXIF orientation + an
+  optional `CropRect` in fractions of the turned picture; `Item.edit`) live in the additive table
+  `item_edit` (`SessionStore.load_edits` / `save_edits`, loaded by `open`), change through
+  `EditChange` in the undo history (`apply_edits`, `write_edits` queued). Geometry is pure in
+  `core/edits.py` (`display_size`, `map_box`, `affine`, `stored_crop` for the sidecar,
+  `constrain`). Views draw through `ui/edit_view.py` (`edited_image`, `map_rect`,
+  `overlay_transform`): tiles (`gallery_delegate`, widths from `display_size`), loupe
+  (`full_size`, `shown_image`, every overlay), comparison. Previews / thumbnails / analyses stay
+  unedited. The crop tool is `ui/crop_tool.CropSession`, a mode of the loupe (`loupe.crop`,
+  context **K**, exclusive in `active_contexts`; `start_crop` … in `ui/window/viewer.py`). Export
+  extras: `plan_export` plans `ExportExtra`s (`_crop.jpg` from the JPEG, `<RAW>.xmp`) for cropped photos;
+  `execute(render=)` writes them after a successful move (`fs_move.write_new`: part file +
+  no-clobber; `core/xmp_sidecar.py`); the window's `render_crop` runs
+  `imaging/crop_render.crop_jpeg_task` in the decode pool (from the JPEG; RAW-only photos get the
+  sidecar only — no RAW development, user decision). `plan_export(flat=True)` (preference `finish.flat`, Alt+F) = one folder "".
+  The comparison's page size is `ComparisonSession.per_page` (`GRID_SIZES`, `grid_layout`,
+  preference `compare.grid`). **Duplicates first**: `DuplicatesController.done` (descriptors
+  done + candidates checked + nothing hashing) gates `AnalysisMixin.start_analyses()`; every
+  analysis `todo` skips `analysis_excluded()` (copies whose COPY suggestion is not taken back,
+  empty when the reason is off); `exclusions_changed()` restarts them.
 - Idle use of the decode processes: low-priority jobs (off-screen thumbnails, descriptors,
   panoramas, duplicate hashes) run `BACKGROUND_ACTIVE` (2) at a time while the user works and all
   but one decode process while idle (`AnalysisMixin.apply_idle_limits`, polled with the task
@@ -274,7 +295,8 @@ one short connection per call, `imaging/thumbnail_cache.DatasetThumbCache`); eve
 - Tests that open "another, empty folder" must not use a parent of a test shoot: since feature 012
   a parent lists its subfolders' photos.
 - Only `core/finalize.py` and `core/export.py` (through `platform/fs_move.py`, which only
-  `export.py` may import) may remove or move files (ruff `banned-api`, plus
+  `export.py` may import; feature 017: `fs_move.write_new` removes only the export's own part
+  file in the target) may remove or move files (ruff `banned-api`, plus
   `tests/unit/test_removal_isolation.py`). Exceptions for LAICA's own files only:
   `imaging/thumbnail_cache.py` (its cache folder), `core/anonymous.py` (files identified as
   anonymous datasets) and `platform/app_files.py` (the reset: only the names LAICA creates in its

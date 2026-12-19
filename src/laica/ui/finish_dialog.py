@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from laica.core.export import ExportTargetError, PhotoStatus, check_target
+from laica.core.export import ExportTargetError, PhotoStatus, Renderer, check_target
 from laica.core.finish import (
     FinishConfirmation,
     FinishPlan,
@@ -79,8 +79,11 @@ class FinishDialog(QDialog):
         prefix: bool = True,
         open_suggestions: int = 0,
         remember: Callable[[str, bool], None] = lambda _k, _v: None,
+        flat: bool = False,
+        render: Renderer | None = None,
     ) -> None:
         super().__init__(parent)
+        self.crop_renderer = render  # feature 017: writes the cropped JPEGs (in a worker process)
         self.session = session
         self.history = history
         self.grouping = grouping
@@ -129,7 +132,7 @@ class FinishDialog(QDialog):
         self.export_switch.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.export_switch.toggled.connect(lambda on: self._switched("finish.export_on", on))
         ex.addWidget(self.export_switch)
-        self.export_panel = ExportPanel(target, rename_group, prefix)
+        self.export_panel = ExportPanel(target, rename_group, prefix, flat)
         self.export_panel.changed.connect(self._export_changed)
         ex.addWidget(self.export_panel, 1)
         self.splitter.addWidget(export_box)
@@ -219,6 +222,7 @@ class FinishDialog(QDialog):
 
     def _export_changed(self) -> None:
         self._remember("finish.prefix", self.export_panel.prefix)
+        self._remember("finish.flat", self.export_panel.flat)
         self.replan()
 
     def replan(self) -> None:
@@ -234,7 +238,7 @@ class FinishDialog(QDialog):
         def make(sc: FinishScope, target: Path | None, export: bool) -> FinishPlan:
             return plan_finish(self.session, self.grouping(), sc, target, export_on=export, trash_on=trash_on,
                                prefix=self.export_panel.prefix, unticked=frozenset(self.removal_panel.unticked),
-                               stacks=self.stacks())
+                               stacks=self.stacks(), flat=self.export_panel.flat)
 
         try:
             plan = make(scope, self.target, export_on)
@@ -246,7 +250,8 @@ class FinishDialog(QDialog):
             self.problems = [str(exc)[0].upper() + str(exc)[1:] + "."]
             plan = make(FinishScope(None, scope.keys), None, False)
         if plan.export is not None:
-            self.problems = check_target(self.session.folder_path, self.target, plan.export.total_bytes)
+            self.problems = check_target(self.session.folder_path, self.target, plan.export.total_bytes,
+                                         plan.export.extra_bytes)
         self.plan = plan
         self.export_panel.setEnabled(export_on)
         self.export_panel.show_plan(plan.export, self.problems)
@@ -328,6 +333,10 @@ class FinishDialog(QDialog):
         if self.phase == "overview":
             self.trash_switch.toggle()
 
+    def toggle_flat(self) -> None:
+        if self.phase == "overview":
+            self.export_panel.toggle_flat()
+
     def toggle_prefix(self) -> None:
         if self.phase == "overview":
             self.export_panel.toggle_prefix()
@@ -396,7 +405,7 @@ class FinishDialog(QDialog):
 
         run_in_thread(bridge, lambda: execute(plan, confirmation, trash,  # type: ignore[arg-type]
                                               on_trash_unavailable=ask_permanent, progress=progress,
-                                              cancelled=cancel.is_set),
+                                              cancelled=cancel.is_set, render=self.crop_renderer),
                       lambda res: self._on_done(plan, res))
 
     def _ask_permanent(self, paths: list[Path], answer: dict[str, bool], done: threading.Event) -> None:

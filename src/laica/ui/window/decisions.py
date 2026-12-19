@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+from laica.core.export import ExportEntry
 from laica.core.faces import FilterMode
-from laica.core.history import mark_change
+from laica.core.history import Change, mark_change
 from laica.core.models import (
     DecisionChange,
+    EditChange,
     GroupingChange,
     Mark,
     PeopleChange,
     StackChange,
     SuggestionChange,
 )
+from laica.imaging.crop_render import crop_jpeg_task
 from laica.ui.gallery_model import (
     TYPE_FILTERS,
 )
@@ -328,15 +332,15 @@ class DecisionsMixin(WindowBase):
                 self._board_dialog.report.setText(self._board_dialog.last_report)
 
     @staticmethod
-    def _describe(change: DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange) -> str:
-        if isinstance(change, GroupingChange | StackChange | PeopleChange | SuggestionChange):
+    def _describe(change: Change) -> str:
+        if isinstance(change, GroupingChange | StackChange | PeopleChange | SuggestionChange | EditChange):
             return change.label.lower()
         n = len(change.item_keys)
         what = {"mark": "mark", "rating": "rating", "restore": "restore"}[change.kind.value]
         return f"{what} on {n} photo{'s' if n != 1 else ''}"
 
-    def _reveal(self, change: DecisionChange | GroupingChange | StackChange | PeopleChange | SuggestionChange) -> None:
-        if isinstance(change, GroupingChange | StackChange | PeopleChange | SuggestionChange):
+    def _reveal(self, change: Change) -> None:
+        if isinstance(change, GroupingChange | StackChange | PeopleChange | SuggestionChange | EditChange):
             return  # the selection stays where the user is
         if self.stack.currentIndex() in (LOUPE_PAGE, COMPARE_PAGE) or not change.item_keys:
             return
@@ -409,12 +413,20 @@ class DecisionsMixin(WindowBase):
             prefix=store.get_bool("finish.prefix"),
             open_suggestions=sum(1 for e in self.rejects.entries.values() if not e.confirmed),
             remember=lambda key, on: store.set_setting(key, "true" if on else "false"),
+            flat=store.get_bool("finish.flat"),
+            render=self.render_crop,
         )
         dialog.focus_part(focus)
         self.registry.attach(dialog)
         self._finish_dialog = dialog
         dialog.finished.connect(lambda _code: setattr(self, "_finish_dialog", None))
         return dialog
+
+    def render_crop(self, entry: ExportEntry, images: list[Path], part: Path) -> None:
+        """Feature 017: the cropped JPEG of an exported photo, made in a decode worker process."""
+        roles = [f.role for f in entry.files if f.is_image]
+        self.decode_pool.run(crop_jpeg_task, list(zip(images, roles, strict=False)), entry.edit,
+                             entry.orientation, part)
 
     def open_finish(self, scope: Any = None, focus: str = "trash", title: str = "Finish") -> Any:
         """Run the Finish overview; returns the closed dialog (None if it could not open)."""
