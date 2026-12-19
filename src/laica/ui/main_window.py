@@ -1267,9 +1267,16 @@ class MainWindow(FolderMixin, GroupsMixin, StacksMixin, ViewerMixin, DecisionsMi
             self.status.set_counts(0, 0, 0, 0)
             return
         folder = self.session.folder_path
-        counts: dict[str, int] = {}
-        for it in self.model.items:
-            counts[it.subfolder] = counts.get(it.subfolder, 0) + 1
+        # The photos per folder change only with the item list, not with decisions.
+        items = self.model.items
+        memo = getattr(self, "_folder_counts", None)
+        if memo is None or memo[0] is not items or memo[1] != len(items):
+            per: dict[str, int] = {}
+            for it in items:
+                per[it.subfolder] = per.get(it.subfolder, 0) + 1
+            memo = (items, len(items), per)
+            self._folder_counts = memo
+        counts = memo[2]
         subs = ([(self.folder_title(f), counts[f]) for f in sorted(counts, key=folder_order_key)]
                 if len(counts) > 1 or "" not in counts else [])
         self.status.set_folder(folder.name, str(folder), len(self.model.items), subs,

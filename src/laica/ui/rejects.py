@@ -11,6 +11,7 @@ the shared undo history; writes go through the window's ordered persist queue.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Callable, Hashable, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -78,6 +79,7 @@ class RejectsController:
         self.dup_groups: set[str] = set()
         self.entries: dict[str, Entry] = {}  # section members by tile key
         self.order: list[str] = []  # section keys in section order
+        self._heading_counts: Counter[Reason] = Counter()  # photos per heading (first reason)
         self.dup_of: dict[str, str] = {}  # weaker frame → the sharper one (tabs in groups)
         self.copy_of: dict[str, str] = {}  # feature 015: exact duplicate → its original
         self._pending: set[str] = set()
@@ -326,6 +328,7 @@ class RejectsController:
         self.dup_of = self._duplicates(entries)
         changed = order != self.order
         self.order = order
+        self._heading_counts = Counter(entries[k].first for k in order)  # once, not per photo
         model.set_section(order, {k: self.section_info(k) for k in order}, self.dup_of)
         if changed:
             self.w.on_section_changed()
@@ -335,7 +338,7 @@ class RejectsController:
         """(heading id, heading label, photos under it, confirmed)."""
         e = self.entries[key]
         first = e.first
-        n = sum(1 for k in self.order if self.entries[k].first is first) if self.order else 0
+        n = self._heading_counts.get(first, 0)
         return f"rejects:{first.value}", LABELS[first], n, e.confirmed
 
     def _duplicates(self, entries: dict[str, Entry]) -> dict[str, str]:

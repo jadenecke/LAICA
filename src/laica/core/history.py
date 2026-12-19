@@ -96,6 +96,11 @@ class DecisionHistory:
             lambda states: store.save_suggestion_states(session.folder_path, states)
         )
         self.on_suggestion_change: Callable[[SuggestionChange, bool], None] = lambda _c, _u: None
+        # Writes marks / ratings (the memory is updated first); the UI queues them off the GUI
+        # thread, so a decision never waits for the disk.
+        self.write_decisions: Callable[[Mapping[str, Mark], Mapping[str, int]], object] = (
+            lambda marks, ratings: store.write_decisions(session.folder_path, marks, ratings)
+        )
 
     def _store_stacks(self, stacks: Sequence[Stack], removed: tuple[str, ...],
                       dismiss: Sequence[Sequence[str]], undismiss: Sequence[Sequence[str]]) -> None:
@@ -119,7 +124,6 @@ class DecisionHistory:
     def _write(self, kind: DecisionKind, values: Mapping[str, object]) -> None:
         """Set per-key values in memory and in the store (one transaction)."""
         items = self.session.item_map()
-        folder = self.session.folder_path
         marks: dict[str, Mark] = {}
         ratings: dict[str, int] = {}
         for key, value in values.items():
@@ -140,7 +144,7 @@ class DecisionHistory:
                     it.mark = marks[key]
                 if key in ratings:
                     it.rating = ratings[key]
-        self.store.write_decisions(folder, marks, ratings)
+        self.write_decisions(marks, ratings)
 
     def _write_groups(self, change: GroupingChange, old: Sequence[Group], new: Sequence[Group]) -> None:
         removed = _removed_ids(old, new)

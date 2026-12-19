@@ -152,6 +152,7 @@ if TYPE_CHECKING:
         _develop_timer: QTimer
         _exposure_timer: QTimer
         _finish_dialog: Any
+        _folder_counts: Any
         _generation: int
         _grouping_again: bool
         _grouping_busy: bool

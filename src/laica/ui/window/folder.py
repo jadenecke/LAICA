@@ -203,6 +203,8 @@ class FolderMixin(WindowBase):
         self.history.write_suggestions = lambda states: self._persist_queue.submit(
             self.store.save_suggestion_states, folder_path, states)
         self.history.on_suggestion_change = self._on_suggestion_change
+        self.history.write_decisions = lambda marks, ratings: self._persist_queue.submit(
+            self.store.write_decisions, folder_path, marks, ratings)
         self.history.write_stacks = lambda st, removed, dismiss, undismiss: self._persist_queue.submit(
             history._store_stacks, st, removed, dismiss, undismiss)  # noqa: SLF001
         self.gallery.list.folder_key = SessionStore.key(session.folder_path)

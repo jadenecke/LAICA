@@ -107,6 +107,7 @@ class PeopleStore:
         self.embedded = embedded
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._settings: dict[str, str] = {}
         self._conn = self._connect()
 
     # -- connection ------------------------------------------------------------------------
@@ -155,9 +156,16 @@ class PeopleStore:
     # -- settings --------------------------------------------------------------------------
 
     def setting(self, key: str) -> str:
+        # Read on every suggestion rebuild, once per photo: kept in memory (only ``set_setting``
+        # writes the table).
+        cached = self._settings.get(key)
+        if cached is not None:
+            return cached
         with self._lock:
             row = self._conn.execute("SELECT value FROM people_setting WHERE key=?", (key,)).fetchone()
-        return row["value"] if row else SETTING_DEFAULTS[key]
+        value = row["value"] if row else SETTING_DEFAULTS[key]
+        self._settings[key] = value
+        return value
 
     def set_setting(self, key: str, value: str) -> None:
         if key not in SETTING_DEFAULTS:
@@ -166,6 +174,7 @@ class PeopleStore:
             raise ValueError(value)
         with self._tx() as c:
             c.execute("INSERT OR REPLACE INTO people_setting(key, value) VALUES (?,?)", (key, value))
+        self._settings[key] = value
 
     @property
     def enabled(self) -> bool:

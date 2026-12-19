@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -377,6 +378,9 @@ class _ReadOnlyConnection:
 FOLDER_SETTINGS = frozenset({"recent.folders", "export.last_target_parent"})
 
 
+_KEYS: dict[str, str] = {}  # folder path as given → session key (SessionStore.key)
+
+
 class SessionStore:
     """Thread-safe access to the sessions database (one connection, guarded by a lock).
 
@@ -451,7 +455,18 @@ class SessionStore:
 
     @staticmethod
     def key(folder: Path | str) -> str:
-        return normalise_folder_path(folder)
+        # Every write names its folder; resolving it touches the disk (slow on a USB drive), so the
+        # key of a path is remembered for the run.
+        text = str(folder)
+        key = _KEYS.get(text)
+        if key is None:
+            key = normalise_folder_path(folder)
+            if not os.path.isabs(text):
+                return key  # relative: depends on the working folder
+            if len(_KEYS) > 1024:
+                _KEYS.clear()
+            _KEYS[text] = key
+        return key
 
     # -- open / reconcile ----------------------------------------------------------------
 
